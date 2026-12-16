@@ -2,5 +2,7 @@ node_modules/
 *.sqlite*
 *.log
 .env
+api.key
+*.key
 .DS_Store
 assets/demo.mp4

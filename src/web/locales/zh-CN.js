@@ -173,6 +173,8 @@ export default {
   'error.attachments': 'attachments 必须是最多 10 项的数组',
   'error.attachmentMissing': ({ id }) => `找不到附件 ${id}。请先用 curl -T 发送到 create_upload 的 URL`,
   'error.attachmentNotFound': '找不到附件',
+  'error.attachmentDuplicate': 'attachments 中不能重复指定同一个 upload_id',
+  'error.host': 'Host 请求头不是有效的主机名。请使用 --public-mcp-url 启动服务',
   'error.noCard': ({ id }) => `卡片 "${id}" 不存在`,
   'error.guidelinesRev': ({ rev, guidelines }) => `guidelines_rev 与当前版本（${rev}）不一致。请用 get_project 重新读取语言和字数上限，再按以下方针用 guidelines_rev=${rev} 重新创建：\n${guidelines}`,
   'error.nothingToUpdate': '请指定 patch、attachments 或 close_reason',

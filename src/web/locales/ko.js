@@ -173,6 +173,8 @@ export default {
   'error.attachments': 'attachments 는 10개까지의 배열이어야 합니다',
   'error.attachmentMissing': ({ id }) => `첨부 ${id} 을(를) 찾을 수 없습니다. create_upload 의 URL 에 curl -T 로 먼저 보내 주세요`,
   'error.attachmentNotFound': '첨부를 찾을 수 없습니다',
+  'error.attachmentDuplicate': 'attachments에 같은 upload_id를 중복해서 지정할 수 없습니다',
+  'error.host': 'Host 헤더가 올바른 호스트 이름이 아닙니다. --public-mcp-url을 지정해 서버를 시작하세요',
   'error.noCard': ({ id }) => `카드 "${id}" 이(가) 없습니다`,
   'error.guidelinesRev': ({ rev, guidelines }) => `guidelines_rev 가 현재 버전(${rev})과 다릅니다. get_project 로 언어와 글자 수 제한을 다시 읽고, 다음 방침에 따라 guidelines_rev=${rev} 로 다시 만드세요:\n${guidelines}`,
   'error.nothingToUpdate': 'patch, attachments, close_reason 중 하나를 지정하세요',

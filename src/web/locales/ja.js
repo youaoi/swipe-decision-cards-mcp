@@ -175,6 +175,8 @@ export default {
   'error.attachments': 'attachments は10件までの配列です',
   'error.attachmentMissing': ({ id }) => `添付 ${id} が見つかりません。create_upload の URL に curl -T で送ってから指定してください`,
   'error.attachmentNotFound': '添付が見つかりません',
+  'error.attachmentDuplicate': 'attachments に同じ upload_id を重ねて指定できません',
+  'error.host': 'Host ヘッダーがホスト名の形ではありません。--public-mcp-url を指定して起動してください',
   'error.noCard': ({ id }) => `カード "${id}" はありません`,
   'error.guidelinesRev': ({ rev, guidelines }) => `guidelines_rev が現在の版（${rev}）と違います。get_project で言語と文字数の上限を読み直し、次の方針に沿って guidelines_rev=${rev} で作り直してください:\n${guidelines}`,
   'error.nothingToUpdate': 'patch、attachments、close_reason のいずれかを指定してください',

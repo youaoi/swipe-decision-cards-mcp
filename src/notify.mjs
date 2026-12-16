@@ -2,7 +2,7 @@
 import { fail } from './errors.mjs';
 import { translator } from './web/i18n.js';
 
-// playwright-mcp-dualhead の src/remote-tunnel.mjs と同じ方式
+// ヘッダーに ASCII 以外を入れるときは RFC 2047（Base64）で表す
 export function encodeRfc2047Header(value) {
   const clean = String(value || '').replace(/[\r\n]+/g, ' ').trim();
   if (/^[\x20-\x7e]*$/.test(clean)) return clean;

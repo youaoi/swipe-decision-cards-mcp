@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.5.1
+
+- Fixed the README: running the server as a separate OS user does not stop an agent on the same machine from calling the web API.
+- The server refuses to start with an ntfy URL that is not `http(s)` or carries a user name or password, so the secret topic cannot end up in error logs.
+- The API key file must contain at least one key. It is read again only when it changes.
+- `create_upload` rejects a `Host` header that is not a host name.
+- Added `Cross-Origin-Resource-Policy` and stricter headers for attachments.
+- Attachments: the same upload cannot be listed twice, and a card holds at most 10 in total.
+- The project change history keeps only known fields.
+- Added `SECURITY.md`; `api.key` is ignored by Git.
+
 ## 0.5.0
 
 - Languages: Japanese, English, Simplified Chinese and Korean for the web UI, notifications, errors, fixed rules and the initial guidelines and reason choices. Choose with `--lang` / `CARDS_LANG` or on the Settings screen.

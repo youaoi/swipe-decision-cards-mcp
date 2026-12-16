@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createMcpHttpServer } from './mcp.mjs';
+import { createMcpHttpServer, readKeys } from './mcp.mjs';
 import { createNotifier } from './notify.mjs';
 import { createStore } from './store.mjs';
 import { matchLanguage } from './web/i18n.js';
@@ -31,11 +31,29 @@ export function startLanguage(option, env = process.env) {
   return code;
 }
 
+// 不正な URL は送信時のエラー文に全文が載るので、起動時に断る。トピックは秘密なので値は出さない
+function checkNtfyUrl(value) {
+  if (!value) return;
+  const url = URL.parse(value);
+  if (!url || !['http:', 'https:'].includes(url.protocol) || url.username || url.password) {
+    throw new Error('Not starting: the ntfy URL must be an http(s) URL without a user name or password');
+  }
+}
+
+const hasKey = (file) => {
+  try {
+    return readKeys(file).length > 0;
+  } catch {
+    return false;
+  }
+};
+
 export async function startApp(options) {
   const config = { ...defaults, ...options };
-  if (!config.apiKeyFile || !fs.existsSync(config.apiKeyFile) || !fs.readFileSync(config.apiKeyFile, 'utf8').trim()) {
+  if (!config.apiKeyFile || !hasKey(config.apiKeyFile)) {
     throw new Error(`Not starting: the API key file is missing or empty: ${config.apiKeyFile ?? '(not set)'}`);
   }
+  checkNtfyUrl(config.ntfyUrl);
   const webUrl = config.webUrl?.replace(/\/+$/, '');
   const lang = startLanguage(config.lang);
   const store = createStore({

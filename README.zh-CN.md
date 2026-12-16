@@ -61,7 +61,9 @@ node bin/cli.mjs --api-key-file ./api.key --lang zh-CN
 - MCP：`http://127.0.0.1:8792/mcp`
 - Web 界面：`http://127.0.0.1:8793/`
 
-如果 API 密钥文件不存在或为空，服务器不会启动。
+如果 API 密钥文件不存在或其中没有密钥，服务器不会启动。
+
+这里的 shell 命令适用于 macOS 和 Linux（未在 Windows 上测试）。没有 `openssl` 时，可以用下面的命令生成密钥文件：`node -e "require('fs').writeFileSync('api.key', require('crypto').randomBytes(32).toString('hex'))"`
 
 ### 连接 AI agent
 
@@ -144,7 +146,7 @@ Web 界面只接受发给 `localhost` 和 `--web-url` 所指主机的请求。
 | `--data-dir` | `CARDS_DATA_DIR` | `~/.local/share/swipe-decision-cards` |
 | `--api-key-file` | `CARDS_API_KEY_FILE` | 必填（每行一个密钥） |
 | `--web-url` | `CARDS_WEB_URL` | 无。用于通知链接和允许的主机 |
-| `--public-mcp-url` | `CARDS_PUBLIC_MCP_URL` | 无。上传 URL 根据请求的主机生成 |
+| `--public-mcp-url` | `CARDS_PUBLIC_MCP_URL` | 无。上传 URL 根据请求的主机生成。当 MCP 位于隧道或代理之后时请指定 |
 | `--ntfy-url` | `CARDS_NTFY_URL` | 无（不通知）。主题名是机密，建议用环境变量 |
 | `--lang` | `CARDS_LANG` | 根据 `LANG` 判断，否则为 `en`。可选 `en`、`ja`、`zh-CN`、`ko` |
 
@@ -167,7 +169,7 @@ Web 界面只接受发给 `localhost` 和 `--web-url` 所指主机的请求。
 
 **Web 界面没有身份验证。** 任何能访问它的人都能阅读并回答卡片。切勿公开到互联网。在共享的 tailnet 上，请限制可访问的人。
 
-**在同一台机器上拥有 shell 权限的 AI agent 可以直接调用 Web API 回答自己的卡片（包括重要卡片），也能修改创建方针、通知等设置。** MCP 中没有回答工具并不能阻止这样的 agent。设备注册可以提高门槛，但尚未实现。要完全防止，请用另一个操作系统用户运行服务器。
+**在同一台机器上拥有 shell 权限的 AI agent 可以直接调用 Web API 回答自己的卡片（包括重要卡片），也能修改创建方针、通知等设置。** MCP 中没有回答工具并不能阻止这样的 agent。设备注册可以提高门槛，但尚未实现。用另一个操作系统用户运行服务器也防不住，因为同一台机器上的所有用户都能连接到同一个 `127.0.0.1` 端口。要防止这种情况，请把服务器运行在 AI agent 无法操作的另一台机器上。让 agent 只能通过隧道或代理访问 MCP 端口，并限制访问，使 Web 界面只有手机能打开（例如使用 Tailscale ACL）。
 
 已经做到的：
 

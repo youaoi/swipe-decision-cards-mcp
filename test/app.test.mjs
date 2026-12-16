@@ -8,6 +8,7 @@ import test from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { startApp, startLanguage } from '../src/app.mjs';
+import { baseUrlFrom } from '../src/mcp.mjs';
 import { createNotifier, nextDigestTime, quietUntil } from '../src/notify.mjs';
 import { createStore } from '../src/store.mjs';
 import { LANGUAGES, LOCALES, matchLanguage } from '../src/web/i18n.js';
@@ -485,4 +486,63 @@ test('言語を切り替えると方針を読み直させ、切り替え前の�
   assert.equal(store.updateCard({ card_id: id, patch: { due_at: '2026-12-31T00:00:00Z' } }).rev, 2);
   assert.throws(() => store.updateCard({ card_id: id, patch: { title: 'x'.repeat(31) } }), { key: 'error.tooLong' });
   assert.equal(store.answer(id, { rev: 2, decision: 'other', reasons: ['On hold'] }).card.status, 'hold');
+});
+
+test('起動時に、通知先の URL とキーファイルを確かめる', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cards-start-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const apiKeyFile = path.join(dir, 'keys');
+  const base = { dataDir: path.join(dir, 'data'), apiKeyFile, mcpPort: 0, webPort: 0, lang: 'ja' };
+  fs.writeFileSync(apiKeyFile, '# コメントだけ\n\n');
+  await assert.rejects(startApp(base), /API key file/);
+  fs.writeFileSync(apiKeyFile, 'test-key\n');
+  for (const ntfyUrl of ['ntfy.sh/secret-topic', 'file:///secret-topic', 'https://user:pw@ntfy.sh/secret-topic']) {
+    await assert.rejects(startApp({ ...base, ntfyUrl }), (error) => /ntfy URL/.test(error.message) && !error.message.includes('secret-topic'));
+  }
+});
+
+test('キーファイルを書き換えると、再起動なしで反映する', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cards-keys-'));
+  const apiKeyFile = path.join(dir, 'keys');
+  fs.writeFileSync(apiKeyFile, 'old-key\n');
+  const app = await startApp({ dataDir: path.join(dir, 'data'), apiKeyFile, mcpPort: 0, webPort: 0, lang: 'ja' });
+  t.after(async () => {
+    await app.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const status = async (key) => (await fetch(`http://127.0.0.1:${app.mcpPort}/mcp`, { method: 'DELETE', headers: { authorization: `Bearer ${key}` } })).status;
+  assert.notEqual(await status('old-key'), 401);
+  fs.writeFileSync(apiKeyFile, 'new-longer-key\n');
+  assert.equal(await status('old-key'), 401);
+  assert.notEqual(await status('new-longer-key'), 401);
+});
+
+test('アップロード URL の Host と、応答ヘッダー', async (t) => {
+  assert.equal(baseUrlFrom({ host: '127.0.0.1:8792' }), 'http://127.0.0.1:8792');
+  assert.equal(baseUrlFrom({ host: 'cards.example.com' }), 'https://cards.example.com');
+  assert.equal(baseUrlFrom({ host: "a.example'; touch /tmp/x; '" }), null);
+  assert.equal(baseUrlFrom({}), null);
+  assert.equal(baseUrlFrom({ host: "bad'host" }, 'https://public.example'), 'https://public.example');
+  const { webBase } = await setup(t);
+  assert.equal((await fetch(`${webBase}/`)).headers.get('cross-origin-resource-policy'), 'same-origin');
+});
+
+test('同じ添付は重ねられず、履歴には知っている項目だけ残る', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cards-attach-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const store = createStore({ dataDir: dir, undoSeconds: 0, lang: 'ja' });
+  t.after(() => store.close());
+  store.updateProject({ project: 'game', name: 'ゲーム', extra: 'x'.repeat(1000) });
+  const upload = store.createUpload({ project: 'game', filename: 'a.png' });
+  const claimed = store.claimUpload(upload.token);
+  fs.writeFileSync(claimed.filePath, 'png');
+  store.finishUpload(claimed.id, 3);
+  const item = { upload_id: upload.upload_id };
+  assert.throws(() => store.createCard(card({ attachments: [item, item] })), { key: 'error.attachmentDuplicate' });
+  assert.throws(() => store.createCard(card({ attachments: [item, { upload_id: [upload.upload_id] }] })), { key: 'error.attachmentDuplicate' });
+  assert.equal(store.listCards().length, 0);
+  assert.equal(store.createCard(card({ attachments: [item] })).attachments.length, 1);
+  const db = new DatabaseSync(path.join(dir, 'system.sqlite'), { readOnly: true });
+  t.after(() => db.close());
+  assert.deepEqual(JSON.parse(db.prepare('SELECT changes FROM project_history').get().changes), { name: 'ゲーム' });
 });

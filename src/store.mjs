@@ -99,6 +99,11 @@ function oneOf(value, name, allowed, fallback) {
   return value;
 }
 
+const HISTORY_FIELDS = [
+  'name', 'emoji', 'color', 'card_guidelines', 'reasons', 'digest_minutes', 'digest_offset',
+  'paused', 'notify_normal', 'notify_urgent', 'position', 'allow_swipe_high_risk',
+];
+
 function stringList(value, name, maxItems, maxLength) {
   if (value === undefined || value === null) return [];
   if (!Array.isArray(value) || value.length > maxItems) fail('error.list', { name, max: maxItems });
@@ -357,7 +362,9 @@ export function createStore({ dataDir, undoSeconds = 5, allowHighRiskSwipe = fal
       system.prepare('UPDATE projects SET allow_swipe_high_risk = ? WHERE slug = ?').run(Number(next.allow_swipe_high_risk), slug);
     }
     if (position !== null) moveProject(slug, position);
-    const { project: _ignored, ...changes } = input;
+    // 知らない項目は残さない。値は確認と整形を済ませたもの
+    const changes = Object.fromEntries(HISTORY_FIELDS.filter((key) => input[key] !== undefined)
+      .map((key) => [key, key === 'position' ? position : next[key]]));
     system.prepare('INSERT INTO project_history(slug, changes, at) VALUES(?,?,?)').run(slug, JSON.stringify(changes), at);
     return getProject(slug);
   }
@@ -394,17 +401,20 @@ export function createStore({ dataDir, undoSeconds = 5, allowHighRiskSwipe = fal
   function attach(slug, cardId, list) {
     if (list === undefined || list === null) return;
     if (!Array.isArray(list) || list.length > 10) fail('error.attachments');
-    const rows = list.map((item) => {
-      const row = system.prepare('SELECT * FROM uploads WHERE id = ?').get(String(item?.upload_id ?? ''));
+    const ids = list.map((item) => String(item?.upload_id ?? ''));
+    if (new Set(ids).size !== ids.length) fail('error.attachmentDuplicate');
+    const start = projectDb(slug).prepare('SELECT COUNT(*) AS n FROM attachments WHERE card_id = ?').get(cardId).n;
+    if (start + list.length > 10) fail('error.attachments');
+    const rows = list.map((item, i) => {
+      const row = system.prepare('SELECT * FROM uploads WHERE id = ?').get(ids[i]);
       if (!row || row.project !== slug || row.size === null || !fs.existsSync(incomingPath(row.id))) {
-        fail('error.attachmentMissing', { id: String(item?.upload_id) });
+        fail('error.attachmentMissing', { id: ids[i] });
       }
       return { row, caption: text(item.caption, 'caption', MAX_LIMITS.shortText) };
     });
     const dir = path.join(filesDir, slug, cardId);
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     const db = projectDb(slug);
-    const start = db.prepare('SELECT COUNT(*) AS n FROM attachments WHERE card_id = ?').get(cardId).n;
     rows.forEach(({ row, caption }, i) => {
       fs.renameSync(incomingPath(row.id), path.join(dir, row.id));
       db.prepare('INSERT INTO attachments VALUES(?,?,?,?,?,?,?,?)')

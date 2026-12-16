@@ -182,6 +182,7 @@ export function createToolHandler({ store, notifier, webUrl, serverInfo }) {
       return { settings };
     },
     create_upload: (args, { baseUrl }) => {
+      if (!baseUrl) fail('error.host');
       const { token, ...upload } = store.createUpload(args);
       const url = `${baseUrl}/uploads/${token}`;
       return { ...upload, upload_url: url, curl: `curl -fsS -T <FILE> '${url}'`, expires_in_seconds: 600 };
@@ -215,18 +216,25 @@ export function createToolHandler({ store, notifier, webUrl, serverInfo }) {
   };
 }
 
+// API キーは1行に1つ。`#` で始まる行はコメント
+export const readKeys = (file) =>
+  fs.readFileSync(file, 'utf8').split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith('#'));
+
 function createKeyVerifier(apiKeyFile) {
+  let cached = { stamp: '', keys: [] };
   return (header) => {
     const match = String(header || '').match(/^Bearer\s+(\S+)\s*$/i);
     if (!match) return false;
     const token = Buffer.from(match[1]);
-    let keys = [];
     try {
-      keys = fs.readFileSync(apiKeyFile, 'utf8').split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith('#'));
+      // 書き換えられたときだけ読み直す
+      const { mtimeMs, ctimeMs, size, ino } = fs.statSync(apiKeyFile);
+      const stamp = `${mtimeMs}:${ctimeMs}:${size}:${ino}`;
+      if (stamp !== cached.stamp) cached = { stamp, keys: readKeys(apiKeyFile) };
     } catch {
       return false;
     }
-    return keys.some((key) => {
+    return cached.keys.some((key) => {
       const candidate = Buffer.from(key);
       return candidate.length === token.length && crypto.timingSafeEqual(candidate, token);
     });
@@ -262,9 +270,11 @@ const sendJson = (res, status, body) => {
 };
 
 // クライアントに渡すアップロード URL の起点
-function baseUrlFrom(headers, publicUrl) {
+export function baseUrlFrom(headers, publicUrl) {
   if (publicUrl) return publicUrl;
   const host = String(headers.host || '');
+  // curl の例にそのまま入るので、ホスト名とポート以外の文字は通さない
+  if (!/^([a-z0-9._-]+|\[[0-9a-f:.]+\])(:\d+)?$/i.test(host)) return null;
   const local = /^(127\.0\.0\.1|localhost)(:\d+)?$/.test(host);
   return `${local ? 'http' : 'https'}://${host}`;
 }
@@ -299,7 +309,7 @@ export function createMcpHttpServer({ store, notifier, serverInfo, apiKeyFile, w
     return server;
   }
 
-  // playwright-mcp-dualhead と同じセッション表つきの Streamable HTTP
+  // セッションごとにトランスポートを持つ Streamable HTTP
   const sessions = new Map();
   const sweeper = setInterval(() => {
     for (const [id, entry] of sessions) {

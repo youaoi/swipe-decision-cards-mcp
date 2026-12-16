@@ -61,7 +61,9 @@ node bin/cli.mjs --api-key-file ./api.key --lang ko
 - MCP: `http://127.0.0.1:8792/mcp`
 - 웹 화면: `http://127.0.0.1:8793/`
 
-API 키 파일이 없거나 비어 있으면 서버가 시작되지 않습니다.
+API 키 파일이 없거나 키가 하나도 없으면 서버가 시작되지 않습니다.
+
+여기의 셸 명령은 macOS와 Linux용입니다(Windows에서는 확인하지 않았습니다). `openssl`이 없으면 다음 명령으로 키 파일을 만들 수 있습니다: `node -e "require('fs').writeFileSync('api.key', require('crypto').randomBytes(32).toString('hex'))"`
 
 ### AI 에이전트 연결
 
@@ -144,7 +146,7 @@ node bin/cli.mjs --api-key-file ./api.key --web-url https://<machine>.<tailnet>.
 | `--data-dir` | `CARDS_DATA_DIR` | `~/.local/share/swipe-decision-cards` |
 | `--api-key-file` | `CARDS_API_KEY_FILE` | 필수 (한 줄에 키 하나) |
 | `--web-url` | `CARDS_WEB_URL` | 없음. 알림 링크와 허용 호스트에 사용 |
-| `--public-mcp-url` | `CARDS_PUBLIC_MCP_URL` | 없음. 업로드 URL은 요청의 호스트로 만듭니다 |
+| `--public-mcp-url` | `CARDS_PUBLIC_MCP_URL` | 없음. 업로드 URL은 요청의 호스트로 만듭니다. MCP가 터널이나 프록시 뒤에 있으면 지정하세요 |
 | `--ntfy-url` | `CARDS_NTFY_URL` | 없음(알림 안 함). 토픽은 비밀이므로 환경 변수를 권장 |
 | `--lang` | `CARDS_LANG` | `LANG`에서 판단, 없으면 `en`. `en`, `ja`, `zh-CN`, `ko` 중 하나 |
 
@@ -167,7 +169,7 @@ node bin/cli.mjs --api-key-file ./api.key --web-url https://<machine>.<tailnet>.
 
 **웹 화면에는 인증이 없습니다.** 접속할 수 있는 사람은 누구나 카드를 읽고 답할 수 있습니다. 인터넷에 공개하지 마세요. 공유 tailnet에서는 접속할 수 있는 사람을 제한하세요.
 
-**같은 컴퓨터에서 셸을 쓸 수 있는 AI 에이전트는 웹 API를 직접 호출해 중요 카드를 포함한 자신의 카드에 답할 수 있고, 작성 방침이나 알림 같은 설정도 바꿀 수 있습니다.** MCP에 답변 도구가 없다는 것은 이런 에이전트를 막아 주지 않습니다. 기기 등록을 넣으면 어렵게 만들 수 있지만 아직 구현하지 않았습니다. 완전히 막으려면 서버를 별도의 OS 사용자로 실행하세요.
+**같은 컴퓨터에서 셸을 쓸 수 있는 AI 에이전트는 웹 API를 직접 호출해 중요 카드를 포함한 자신의 카드에 답할 수 있고, 작성 방침이나 알림 같은 설정도 바꿀 수 있습니다.** MCP에 답변 도구가 없다는 것은 이런 에이전트를 막아 주지 않습니다. 기기 등록을 넣으면 어렵게 만들 수 있지만 아직 구현하지 않았습니다. 서버를 다른 OS 사용자로 실행해도 막을 수 없습니다. 같은 컴퓨터의 사용자는 모두 같은 `127.0.0.1` 포트에 접속할 수 있기 때문입니다. 막으려면 AI가 조작할 수 없는 별도의 컴퓨터에서 서버를 실행하세요. AI는 터널이나 프록시를 통해 MCP 포트에만 접속하게 하고, 웹 화면은 스마트폰에서만 접속할 수 있도록 제한합니다(예: Tailscale ACL).
 
 지키는 것:
 

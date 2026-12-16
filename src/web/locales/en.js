@@ -173,6 +173,8 @@ export default {
   'error.attachments': 'attachments must be an array of up to 10 items',
   'error.attachmentMissing': ({ id }) => `Attachment ${id} was not found. Send it with curl -T to the create_upload URL first`,
   'error.attachmentNotFound': 'Attachment not found',
+  'error.attachmentDuplicate': 'attachments must not repeat an upload_id',
+  'error.host': 'The Host header is not a valid host name. Start the server with --public-mcp-url',
   'error.noCard': ({ id }) => `Card "${id}" does not exist`,
   'error.guidelinesRev': ({ rev, guidelines }) => `guidelines_rev differs from the current revision (${rev}). Call get_project again for the language and limits, then create the card with guidelines_rev=${rev} following these guidelines:\n${guidelines}`,
   'error.nothingToUpdate': 'Specify patch, attachments or close_reason',

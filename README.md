@@ -61,7 +61,9 @@ node bin/cli.mjs --api-key-file ./api.key
 - MCP: `http://127.0.0.1:8792/mcp`
 - Web UI: `http://127.0.0.1:8793/`
 
-The server does not start if the API key file is missing or empty.
+The server does not start if the API key file is missing or has no key.
+
+The shell commands here are for macOS and Linux (Windows is not tested). Where `openssl` is missing, this creates the key file: `node -e "require('fs').writeFileSync('api.key', require('crypto').randomBytes(32).toString('hex'))"`
 
 ### Connect an agent
 
@@ -144,7 +146,7 @@ The notification body contains the question. On a public ntfy server, use a topi
 | `--data-dir` | `CARDS_DATA_DIR` | `~/.local/share/swipe-decision-cards` |
 | `--api-key-file` | `CARDS_API_KEY_FILE` | required (one key per line) |
 | `--web-url` | `CARDS_WEB_URL` | none. Used for notification links and as an allowed host |
-| `--public-mcp-url` | `CARDS_PUBLIC_MCP_URL` | none. Upload URLs are built from the request host |
+| `--public-mcp-url` | `CARDS_PUBLIC_MCP_URL` | none. Upload URLs are built from the request host. Set it when MCP is behind a tunnel or proxy |
 | `--ntfy-url` | `CARDS_NTFY_URL` | none (no notifications). The topic is a secret, so prefer the variable |
 | `--lang` | `CARDS_LANG` | from `LANG`, else `en`. One of `en`, `ja`, `zh-CN`, `ko` |
 
@@ -167,7 +169,7 @@ Both listeners bind to `127.0.0.1` only.
 
 **The web UI has no authentication.** Anyone who can reach it can read the cards and answer them. Never expose it to the internet. On a shared tailnet, restrict who can reach it.
 
-**An AI agent with shell access on the same machine can call the web API and answer its own cards, including high-risk ones, and change settings such as the writing guidelines and notifications.** The lack of an answering tool in MCP does not stop such an agent. Device registration would raise the bar; it is not implemented. To prevent this completely, run the server as a separate OS user.
+**An AI agent with shell access on the same machine can call the web API and answer its own cards, including high-risk ones, and change settings such as the writing guidelines and notifications.** The lack of an answering tool in MCP does not stop such an agent. Device registration would raise the bar; it is not implemented. A separate OS user does not help, because every user on a machine can connect to the same `127.0.0.1` port. To prevent it, run the server on a separate machine that the agent cannot operate. Let the agent reach only the MCP port (through a tunnel or proxy), and use access rules (for example Tailscale ACLs) so that only your phone can reach the web UI.
 
 What it does do:
 

@@ -44,7 +44,7 @@ MCP サーバーと小さな Web アプリです。AI エージェントは判�
 ## 必要なもの
 
 - Node.js 24 以上
-- スマートフォンから回答する場合は、[Tailscale](https://tailscale.com/) など、自分の端末だけで Mac などに届く手段
+- スマートフォンから回答する場合は、[Tailscale](https://tailscale.com/) など、自分の端末だけでサーバーのコンピューターに届く手段
 
 依存は `@modelcontextprotocol/sdk` のみです。保存には `node:sqlite` を使います（プロジェクトごとに1ファイル）。
 
@@ -61,7 +61,9 @@ node bin/cli.mjs --api-key-file ./api.key
 - MCP：`http://127.0.0.1:8792/mcp`
 - 回答画面：`http://127.0.0.1:8793/`
 
-API キーのファイルがないか空の場合は起動しません。
+API キーのファイルがないか、キーが1つも書かれていない場合は起動しません。
+
+シェルのコマンドは macOS と Linux 向けです（Windows は未確認）。`openssl` がない環境では、次の形でキーのファイルを作れます：`node -e "require('fs').writeFileSync('api.key', require('crypto').randomBytes(32).toString('hex'))"`
 
 ### AI をつなぐ
 
@@ -144,7 +146,7 @@ node bin/cli.mjs --api-key-file ./api.key --web-url https://<machine>.<tailnet>.
 | `--data-dir` | `CARDS_DATA_DIR` | `~/.local/share/swipe-decision-cards` |
 | `--api-key-file` | `CARDS_API_KEY_FILE` | 必須（1行に1つの鍵） |
 | `--web-url` | `CARDS_WEB_URL` | なし。通知のリンクと、受け付ける Host に使う |
-| `--public-mcp-url` | `CARDS_PUBLIC_MCP_URL` | なし。添付の URL はリクエストの Host から作る |
+| `--public-mcp-url` | `CARDS_PUBLIC_MCP_URL` | なし。添付の URL はリクエストの Host から作る。MCP をトンネルやプロキシの後ろに置く場合は指定する |
 | `--ntfy-url` | `CARDS_NTFY_URL` | なし（通知しない）。トピックは秘密なので環境変数を推奨 |
 | `--lang` | `CARDS_LANG` | `LANG` から判定し、なければ `en`。`en`、`ja`、`zh-CN`、`ko` |
 
@@ -167,7 +169,7 @@ node bin/cli.mjs --api-key-file ./api.key --web-url https://<machine>.<tailnet>.
 
 **回答画面には認証がありません。** 届く人は誰でもカードを読み、回答できます。インターネットには公開しないでください。共有の tailnet では、到達できる人を制限してください。
 
-**同じ Mac でシェルを使える AI エージェントは、画面の API を直接呼んで、重要カードを含めて自分のカードに回答できます。作成方針や通知などの設定も変えられます。** MCP に回答のツールがないことは、そうしたエージェントへの防御にはなりません。端末登録を入れれば難しくできますが、未実装です。完全に防ぐには、サーバーを別の OS ユーザーで動かしてください。
+**同じコンピューターでシェルを使える AI エージェントは、画面の API を直接呼んで、重要カードを含めて自分のカードに回答できます。作成方針や通知などの設定も変えられます。** MCP に回答のツールがないことは、そうしたエージェントへの防御にはなりません。端末登録を入れれば難しくできますが、未実装です。サーバーを別の OS ユーザーで動かしても防げません。同じコンピューターのユーザーは、どれも同じ `127.0.0.1` のポートにつながるためです。防ぐには、AI が操作できない別のマシンでサーバーを動かしてください。AI には MCP のポートだけがトンネルやプロキシ経由で届くようにし、画面はスマートフォンからしか届かないように制限します（Tailscale の ACL など）。
 
 守っていること：
 
