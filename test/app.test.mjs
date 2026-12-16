@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { startApp, startLanguage } from '../src/app.mjs';
@@ -545,4 +547,16 @@ test('同じ添付は重ねられず、履歴には知っている項目だけ�
   const db = new DatabaseSync(path.join(dir, 'system.sqlite'), { readOnly: true });
   t.after(() => db.close());
   assert.deepEqual(JSON.parse(db.prepare('SELECT changes FROM project_history').get().changes), { name: 'ゲーム' });
+});
+
+test('CLI は使い方を表示し、誤ったポートでは起動しない', () => {
+  const run = (...args) => spawnSync(process.execPath, [fileURLToPath(new URL('../bin/cli.mjs', import.meta.url)), ...args], { encoding: 'utf8', timeout: 10_000 });
+  const help = run('--help');
+  assert.equal(help.status, 0);
+  assert.match(help.stdout, /--api-key-file/);
+  for (const args of [['--mcp-port', 'abc'], ['--web-port', '70000'], ['--unknown']]) {
+    const result = run(...args);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /Usage:/);
+  }
 });

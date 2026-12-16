@@ -1,0 +1,24 @@
+name: Bug report
+description: Something does not work as described
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: Version, OS, Node.js version, browser
+      placeholder: 0.5.2 / macOS 26 / Node 24 / Safari on iOS
+  - type: markdown
+    attributes:
+      value: Remove API keys, notification topics and host names before posting.

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.2
+
+- `--help` / `-h` shows the options. Unknown options and invalid port numbers now stop with a message.
+- Added CI (Node.js 24 on Linux), `CONTRIBUTING.md`, issue templates and a social preview image.
+
 ## 0.5.1
 
 - Fixed the README: running the server as a separate OS user does not stop an agent on the same machine from calling the web API.
