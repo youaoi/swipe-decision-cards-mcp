@@ -435,7 +435,7 @@ function settingsView() {
       h('h2', {}, h('span', { class: 'swatch' }), `${p.emoji} ${p.name}`),
       box('作成方針（AI が作成前に読む）', h('p', {}, p.card_guidelines)),
       box('理由の候補', Object.entries(DECISION).map(([key, label]) => h('p', {}, `${label}：${p.reasons[key].join('／') || 'なし'}`))),
-      box('通知', h('p', {}, `まとめ送信 ${p.digest_hours.map((hour) => `${hour}時`).join('・') || 'なし'}`)),
+      box('通知', h('p', {}, `通常のカードは ${p.digest_minutes}分ごとにまとめて送る`)),
       box('安全', h('p', {}, `重要カードをスワイプ／ボタンで承認する：${p.allow_swipe_high_risk ? 'オン' : 'オフ'}`)))),
   ];
 }

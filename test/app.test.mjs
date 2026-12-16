@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
@@ -152,7 +153,7 @@ test('添付のアップロードは1回だけで、HTML は表示させない',
   assert.match(downloaded.headers.get('content-disposition'), /^attachment/);
 });
 
-test('通知: urgent は即時、normal はまとめ時刻', async (t) => {
+test('通知: urgent は即時、normal は30分ごとにまとめる', async (t) => {
   const received = [];
   const ntfy = http.createServer((req, res) => {
     received.push(req.headers);
@@ -170,9 +171,12 @@ test('通知: urgent は即時、normal はまとめ時刻', async (t) => {
   assert.equal(received[0].click, `https://mac.example:8445/#card=${card_id}`);
   assert.equal(app.store.dueNotifications().length, 0);
 
-  const from = new Date(2026, 0, 1, 14, 0);
-  assert.equal(new Date(nextDigestTime([9, 13, 18], from)).getHours(), 18);
-  assert.equal(new Date(nextDigestTime([9], from)).getDate(), 2);
+  const at = (h, m) => new Date(2026, 0, 1, h, m);
+  const time = (value) => new Date(value).toTimeString().slice(0, 5);
+  assert.equal(time(nextDigestTime(30, at(14, 0))), '14:30');
+  assert.equal(time(nextDigestTime(30, at(14, 29))), '14:30');
+  assert.equal(time(nextDigestTime(30, at(14, 30))), '15:00');
+  assert.equal(new Date(nextDigestTime(30, at(23, 45))).getDate(), 2);
 });
 
 test('型の確認と、重要カードの設定は起動オプションが必要', async (t) => {
@@ -223,4 +227,23 @@ test('通知の失敗は再送し、5回で諦める', async (t) => {
     clock += 3600_000;
   }
   assert.equal(calls, 5);
+});
+
+test('時刻指定だった 0.1.0 のデータを引き継ぐ', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cards-migrate-'));
+  const old = new DatabaseSync(path.join(dir, 'system.sqlite'));
+  old.exec(`CREATE TABLE projects(slug TEXT PRIMARY KEY, name TEXT NOT NULL, color TEXT NOT NULL, emoji TEXT NOT NULL,
+    guidelines TEXT NOT NULL, guidelines_rev INTEGER NOT NULL, reasons TEXT NOT NULL,
+    digest_hours TEXT NOT NULL, allow_swipe_high_risk INTEGER NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+    INSERT INTO projects VALUES('game','旧','#6d4ad9','🎲','方針',3,'{"approve":[],"reject":[],"other":[]}','[9,13,18]',0,'2026-01-01','2026-01-01')`);
+  old.close();
+  const store = createStore({ dataDir: dir });
+  t.after(() => {
+    store.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  assert.equal(store.getProject('game').digest_minutes, 30);
+  assert.equal(store.updateProject({ project: 'game', digest_minutes: 60 }).digest_minutes, 60);
+  assert.equal(store.getProject('game').guidelines_rev, 3);
+  assert.equal(store.updateProject({ project: 'site' }).digest_minutes, 30);
 });

@@ -59,7 +59,7 @@ const TOOLS = [
   },
   {
     name: 'update_project',
-    description: 'プロジェクトを作成・変更する。作成方針、理由の候補、まとめ通知の時刻などを設定できる。',
+    description: 'プロジェクトを作成・変更する。作成方針、理由の候補、まとめ通知の間隔などを設定できる。',
     inputSchema: object({
       project: str('識別子（英小文字・数字・ハイフン）'),
       name: str('表示名'),
@@ -67,7 +67,7 @@ const TOOLS = [
       color: str('差し色 #rrggbb（緑・赤・青・橙は回答の色なので避ける）'),
       card_guidelines: str('カードの作成方針'),
       reasons: reasonsSchema,
-      digest_hours: { type: 'array', items: { type: 'integer' }, description: 'まとめ通知の時刻（0〜23）' },
+      digest_minutes: { type: 'integer', description: 'normal のカードをまとめて通知する間隔（分、5〜1440。既定 30）' },
       allow_swipe_high_risk: { type: 'boolean', description: '重要カードをスワイプで承認できるようにする（既定 false）。ユーザーの指示がある場合だけ true にする' },
     }, ['project']),
   },

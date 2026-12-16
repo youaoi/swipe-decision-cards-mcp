@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.0
+
+- Normal cards are now collected and sent every 30 minutes instead of at fixed hours. The project setting `digest_hours` is replaced by `digest_minutes`; existing data is migrated.
+
 ## 0.1.0
 
 First version.

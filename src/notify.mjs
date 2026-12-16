@@ -1,4 +1,4 @@
-// ntfy への通知（開くリンクのみ）。urgent は即時、normal は次のまとめ時刻、low は送らない。
+// ntfy への通知（開くリンクのみ）。urgent は即時、normal は一定間隔でまとめて、low は送らない。
 
 // playwright-mcp-dualhead の src/remote-tunnel.mjs と同じ方式
 export function encodeRfc2047Header(value) {
@@ -7,17 +7,14 @@ export function encodeRfc2047Header(value) {
   return `=?UTF-8?B?${Buffer.from(clean, 'utf8').toString('base64')}?=`;
 }
 
-export function nextDigestTime(hours, from = new Date()) {
-  if (!hours.length) return null;
-  for (let day = 0; day < 2; day += 1) {
-    for (const hour of hours) {
-      const at = new Date(from);
-      at.setDate(at.getDate() + day);
-      at.setHours(hour, 0, 0, 0);
-      if (at > from) return at.getTime();
-    }
-  }
-  return null;
+// 0時から数えて minutes 分ごとの区切り（30分なら毎時 00分 と 30分）
+export function nextDigestTime(minutes, from = new Date()) {
+  const elapsed = from.getHours() * 60 + from.getMinutes();
+  const next = (Math.floor(elapsed / minutes) + 1) * minutes;
+  const at = new Date(from);
+  // 日をまたぐ場合は、翌日の 0時に送る
+  at.setHours(0, Math.min(next, 24 * 60), 0, 0);
+  return at.getTime();
 }
 
 export function createNotifier({ store, ntfyUrl, webUrl, fetchImpl = fetch, log = console.error }) {
@@ -39,8 +36,7 @@ export function createNotifier({ store, ntfyUrl, webUrl, fetchImpl = fetch, log 
     if (!ntfyUrl || card.urgency === 'low') return;
     const due = card.urgency === 'urgent'
       ? Date.now()
-      : nextDigestTime(store.getProject(card.project).digest_hours);
-    if (due === null) return;
+      : nextDigestTime(store.getProject(card.project).digest_minutes);
     store.enqueue(card.id, card.rev, due);
     if (card.urgency === 'urgent') void flush();
   }

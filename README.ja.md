@@ -85,7 +85,7 @@ node bin/cli.mjs --api-key-file ./api.key --web-url https://<machine>.<tailnet>.
 | ツール | 内容 |
 | --- | --- |
 | `get_project` | 作成方針と版番号（`guidelines_rev`）を読む。省略するとプロジェクト一覧 |
-| `update_project` | プロジェクトの作成・変更（名前、色、作成方針、理由の候補、まとめ通知の時刻） |
+| `update_project` | プロジェクトの作成・変更（名前、色、作成方針、理由の候補、まとめ通知の間隔） |
 | `create_upload` | 添付用の使い捨て URL（10分間有効）。画像20MB、動画95MB、その他50MBまで |
 | `create_card` | カードを作る。`guidelines_rev` が古いと拒否するので、AI は方針を読んでから作る |
 | `get_card` / `list_cards` | 回答を読む |
@@ -96,7 +96,7 @@ node bin/cli.mjs --api-key-file ./api.key --web-url https://<machine>.<tailnet>.
 
 ## 通知
 
-`CARDS_NTFY_URL` に [ntfy](https://ntfy.sh/) のトピック URL を指定します。`urgent` はすぐに、`normal` はプロジェクトのまとめ時刻（既定 9・13・18時）に通知し、`low` は通知しません。通知を開くとカードが表示されます。
+`CARDS_NTFY_URL` に [ntfy](https://ntfy.sh/) のトピック URL を指定します。`urgent` はすぐに、`normal` は30分ごと（毎時00分と30分）にまとめて通知し（間隔はプロジェクトの `digest_minutes` で変更できます）、`low` は通知しません。通知を開くとカードが表示されます。
 
 通知の本文には質問文が入ります。公開の ntfy サーバーを使う場合は、推測されないトピック名にしてください。
 

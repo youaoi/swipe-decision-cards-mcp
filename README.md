@@ -87,7 +87,7 @@ The labels of the two choices (for example "Ship it" / "Wait") appear as soon as
 | Tool | What it does |
 | --- | --- |
 | `get_project` | Read a project's writing guidelines and their revision (`guidelines_rev`), or list projects |
-| `update_project` | Create or change a project: name, color, guidelines, reason choices, digest hours |
+| `update_project` | Create or change a project: name, color, guidelines, reason choices, digest interval |
 | `create_upload` | Get a one-time upload URL (10 minutes). Images 20 MB, videos 95 MB, other files 50 MB |
 | `create_card` | Create a card. Refused if `guidelines_rev` is out of date, so agents read the guidelines first |
 | `get_card` / `list_cards` | Read answers |
@@ -98,7 +98,7 @@ No tool creates an answer. Answers come from the web UI.
 
 ## Notifications
 
-Set `CARDS_NTFY_URL` to an [ntfy](https://ntfy.sh/) topic URL. `urgent` cards notify at once, `normal` cards are bundled at the project's digest hours (default 9, 13, 18), `low` cards are silent. The notification opens the card.
+Set `CARDS_NTFY_URL` to an [ntfy](https://ntfy.sh/) topic URL. `urgent` cards notify at once, `normal` cards are collected and sent every 30 minutes (on the hour and half hour, configurable per project with `digest_minutes`), `low` cards are silent. The notification opens the card.
 
 The notification body contains the question. On a public ntfy server, use a topic name nobody can guess.
 

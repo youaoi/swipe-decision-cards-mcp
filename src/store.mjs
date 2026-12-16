@@ -5,7 +5,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fail } from './errors.mjs';
 import {
-  DEFAULT_DIGEST_HOURS,
+  DEFAULT_DIGEST_MINUTES,
   DEFAULT_GUIDELINES,
   DEFAULT_REASONS,
   HOLD_REASON,
@@ -19,8 +19,9 @@ const SYSTEM_SCHEMA = `
 CREATE TABLE IF NOT EXISTS projects(
   slug TEXT PRIMARY KEY, name TEXT NOT NULL, color TEXT NOT NULL, emoji TEXT NOT NULL,
   guidelines TEXT NOT NULL, guidelines_rev INTEGER NOT NULL, reasons TEXT NOT NULL,
-  digest_hours TEXT NOT NULL, allow_swipe_high_risk INTEGER NOT NULL,
-  created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+  allow_swipe_high_risk INTEGER NOT NULL,
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+  digest_minutes INTEGER NOT NULL DEFAULT 30);
 CREATE TABLE IF NOT EXISTS project_history(id INTEGER PRIMARY KEY, slug TEXT, changes TEXT, at TEXT);
 CREATE TABLE IF NOT EXISTS card_index(card_id TEXT PRIMARY KEY, project TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS uploads(
@@ -166,6 +167,10 @@ export function createStore({ dataDir, undoSeconds = 5, allowHighRiskSwipe = fal
 
   const system = new DatabaseSync(path.join(dataDir, 'system.sqlite'));
   system.exec(`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=3000; ${SYSTEM_SCHEMA}`);
+  // 0.1.0 は時刻指定（digest_hours）だったので、間隔指定に置き換える
+  if (system.prepare('PRAGMA table_info(projects)').all().some((c) => c.name === 'digest_hours')) {
+    system.exec('ALTER TABLE projects DROP COLUMN digest_hours; ALTER TABLE projects ADD COLUMN digest_minutes INTEGER NOT NULL DEFAULT 30');
+  }
   const projectDbs = new Map();
 
   function projectDb(slug) {
@@ -188,7 +193,7 @@ export function createStore({ dataDir, undoSeconds = 5, allowHighRiskSwipe = fal
     card_guidelines: row.guidelines,
     guidelines_rev: row.guidelines_rev,
     reasons: JSON.parse(row.reasons),
-    digest_hours: JSON.parse(row.digest_hours),
+    digest_minutes: row.digest_minutes,
     // 起動オプションで許可していなければ、保存済みの設定も効かせない
     allow_swipe_high_risk: allowHighRiskSwipe && Boolean(row.allow_swipe_high_risk),
   };
@@ -217,7 +222,7 @@ export function createStore({ dataDir, undoSeconds = 5, allowHighRiskSwipe = fal
       card_guidelines: DEFAULT_GUIDELINES,
       guidelines_rev: 1,
       reasons: DEFAULT_REASONS,
-      digest_hours: DEFAULT_DIGEST_HOURS,
+      digest_minutes: DEFAULT_DIGEST_MINUTES,
       allow_swipe_high_risk: false,
     };
     const next = { ...base };
@@ -231,11 +236,11 @@ export function createStore({ dataDir, undoSeconds = 5, allowHighRiskSwipe = fal
       next.card_guidelines = text(input.card_guidelines, 'card_guidelines', LIMITS.guidelines, { required: true });
     }
     next.reasons = normalizeReasons(input.reasons, base.reasons);
-    if (input.digest_hours !== undefined) {
-      if (!Array.isArray(input.digest_hours) || input.digest_hours.some((h) => !Number.isInteger(h) || h < 0 || h > 23)) {
-        fail('digest_hours は 0〜23 の整数の配列です');
+    if (input.digest_minutes !== undefined) {
+      if (!Number.isInteger(input.digest_minutes) || input.digest_minutes < 5 || input.digest_minutes > 1440) {
+        fail('digest_minutes は 5〜1440 の整数（分）です');
       }
-      next.digest_hours = [...new Set(input.digest_hours)].sort((a, b) => a - b);
+      next.digest_minutes = input.digest_minutes;
     }
     if (input.allow_swipe_high_risk !== undefined) {
       next.allow_swipe_high_risk = bool(input.allow_swipe_high_risk, 'allow_swipe_high_risk');
@@ -249,12 +254,13 @@ export function createStore({ dataDir, undoSeconds = 5, allowHighRiskSwipe = fal
     }
 
     const at = nowIso();
-    system.prepare(`INSERT INTO projects VALUES(?,?,?,?,?,?,?,?,?,?,?)
+    system.prepare(`INSERT INTO projects(slug, name, color, emoji, guidelines, guidelines_rev, reasons, digest_minutes, allow_swipe_high_risk, created_at, updated_at)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?)
       ON CONFLICT(slug) DO UPDATE SET name=excluded.name, color=excluded.color, emoji=excluded.emoji,
       guidelines=excluded.guidelines, guidelines_rev=excluded.guidelines_rev, reasons=excluded.reasons,
-      digest_hours=excluded.digest_hours, allow_swipe_high_risk=excluded.allow_swipe_high_risk, updated_at=excluded.updated_at`)
+      digest_minutes=excluded.digest_minutes, allow_swipe_high_risk=excluded.allow_swipe_high_risk, updated_at=excluded.updated_at`)
       .run(slug, next.name, next.color, next.emoji, next.card_guidelines, next.guidelines_rev,
-        JSON.stringify(next.reasons), JSON.stringify(next.digest_hours), next.allow_swipe_high_risk ? 1 : 0, at, at);
+        JSON.stringify(next.reasons), next.digest_minutes, next.allow_swipe_high_risk ? 1 : 0, at, at);
     const { project: _ignored, ...changes } = input;
     system.prepare('INSERT INTO project_history(slug, changes, at) VALUES(?,?,?)').run(slug, JSON.stringify(changes), at);
     return getProject(slug);

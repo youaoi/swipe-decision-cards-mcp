@@ -23,7 +23,7 @@ export const DEFAULT_REASONS = {
 
 export const HOLD_REASON = '保留';
 
-export const DEFAULT_DIGEST_HOURS = [9, 13, 18];
+export const DEFAULT_DIGEST_MINUTES = 30;
 
 // 回答の意味の色（緑・赤・青・橙）と紛らわしくない色
 export const PROJECT_COLORS = ['#6d4ad9', '#c2378f', '#0f8a8a', '#8a5a2b', '#4a5568', '#7a7d1f'];
