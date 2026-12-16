@@ -46,7 +46,7 @@
 - Node.js 24 或更高版本
 - 若要在手机上回答，需要一种只有你的设备能访问这台电脑的方式，例如 [Tailscale](https://tailscale.com/)
 
-唯一的运行时依赖是 `@modelcontextprotocol/sdk`。数据用 `node:sqlite` 保存在 SQLite 中（每个项目一个文件）。
+运行时依赖为 `@modelcontextprotocol/sdk` 和 `@simplewebauthn/server`（通行密钥）。数据用 `node:sqlite` 保存在 SQLite 中（每个项目一个文件）。
 
 ## 快速开始
 
@@ -83,7 +83,33 @@ tailscale serve --bg --https=8445 http://127.0.0.1:8793
 node bin/cli.mjs --api-key-file ./api.key --web-url https://<machine>.<tailnet>.ts.net:8445
 ```
 
-Web 界面只接受发给 `localhost` 和 `--web-url` 所指主机的请求。
+Web 界面只接受发给 `localhost` 和 `--web-url` 所指主机的请求。通行密钥绑定到一个主机名：指定 `--web-url` 后，在本机上也请用该网址打开（打开 `localhost` 会跳转过去）。`--web-url` 必须是带主机名的 `https` 网址，或 `localhost`。
+
+---
+
+## 使用通行密钥登录
+
+Web 界面需要用通行密钥（Face ID、Touch ID 等）登录。
+
+**注册第一台设备**：在运行服务器的电脑上执行下面的命令，在页面上输入显示的 6 位注册码（5 分钟内有效，仅可使用一次）。
+
+```bash
+node bin/cli.mjs auth code    # 如果启动时指定了 --data-dir，请加上同样的参数
+```
+
+只有在没有任何已注册设备时，`auth code` 才会给出注册码。添加更多设备时，请在已登录设备的“设置”中点按“添加设备”。同一 Apple 账户的设备可以直接用同步的通行密钥登录。
+
+**如果所有设备都丢失了**：`node bin/cli.mjs auth reset` 会删除已注册的设备和登录状态（卡片和设置保留）。然后再次执行 `auth code`。
+
+| 模式 | 要求 |
+| --- | --- |
+| `--auth on`（默认） | 每台设备登录一次。有效 30 天，使用时顺延，最长 90 天 |
+| `--auth strict` | 此外，批准重要卡片、在页面上修改与安全相关的设置（创建方针、暂停、通知、免打扰时段）、添加或删除设备时，每次都需要通行密钥。无法滑动批准重要卡片 |
+| `--auth off` | 无需登录。有风险，见下文 |
+
+**AI 发起的设置变更**：在 `on` 和 `strict` 下，AI 通过 MCP 修改暂停、通知、创建方针、免打扰时段，或开启重要卡片的滑动批准时，不会立即生效，而是作为“设置变更请求”显示在页面上。“变更前 → 变更后”的内容由服务器生成，批准后才生效。
+
+**提醒**：注册或删除设备、重置、签发注册码会一直显示在页面上，直到你确认，同时发送到 ntfy。这些提醒和变更请求不受通知开关、项目暂停和免打扰时段的影响。
 
 ---
 
@@ -110,7 +136,7 @@ Web 界面只接受发给 `localhost` 和 `--web-url` 所指主机的请求。
 - 每个项目：暂停、排序、名称、图标、颜色、汇总与紧急通知、汇总间隔和发送分钟、重要卡片的滑动批准、创建方针、理由选项
 - 全局：语言、免打扰时段、测试通知
 
-不带启动选项 `--allow-high-risk-swipe` 时，无法开启重要卡片的滑动批准。
+不带启动选项 `--allow-high-risk-swipe` 时，无法开启重要卡片的滑动批准。在 `--auth on` 和 `strict` 下，通过 MCP 修改与安全相关的设置需要你批准（[使用通行密钥登录](#使用通行密钥登录)）。
 
 ## MCP 工具
 
@@ -121,7 +147,7 @@ Web 界面只接受发给 `localhost` 和 `--web-url` 所指主机的请求。
 | `get_settings` / `update_settings` | 读取全部设置／修改全局设置（语言、免打扰时段） |
 | `create_upload` | 获取一次性上传 URL（10 分钟）。图片 20 MB，视频 95 MB，其他文件 50 MB |
 | `create_card` | 创建卡片。`guidelines_rev` 过期时会拒绝，因此 AI 会先读方针 |
-| `get_card` / `list_cards` | 读取回答 |
+| `get_card` / `list_cards` | 读取回答。`get_card` 也可读取设置变更请求的状态 |
 | `update_card` | 修改卡片（`rev` 递增，之前的回答失效）或关闭 |
 | `reply_card` | 回复被退回的卡片 |
 
@@ -149,12 +175,14 @@ Web 界面只接受发给 `localhost` 和 `--web-url` 所指主机的请求。
 | `--public-mcp-url` | `CARDS_PUBLIC_MCP_URL` | 无。上传 URL 根据请求的主机生成。当 MCP 位于隧道或代理之后时请指定 |
 | `--ntfy-url` | `CARDS_NTFY_URL` | 无（不通知）。主题名是机密，建议用环境变量 |
 | `--lang` | `CARDS_LANG` | 根据 `LANG` 判断，否则为 `en`。可选 `en`、`ja`、`zh-CN`、`ko` |
+| `--auth` | `CARDS_AUTH` | `on`。可选 `on`、`strict`、`off`（[使用通行密钥登录](#使用通行密钥登录)） |
 
 ## 有风险的选项
 
 | 选项 | 环境变量 | 你放弃的东西 |
 | --- | --- | --- |
 | `--allow-high-risk-swipe` | `CARDS_ALLOW_HIGH_RISK_SWIPE=1` | 配合项目设置 `allow_swipe_high_risk`，重要卡片可以一次滑动批准 |
+| `--auth off` | `CARDS_AUTH=off` | 任何能访问 Web 端口的人（包括本机上的 AI agent）都能阅读、回答卡片并修改设置 |
 
 ---
 
@@ -167,9 +195,15 @@ Web 界面只接受发给 `localhost` 和 `--web-url` 所指主机的请求。
 | MCP（8792） | `/mcp`（Bearer 令牌）、`/uploads/<一次性令牌>`、`/healthz` | 可以公开到互联网（例如通过 Cloudflare Tunnel）。没有频率限制 |
 | Web（8793） | Web 界面和回答 API | **只限你自己的设备** |
 
-**Web 界面没有身份验证。** 任何能访问它的人都能阅读并回答卡片。切勿公开到互联网。在共享的 tailnet 上，请限制可访问的人。
+**Web 界面及其 API 需要用通行密钥登录**（`--auth off` 除外）。本机上的 AI agent 即使直接调用 API，也无法回答卡片或修改设置。切勿把 Web 端口公开到互联网。
 
-**在同一台机器上拥有 shell 权限的 AI agent 可以直接调用 Web API 回答自己的卡片（包括重要卡片），也能修改创建方针、通知等设置。** MCP 中没有回答工具并不能阻止这样的 agent。设备注册可以提高门槛，但尚未实现。用另一个操作系统用户运行服务器也防不住，因为同一台机器上的所有用户都能连接到同一个 `127.0.0.1` 端口。要防止这种情况，请把服务器运行在 AI agent 无法操作的另一台机器上。让 agent 只能通过隧道或代理访问 MCP 端口，并限制访问，使 Web 界面只有手机能打开（例如使用 Tailscale ACL）。
+仍然防不住的情况：
+
+- 以**同一操作系统用户**运行并拥有 shell 的 AI agent 可以直接修改数据库或代码，也可以执行 `auth reset` 和 `auth code` 注册自己的设备（你会被登出并看到提醒）。要防止这种情况，请在另一台机器上运行服务器，或用 AI agent 无法触及其文件的另一个操作系统用户运行。
+- 在第一台设备注册之前，任何能执行 `auth code` 的人都可以注册。启动后请立即注册。
+- 能操作你已登录浏览器的 AI agent 可以冒充你操作。请在不用的浏览器上退出登录。在 `on` 模式下，批准重要卡片不再额外确认。
+- tailnet 内未登录的设备可以连续输错 5 次使注册码失效（你会看到提醒）。
+- Safari 标签页超过 7 天未打开时，登录状态可能会消失。
 
 已经做到的：
 

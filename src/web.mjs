@@ -4,6 +4,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { pipeline } from 'node:stream';
 import { fileURLToPath } from 'node:url';
+import { PROJECT_SAFETY } from './changes.mjs';
 import { UserError, fail } from './errors.mjs';
 import { LANGUAGES, translator } from './web/i18n.js';
 
@@ -13,6 +14,7 @@ const STATIC = {
   '/': ['index.html', 'text/html; charset=utf-8'],
   '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
   '/swipe.js': ['swipe.js', 'text/javascript; charset=utf-8'],
+  '/passkey.js': ['passkey.js', 'text/javascript; charset=utf-8'],
   '/i18n.js': ['i18n.js', 'text/javascript; charset=utf-8'],
   ...Object.fromEntries(Object.keys(LANGUAGES).map((code) =>
     [`/locales/${code}.js`, [`locales/${code}.js`, 'text/javascript; charset=utf-8']])),
@@ -43,6 +45,7 @@ function only(body, allowed) {
 const sendJson = (res, status, body) => {
   res.writeHead(status, { ...SECURITY_HEADERS, 'content-type': 'application/json; charset=utf-8' });
   res.end(JSON.stringify(body));
+  return true;
 };
 
 async function readJson(req) {
@@ -97,7 +100,7 @@ function serveAttachment(req, res, file) {
   return pipeline(fs.createReadStream(file.filePath, { start, end }), res, () => {});
 }
 
-export function createWebHttpServer({ store, notifier, webUrl, serverInfo, log = console.error }) {
+export function createWebHttpServer({ store, notifier, auth, changes, strict, webUrl, serverInfo, log = console.error }) {
   const publicHost = webUrl ? new URL(webUrl).host : null;
 
   // 別のサイトや DNS rebinding から回答されないようにする
@@ -112,7 +115,142 @@ export function createWebHttpServer({ store, notifier, webUrl, serverInfo, log =
     }
   }
 
-  async function onRequest(req, res) {
+  // パスキーを結びつけるホスト。リクエストの値は使わず、起動時の設定から決める
+  function relyingParty(server) {
+    if (webUrl) {
+      const url = new URL(webUrl);
+      return { rpID: url.hostname, origin: url.origin };
+    }
+    return { rpID: 'localhost', origin: `http://localhost:${server.address().port}` };
+  }
+
+  // 添付は、認証が有効なら期限つきの署名 URL で配る
+  const withFileUrls = (card) => ({
+    ...card,
+    attachments: card.attachments.map((a) => ({ ...a, url: auth.signFile(`/files/${card.project}/${a.id}`) })),
+  });
+
+  function state(current) {
+    const cards = store.listCards({}, 'human');
+    const base = {
+      projects: store.listProjects(),
+      cards,
+      settings: store.getSettings(),
+      server: serverInfo,
+      language: store.language(),
+    };
+    if (!auth) return base;
+    return {
+      ...base,
+      cards: cards.map(withFileUrls),
+      requests: changes.pending(),
+      devices: auth.devices(current.credentialId),
+      notices: auth.unseen(current.credentialId),
+    };
+  }
+
+  // strict では、安全に関わる値が実際に変わるときだけ、パスキーを求める
+  const changesSafety = (project, body) =>
+    PROJECT_SAFETY.some((key) => body[key] !== undefined
+      && (typeof body[key] === 'string' ? body[key].trim() : body[key]) !== project[key]);
+  const changesQuiet = (body) => {
+    const settings = store.getSettings();
+    return ['quiet_start', 'quiet_end'].some((key) => body[key] !== undefined && body[key] !== settings[key]);
+  };
+
+  // ログイン前に使える入口（パスキーの登録とログイン）
+  async function publicAuth(req, res, pathname, server) {
+    const rp = relyingParty(server);
+    if (pathname === '/api/auth/login/options') {
+      await readJson(req);
+      return sendJson(res, 200, await auth.loginOptions(rp));
+    }
+    if (pathname === '/api/auth/login') return sendJson(res, 200, { token: await auth.login(await readJson(req), rp) });
+    if (pathname === '/api/auth/register/options') {
+      return sendJson(res, 200, await auth.registerOptions((await readJson(req)).code, rp));
+    }
+    if (pathname === '/api/auth/register') {
+      const token = await auth.register(await readJson(req), rp, req.headers['user-agent']);
+      void notifier.flush();
+      return sendJson(res, 200, { token });
+    }
+    return null;
+  }
+
+  async function post(req, res, pathname, current, server) {
+    const url = pathname;
+    // strict の確認。assertion は本文から外して、以降の処理に渡す
+    const confirmed = async (body, needed) => {
+      const { assertion, ...rest } = body;
+      if (strict && needed(rest)) await auth.confirm(current, url, body, relyingParty(server));
+      return rest;
+    };
+
+    const answer = pathname.match(/^\/api\/cards\/(c_[a-f0-9]+)\/answer$/);
+    if (answer) {
+      const body = await confirmed(await readJson(req),
+        (b) => b.decision === 'approve' && store.getCard(answer[1], 'human').risk === 'high');
+      return sendJson(res, 200, store.answer(answer[1], body, 'web'));
+    }
+    const undo = pathname.match(/^\/api\/cards\/(c_[a-f0-9]+)\/undo$/);
+    if (undo) return sendJson(res, 200, store.undo(undo[1], (await readJson(req)).response_id));
+    const project = pathname.match(/^\/api\/projects\/([a-z0-9-]+)$/);
+    if (project) {
+      const found = store.getProject(project[1]);
+      const body = only(await confirmed(await readJson(req), (b) => changesSafety(found, b)), PROJECT_FIELDS);
+      const updated = store.updateProject({ ...body, project: found.slug });
+      if (body.digest_minutes !== undefined || body.digest_offset !== undefined) notifier.reschedule(found.slug);
+      return sendJson(res, 200, { project: updated });
+    }
+    if (pathname === '/api/settings') {
+      const settings = store.updateSettings(only(await confirmed(await readJson(req), changesQuiet), SETTING_FIELDS));
+      notifier.reschedule();
+      return sendJson(res, 200, { settings });
+    }
+    if (pathname === '/api/notifications/test') {
+      await readJson(req);
+      return sendJson(res, 200, await notifier.test());
+    }
+    if (!auth) return null;
+
+    const request = pathname.match(/^\/api\/requests\/(r_[a-f0-9]+)$/);
+    if (request) {
+      const { decision } = await confirmed(await readJson(req), (b) => b.decision === 'approve');
+      if (decision !== 'approve' && decision !== 'reject') fail('error.decision');
+      const decided = changes.decide(request[1], decision);
+      if (decision === 'approve' && !decided.project) notifier.reschedule();
+      return sendJson(res, 200, { request: decided });
+    }
+    if (pathname === '/api/auth/nonce') {
+      await readJson(req);
+      return sendJson(res, 200, auth.nonce(current));
+    }
+    if (pathname === '/api/auth/code') {
+      await confirmed(await readJson(req), () => true);
+      const code = auth.issueCode();
+      void notifier.flush();
+      return sendJson(res, 200, code);
+    }
+    const device = pathname.match(/^\/api\/auth\/devices\/([A-Za-z0-9_-]+)\/remove$/);
+    if (device) {
+      await confirmed(await readJson(req), () => true);
+      auth.removeDevice(device[1]);
+      void notifier.flush();
+      return sendJson(res, 200, {});
+    }
+    if (pathname === '/api/auth/seen') {
+      auth.markSeen(current.credentialId, (await readJson(req)).id);
+      return sendJson(res, 200, {});
+    }
+    if (pathname === '/api/auth/logout') {
+      await readJson(req);
+      auth.logout(current);
+      return sendJson(res, 200, {});
+    }
+    return null;
+  }
+
+  async function onRequest(req, res, server) {
     checkRequest(req);
     const url = new URL(req.url || '/', 'http://localhost');
     const { pathname } = url;
@@ -122,14 +260,19 @@ export function createWebHttpServer({ store, notifier, webUrl, serverInfo, log =
         res.writeHead(200, { 'content-type': 'text/plain' });
         return res.end('ok');
       }
+      // パスキーは登録したホストでしか使えないので、このコンピューターのアドレスで開いたら移す
+      const host = String(req.headers.host || '');
+      if (auth && pathname === '/' && /^(127\.0\.0\.1|localhost)(:\d+)?$/.test(host)) {
+        const { origin } = relyingParty(server);
+        if (new URL(origin).host !== host) {
+          res.writeHead(302, { ...SECURITY_HEADERS, location: `${origin}/` });
+          return res.end();
+        }
+      }
       if (pathname === '/api/state') {
-        return sendJson(res, 200, {
-          projects: store.listProjects(),
-          cards: store.listCards({}, 'human'),
-          settings: store.getSettings(),
-          server: serverInfo,
-          language: store.language(),
-        });
+        const current = auth?.session(req.headers.authorization);
+        if (auth && !current) return loginRequired(res);
+        return sendJson(res, 200, state(current));
       }
       // ホーム画面に追加するときの名前を、選んでいる言語にする
       if (pathname === '/manifest.webmanifest') {
@@ -139,7 +282,10 @@ export function createWebHttpServer({ store, notifier, webUrl, serverInfo, log =
         return res.end(JSON.stringify({ ...manifest, name, short_name: name, lang: store.language() }));
       }
       const file = pathname.match(/^\/files\/([a-z0-9-]+)\/(up_[a-f0-9]+)$/);
-      if (file) return serveAttachment(req, res, store.attachmentFile(file[1], file[2]));
+      if (file) {
+        if (auth && !auth.checkFile(pathname, url.searchParams)) fail('Forbidden', {}, 403);
+        return serveAttachment(req, res, store.attachmentFile(file[1], file[2]));
+      }
       const asset = STATIC[pathname];
       if (asset) {
         const [name, type] = asset;
@@ -149,34 +295,22 @@ export function createWebHttpServer({ store, notifier, webUrl, serverInfo, log =
     }
 
     if (req.method === 'POST') {
-      const answer = pathname.match(/^\/api\/cards\/(c_[a-f0-9]+)\/answer$/);
-      if (answer) return sendJson(res, 200, store.answer(answer[1], await readJson(req), 'web'));
-      const undo = pathname.match(/^\/api\/cards\/(c_[a-f0-9]+)\/undo$/);
-      if (undo) return sendJson(res, 200, store.undo(undo[1], (await readJson(req)).response_id));
-      const project = pathname.match(/^\/api\/projects\/([a-z0-9-]+)$/);
-      if (project) {
-        const body = only(await readJson(req), PROJECT_FIELDS);
-        const { slug } = store.getProject(project[1]);
-        const updated = store.updateProject({ ...body, project: slug });
-        if (body.digest_minutes !== undefined || body.digest_offset !== undefined) notifier.reschedule(slug);
-        return sendJson(res, 200, { project: updated });
-      }
-      if (pathname === '/api/settings') {
-        const settings = store.updateSettings(only(await readJson(req), SETTING_FIELDS));
-        notifier.reschedule();
-        return sendJson(res, 200, { settings });
-      }
-      if (pathname === '/api/notifications/test') {
-        await readJson(req);
-        return sendJson(res, 200, await notifier.test());
-      }
+      if (auth && await publicAuth(req, res, pathname, server) !== null) return undefined;
+      const current = auth?.session(req.headers.authorization);
+      if (auth && !current) return loginRequired(res);
+      if (await post(req, res, pathname, current, server) !== null) return undefined;
     }
 
     return sendJson(res, 404, { error: 'Not Found' });
   }
 
-  return http.createServer((req, res) => {
-    onRequest(req, res).catch((error) => {
+  const loginRequired = (res) => sendJson(res, 401, {
+    error: translator(store.language())('error.loginRequired'),
+    login: { registered: auth.count() > 0, language: store.language() },
+  });
+
+  const server = http.createServer((req, res) => {
+    onRequest(req, res, server).catch((error) => {
       if (!(error instanceof UserError)) log(`[swipe-decision-cards] Web: ${error.stack}`);
       if (!res.headersSent) {
         sendJson(res, error.status ?? 500, {
@@ -185,4 +319,5 @@ export function createWebHttpServer({ store, notifier, webUrl, serverInfo, log =
       }
     });
   });
+  return server;
 }

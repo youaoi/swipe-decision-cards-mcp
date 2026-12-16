@@ -8,4 +8,4 @@ Only the latest version on `main` is supported.
 
 ## Known limitations
 
-The web UI has no authentication, and an agent with shell access on the same machine can call its API. See "What it protects, and what it doesn't" in the [README](README.md) and [issue #1](https://github.com/youaoi/swipe-decision-cards-mcp/issues/1).
+The web UI needs a passkey login, but an agent with a shell running as the same OS user can still edit the data or the code, or reset the registered devices. See "What it protects, and what it doesn't" in the [README](README.md). With `--auth off` there is no authentication at all.

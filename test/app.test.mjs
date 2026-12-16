@@ -19,7 +19,7 @@ async function setup(t, options = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cards-test-'));
   const apiKeyFile = path.join(dir, 'keys');
   fs.writeFileSync(apiKeyFile, 'test-key\n');
-  const app = await startApp({ dataDir: path.join(dir, 'data'), apiKeyFile, mcpPort: 0, webPort: 0, undoSeconds: 0, lang: 'ja', ...options });
+  const app = await startApp({ dataDir: path.join(dir, 'data'), apiKeyFile, mcpPort: 0, webPort: 0, undoSeconds: 0, lang: 'ja', auth: 'off', ...options });
   const mcpBase = `http://127.0.0.1:${app.mcpPort}`;
   const webBase = `http://127.0.0.1:${app.webPort}`;
   const client = new Client({ name: 'test', version: '0' });
@@ -273,7 +273,7 @@ test('画面からの設定変更は、許可した項目と同じオリジン�
   assert.deepEqual([changed.body.project.paused, changed.body.project.notify_urgent, changed.body.project.digest_offset], [true, false, 15]);
   const state = await (await fetch(`${webBase}/api/state`)).json();
   assert.deepEqual(state.projects.map((p) => p.slug), ['site', 'game']);
-  assert.deepEqual(state.server, { notify_configured: false, high_risk_swipe_available: false, default_language: 'ja' });
+  assert.deepEqual(state.server, { notify_configured: false, high_risk_swipe_available: false, default_language: 'ja', auth: 'off' });
   assert.equal(state.projects[1].guidelines_rev, 1, '表示や通知の変更では版を上げない');
   assert.match((await call('create_card', card())).notice, /一時停止/);
 
@@ -507,7 +507,7 @@ test('キーファイルを書き換えると、再起動なしで反映する',
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cards-keys-'));
   const apiKeyFile = path.join(dir, 'keys');
   fs.writeFileSync(apiKeyFile, 'old-key\n');
-  const app = await startApp({ dataDir: path.join(dir, 'data'), apiKeyFile, mcpPort: 0, webPort: 0, lang: 'ja' });
+  const app = await startApp({ dataDir: path.join(dir, 'data'), apiKeyFile, mcpPort: 0, webPort: 0, lang: 'ja', auth: 'off' });
   t.after(async () => {
     await app.close();
     fs.rmSync(dir, { recursive: true, force: true });

@@ -243,6 +243,28 @@ svg.inline { width: 13px; height: 13px; margin-right: 4px; vertical-align: -2px;
 .panel textarea { width: 100%; padding: 8px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); resize: none; font-size: 16px; }
 .send { position: sticky; bottom: 0; padding: 12px; border-radius: 99px; background: var(--accent); color: var(--on-accent); font-weight: 700; }
 
+/* ---- ログイン、お知らせ、設定の変更リクエスト ---- */
+nav[hidden] { display: none; }
+/* 入りきらないときに上が切れないように、余白で中央に寄せる */
+main.login > :first-child { margin-top: auto; }
+main.login > :last-child { margin-bottom: auto; }
+.login h1 { font-size: 21px; margin-bottom: 12px; }
+.login code { display: block; padding: 8px; border-radius: 8px; background: var(--sunken); font-size: 13px; overflow-wrap: anywhere; user-select: all; -webkit-user-select: all; }
+.login .field input, .code { font-size: 24px; font-weight: 800; letter-spacing: .2em; text-align: center; }
+.button.wide { width: 100%; min-height: 44px; align-self: stretch; }
+.button.reject, .button.approve { flex: 1; min-height: 44px; border-width: 2px; }
+.button.reject { border-color: var(--no); color: var(--no); }
+.button.approve { border-color: var(--yes); color: var(--yes); }
+.block { display: block; }
+.alert { display: flex; align-items: center; gap: 8px; margin: 8px 12px 0; padding: 8px 12px; border: 2px solid var(--undo); border-radius: 12px; background: var(--surface); font-size: 13px; }
+.alert ul { flex: 1; min-width: 0; max-height: 112px; overflow-y: auto; list-style: none; }
+.alert.requests { width: calc(100% - 24px); font-weight: 700; color: var(--undo); }
+.diff dt { font-size: 11px; font-weight: 700; color: var(--muted); }
+.diff dd { max-height: 160px; overflow-y: auto; margin-bottom: 4px; padding: 4px 8px; border-radius: 8px; background: var(--sunken); white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; }
+.dialog-body .box { display: flex; flex-direction: column; gap: 8px; }
+.backdrop.over { z-index: 30; }
+.confirm { position: fixed; z-index: 31; top: 50%; left: 24px; right: 24px; max-width: 400px; margin: 0 auto; translate: 0 -50%; display: flex; flex-direction: column; gap: 8px; padding: 16px; border-radius: 16px; background: var(--surface); }
+
 /* ---- 出たり消えたりする動き ---- */
 .dialog { animation: sheet-in .26s cubic-bezier(.2, .8, .2, 1); }
 .backdrop { animation: fade-in .2s ease-out; }

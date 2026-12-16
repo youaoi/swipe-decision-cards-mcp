@@ -29,7 +29,7 @@ const englishRules = (lang) => [
 ].map((rule) => `- ${rule}`).join('\n');
 
 // 文字数の上限は言語で変わるので、接続のたびに組み立てる
-function toolsFor(lang) {
+function toolsFor(lang, guarded) {
   const limits = limitsFor(lang);
   const cardProperties = {
     asker: str('Fixed name of the asking agent (spell it the same every time)'),
@@ -62,6 +62,11 @@ function toolsFor(lang) {
     items: object({ upload_id: str('upload_id from create_upload'), caption: str('Caption') }, ['upload_id']),
   };
 
+  // 認証が有効なら、安全に関わる変更は人の承認を待つ
+  const approval = guarded
+    ? ' Changes to paused, notifications, card_guidelines, quiet hours and enabling swipe approval are not applied at once: the user approves them on the web screen (pending_approval). Check each card_id with get_card.'
+    : '';
+
   return [
     {
       name: 'get_project',
@@ -70,7 +75,7 @@ function toolsFor(lang) {
     },
     {
       name: 'update_project',
-      description: 'Create or change a project: visibility, notifications, color, guidelines, reason choices and so on. Only the given fields change.',
+      description: `Create or change a project: visibility, notifications, color, guidelines, reason choices and so on. Only the given fields change.${approval}`,
       inputSchema: object({
         project: str('Identifier (lowercase letters, digits, hyphens)'),
         name: str('Display name'),
@@ -94,7 +99,7 @@ function toolsFor(lang) {
     },
     {
       name: 'update_settings',
-      description: 'Change global settings. normal notifications wait until quiet hours end (urgent ones are sent). Use only when the user asks.',
+      description: `Change global settings. normal notifications wait until quiet hours end (urgent ones are sent). Use only when the user asks.${approval}`,
       inputSchema: object({
         quiet_start: str('Start of quiet hours (HH:MM). To turn off, send empty strings for both'),
         quiet_end: str('End of quiet hours (HH:MM)'),
@@ -118,7 +123,7 @@ function toolsFor(lang) {
     },
     {
       name: 'get_card',
-      description: 'Read a card and its answer. status open means unanswered. verdict is the answer.',
+      description: 'Read a card and its answer. status open means unanswered. verdict is the answer. An id starting with r_ is a setting change request (status pending, approved, rejected, stale or replaced).',
       inputSchema: object({ card_id: str('Card ID') }, ['card_id']),
     },
     {
@@ -153,7 +158,8 @@ const summary = (c) => ({
   urgency: c.urgency, verdict: c.verdict && { approved: c.verdict.approved, decision: c.verdict.decision, has_conditions: c.verdict.has_conditions },
 });
 
-export function createToolHandler({ store, notifier, webUrl, serverInfo }) {
+// changes があれば（認証が有効なら）、安全に関わる設定の変更は承認待ちにする
+export function createToolHandler({ store, notifier, changes, webUrl, serverInfo }) {
   const cardUrl = (id) => (webUrl ? `${webUrl}/#card=${id}` : undefined);
   const t = (key, params) => translator(store.language())(key, params);
   // カードを書く言語、その言語の固定ルールと文字数の上限
@@ -166,20 +172,29 @@ export function createToolHandler({ store, notifier, webUrl, serverInfo }) {
       limits: { title: limits.title, question: limits.question, label: limits.label, yes_reason: limits.yesReason },
     };
   };
+  const waiting = (requests) => {
+    if (!requests.length) return {};
+    void notifier.flush();
+    return {
+      pending_approval: requests.map(({ id, field, before, after, status }) => ({ card_id: id, field, before, after, status })),
+      note: t('notice.pendingApproval'),
+      url: webUrl ? `${webUrl}/#requests` : undefined,
+    };
+  };
   const handlers = {
     get_project: ({ project }) => project
       ? { project: store.getProject(project), ...writing() }
       : { projects: store.listProjects().map(({ slug, name, emoji, guidelines_rev, paused }) => ({ project: slug, name, emoji, guidelines_rev, paused })) },
     update_project: (args) => {
-      const project = store.updateProject(args);
+      const { project, requests } = changes ? changes.updateProject(args) : { project: store.updateProject(args), requests: [] };
       if (args.digest_minutes !== undefined || args.digest_offset !== undefined) notifier.reschedule(project.slug);
-      return { project };
+      return { project, ...waiting(requests) };
     },
     get_settings: () => ({ settings: store.getSettings(), server: serverInfo, projects: store.listProjects() }),
     update_settings: (args) => {
-      const settings = store.updateSettings(args);
+      const { settings, requests } = changes ? changes.updateSettings(args) : { settings: store.updateSettings(args), requests: [] };
       notifier.reschedule();
-      return { settings };
+      return { settings, ...waiting(requests) };
     },
     create_upload: (args, { baseUrl }) => {
       if (!baseUrl) fail('error.host');
@@ -195,7 +210,7 @@ export function createToolHandler({ store, notifier, webUrl, serverInfo }) {
         : undefined;
       return { card_id: card.id, rev: card.rev, status: card.status, url: cardUrl(card.id), notice };
     },
-    get_card: ({ card_id }) => store.getCard(card_id),
+    get_card: ({ card_id }) => (changes && String(card_id).startsWith('r_') ? changes.get(card_id) : store.getCard(card_id)),
     list_cards: (args) => ({ cards: store.listCards(args).map(summary) }),
     update_card: (args) => {
       const card = store.updateCard(args);
@@ -279,9 +294,9 @@ export function baseUrlFrom(headers, publicUrl) {
   return `${local ? 'http' : 'https'}://${host}`;
 }
 
-export function createMcpHttpServer({ store, notifier, serverInfo, apiKeyFile, webUrl, publicMcpUrl, version, log = console.error }) {
+export function createMcpHttpServer({ store, notifier, changes, serverInfo, apiKeyFile, webUrl, publicMcpUrl, version, log = console.error }) {
   const verify = createKeyVerifier(apiKeyFile);
-  const handle = createToolHandler({ store, notifier, webUrl, serverInfo });
+  const handle = createToolHandler({ store, notifier, changes, webUrl, serverInfo });
 
   function createServer() {
     const server = new Server(
@@ -291,7 +306,7 @@ export function createMcpHttpServer({ store, notifier, serverInfo, apiKeyFile, w
         instructions: `When you need a decision from the user, make a decision card instead of waiting in chat. Read the guidelines with get_project first. Keep working on other things while you wait.\n${englishRules(store.language())}`,
       },
     );
-    server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: toolsFor(store.language()) }));
+    server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: toolsFor(store.language(), Boolean(changes)) }));
     server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
       try {
         const result = handle(request.params.name, request.params.arguments, {

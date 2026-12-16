@@ -1,8 +1,16 @@
 #!/usr/bin/env node
+import fs from 'node:fs';
+import path from 'node:path';
 import { parseArgs } from 'node:util';
-import { defaults, startApp } from '../src/app.mjs';
+import { defaults, startApp, startLanguage } from '../src/app.mjs';
+import { createAuth } from '../src/auth.mjs';
+import { UserError } from '../src/errors.mjs';
+import { createStore } from '../src/store.mjs';
+import { translator } from '../src/web/i18n.js';
 
 const HELP = `Usage: swipe-decision-cards-mcp --api-key-file <path> [options]
+       swipe-decision-cards-mcp auth code [--data-dir <path>]    Show a code to register the first device
+       swipe-decision-cards-mcp auth reset [--data-dir <path>]   Remove every registered device and login
 
   --api-key-file <path>    File with one API key per line (CARDS_API_KEY_FILE)
   --mcp-port <port>        MCP port, default ${defaults.mcpPort} (CARDS_MCP_PORT)
@@ -12,6 +20,10 @@ const HELP = `Usage: swipe-decision-cards-mcp --api-key-file <path> [options]
   --public-mcp-url <url>   Public URL of the MCP endpoint (CARDS_PUBLIC_MCP_URL)
   --ntfy-url <url>         ntfy topic URL; prefer the variable (CARDS_NTFY_URL)
   --lang <code>            en, ja, zh-CN or ko (CARDS_LANG)
+  --auth <mode>            Passkey login for the web UI, default on (CARDS_AUTH)
+                             on      log in once per device
+                             strict  also ask for high-risk approvals and safety settings
+                             off     Risky: anyone who can reach the web port can answer
   --allow-high-risk-swipe  Risky: allow approving high-risk cards by swiping (CARDS_ALLOW_HIGH_RISK_SWIPE=1)
   -h, --help               Show this help
 
@@ -23,9 +35,12 @@ function exitWithUsage(message) {
 }
 
 let values;
+let positionals;
 try {
-  ({ values } = parseArgs({
+  ({ values, positionals } = parseArgs({
+    allowPositionals: true,
     options: {
+      auth: { type: 'string' },
       'mcp-port': { type: 'string' },
       'web-port': { type: 'string' },
       'data-dir': { type: 'string' },
@@ -50,6 +65,33 @@ if (values.help) {
 
 const env = process.env;
 
+// 端末の登録は、サーバーを動かしたまま、同じコンピューターから操作する
+function runAuth(command) {
+  const dataDir = values['data-dir'] ?? env.CARDS_DATA_DIR ?? defaults.dataDir;
+  // 場所を間違えて、空のデータを作らないようにする
+  if (!fs.existsSync(path.join(dataDir, 'system.sqlite'))) exitWithUsage(`No data in ${dataDir}. Start the server first, or pass --data-dir`);
+  const store = createStore({ dataDir, lang: startLanguage(values.lang ?? env.CARDS_LANG) });
+  const auth = createAuth({ store });
+  const t = translator(store.language());
+  try {
+    if (command === 'code') console.log(t('cli.code', { code: auth.issueCode({ fromCli: true }).code }));
+    else console.log(t('cli.reset', { count: auth.reset() }));
+  } catch (error) {
+    if (!(error instanceof UserError)) throw error;
+    console.error(t(error.key, error.params));
+    process.exitCode = 1;
+  } finally {
+    store.close();
+  }
+}
+
+if (positionals.length) {
+  const [group, command, ...extra] = positionals;
+  if (group !== 'auth' || !['code', 'reset'].includes(command) || extra.length) exitWithUsage(`Unknown command: ${positionals.join(' ')}`);
+  runAuth(command);
+  process.exit();
+}
+
 function port(name, value) {
   const number = Number(value);
   if (!Number.isInteger(number) || number < 1 || number > 65535) exitWithUsage(`${name} must be a port number from 1 to 65535`);
@@ -67,9 +109,12 @@ const app = await startApp({
   ntfyUrl: values['ntfy-url'] ?? env.CARDS_NTFY_URL,
   allowHighRiskSwipe: values['allow-high-risk-swipe'] ?? env.CARDS_ALLOW_HIGH_RISK_SWIPE === '1',
   lang: values.lang ?? env.CARDS_LANG,
+  auth: values.auth ?? env.CARDS_AUTH ?? defaults.auth,
 });
 
-console.error(`[swipe-decision-cards] MCP http://127.0.0.1:${app.mcpPort}/mcp  Web http://127.0.0.1:${app.webPort}/`);
+const authMode = values.auth ?? env.CARDS_AUTH ?? defaults.auth;
+const webAddress = (authMode !== 'off' && (values['web-url'] ?? env.CARDS_WEB_URL)) || `http://localhost:${app.webPort}/`;
+console.error(`[swipe-decision-cards] MCP http://127.0.0.1:${app.mcpPort}/mcp  Web ${webAddress}  auth: ${authMode}`);
 
 for (const signal of ['SIGINT', 'SIGTERM']) {
   process.on(signal, async () => {

@@ -1,5 +1,6 @@
 // 回答画面。カードの内容は AI が書くので、すべて textContent で描く（innerHTML は使わない）。
 import { LANGUAGES, matchLanguage, translator } from '/i18n.js';
+import { actionChallenge, createPasskey, getPasskey, supported } from '/passkey.js';
 import { attachSwipe, playSwipe, settle } from '/swipe.js';
 
 const $ = (id) => document.getElementById(id);
@@ -41,7 +42,16 @@ const state = {
   open: new Set(), // 設定画面で開いているプロジェクト
   drafts: new Map(), // 保存していない入力
   pressing: false,
+  login: null, // ログインが必要なときの情報
+  requests: [], // 承認待ちの設定変更
+  devices: [],
+  notices: [],
+  nonce: null, // strict の確認に使う一度きりの値
+  code: null, // この画面で出した登録コード
 };
+
+const TOKEN = 'cards.session';
+const strict = () => state.server.auth === 'strict';
 
 const DECISIONS = ['approve', 'reject', 'other'];
 const RANK = { urgent: 0, normal: 1, low: 2 };
@@ -78,6 +88,7 @@ const ICONS = {
   settings: 'M10.3 4.6L10.6 2.1L13.4 2.1L13.7 4.6L16.0 5.6L18.0 4.0L20.0 6.0L18.4 8.0L19.4 10.3L21.9 10.6L21.9 13.4L19.4 13.7L18.4 16.0L20.0 18.0L18.0 20.0L16.0 18.4L13.7 19.4L13.4 21.9L10.6 21.9L10.3 19.4L8.0 18.4L6.0 20.0L4.0 18.0L5.6 16.0L4.6 13.7L2.1 13.4L2.1 10.6L4.6 10.3L5.6 8.0L4.0 6.0L6.0 4.0L8.0 5.6zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z',
   down: 'M5 9l7 7 7-7',
   lock: 'M7 11V8a5 5 0 0 1 10 0v3M5 11h14v10H5z',
+  alert: 'M12 3 2 20h20zM12 10v4M12 17h.01',
   clip: 'M21 11.5 12.5 20a5 5 0 0 1-7-7L14 4.5a3.5 3.5 0 0 1 5 5L10.5 18a2 2 0 0 1-3-3L15 7.5',
   file: 'M14 3H6v18h12V7zM14 3v4h4',
   info: 'M12 11v6M12 7h.01M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20',
@@ -95,7 +106,7 @@ function icon(name, cls) {
 }
 
 const chip = (label, cls = '') => h('span', { class: `chip ${cls}` }, label);
-const fileUrl = (card, attachment) => `/files/${card.project}/${attachment.id}`;
+const fileUrl = (card, attachment) => attachment.url ?? `/files/${card.project}/${attachment.id}`;
 const projectOf = (slug) => state.projects.find((p) => p.slug === slug);
 const cardById = (id) => state.cards.find((c) => c.id === id);
 // 一時停止中のプロジェクトのカードは、束にも一覧にも出さない
@@ -121,39 +132,193 @@ function chips(card) {
 // ---- 通信 ----
 
 async function api(url, body) {
-  const res = await fetch(url, body === undefined ? {} : {
+  const token = localStorage.getItem(TOKEN);
+  const headers = token ? { authorization: `Bearer ${token}` } : {};
+  const res = await fetch(url, body === undefined ? { headers } : {
     method: 'POST',
-    headers: { 'content-type': 'application/json', 'x-cards-client': 'web' },
+    headers: { ...headers, 'content-type': 'application/json', 'x-cards-client': 'web' },
     body: JSON.stringify(body),
   });
   const data = await res.json().catch(() => ({}));
+  if (res.status === 401 && data.login) requireLogin(data.login);
   if (!res.ok) throw new Error(data.error || t('errorStatus', { status: res.status }));
   return data;
+}
+
+// strict の確認に使う値は、押す前に用意しておく（押した直後でないと、パスキーを呼べないブラウザがある）
+async function prepareNonce() {
+  if (!strict() || (state.nonce && Date.now() - state.nonce.at < 3 * 60_000)) return;
+  try {
+    state.nonce = { value: (await api('/api/auth/nonce', {})).nonce, at: Date.now() };
+  } catch {
+    state.nonce = null;
+  }
+}
+
+async function signed(url, body) {
+  if (!state.nonce) await prepareNonce();
+  const { value } = state.nonce ?? {};
+  if (!value) throw new Error(t('auth.retry'));
+  const response = await getPasskey(await actionChallenge(value, url, body));
+  state.nonce = null;
+  return { ...body, assertion: { nonce: value, response } };
+}
+
+// ブラウザがパスキーを呼ばせてくれなかったときや、取り消したときは、ボタンを出してやり直す
+function confirmDialog() {
+  return new Promise((resolve) => {
+    const close = (ok) => {
+      backdrop.remove();
+      box.remove();
+      resolve(ok);
+    };
+    const backdrop = h('div', { class: 'backdrop over', onclick: () => close(false) });
+    const box = h('div', { class: 'confirm', role: 'alertdialog', 'aria-modal': 'true', 'aria-label': t('auth.confirm') },
+      h('p', {}, t('auth.confirmNote')),
+      h('button', { class: 'button primary wide', onclick: () => close(true) }, t('auth.confirm')),
+      h('button', { class: 'button wide', onclick: () => close(false) }, t('cancel')));
+    document.body.append(backdrop, box);
+  });
+}
+
+// strict なら、パスキーの確認を付けて送る。取り消した場合は null
+async function send(url, body, confirm) {
+  if (!confirm || !strict()) return api(url, body);
+  for (;;) {
+    let request;
+    try {
+      request = await signed(url, body);
+    } catch (error) {
+      if (error.name !== 'NotAllowedError') throw error;
+      if (!await confirmDialog()) return null;
+      await prepareNonce();
+      continue;
+    }
+    try {
+      return await api(url, request);
+    } finally {
+      void prepareNonce();
+    }
+  }
 }
 
 async function refresh() {
   try {
     const data = await api('/api/state');
     const switched = setLanguage(data.language);
+    state.login = null;
     state.projects = data.projects;
     state.cards = data.cards;
     state.settings = data.settings;
     state.server = data.server;
+    state.requests = data.requests ?? [];
+    state.devices = data.devices ?? [];
+    state.notices = data.notices ?? [];
+    void prepareNonce();
     if (projectOf(state.project)?.paused) state.project = null;
     if (!state.loaded) {
       state.loaded = true;
       openLinkedCard();
     }
     // 開いている詳細シートも、新しい言語で作り直す
-    if (switched && state.sheet) openSheet(state.sheet.cardId, state.sheet.decision, state.sheet.note);
+    if (switched && state.sheet?.cardId) openSheet(state.sheet.cardId, state.sheet.decision, state.sheet.note);
+    if (state.sheet?.requests && state.sheet.requests !== requestKey()) openRequests();
     render();
   } catch (error) {
-    notify(t('loadFailed', { message: error.message }));
+    if (!state.login) notify(t('loadFailed', { message: error.message }));
   }
 }
 
 function replaceCard(card) {
-  state.cards = state.cards.map((c) => (c.id === card.id ? card : c));
+  state.cards = state.cards.map((c) => (c.id === card.id ? { ...card, attachments: c.attachments } : c));
+}
+
+// ---- ログイン ----
+
+let loginOptions = null;
+let registration = null;
+
+function requireLogin({ registered, language }) {
+  setLanguage(language);
+  const first = !state.login;
+  state.login = { registered };
+  if (!first) {
+    render(); // 登録の有無が変わったときだけ作り直される
+    void prepareLogin();
+    return;
+  }
+  localStorage.removeItem(TOKEN);
+  Object.assign(state, { loaded: false, cards: [], projects: [], requests: [], devices: [], notices: [], nonce: null, code: null, rendered: '' });
+  closeSheet();
+  render();
+  void prepareLogin();
+}
+
+async function prepareLogin() {
+  if (!state.login?.registered || (loginOptions && Date.now() - loginOptions.at < 3 * 60_000)) return;
+  try {
+    loginOptions = { ...(await api('/api/auth/login/options', {})).options, at: Date.now() };
+  } catch {
+    loginOptions = null;
+  }
+}
+
+async function signedIn(token) {
+  localStorage.setItem(TOKEN, token);
+  registration = null;
+  loginOptions = null;
+  state.rendered = '';
+  await refresh();
+}
+
+async function logIn() {
+  try {
+    if (!loginOptions) await prepareLogin();
+    const { challenge } = loginOptions;
+    loginOptions = null;
+    const response = await getPasskey(challenge);
+    await signedIn((await api('/api/auth/login', { response })).token);
+  } catch (error) {
+    if (error.name !== 'NotAllowedError') notify(error.message);
+    void prepareLogin();
+  }
+}
+
+async function register(code) {
+  try {
+    registration ??= await api('/api/auth/register/options', { code });
+    const response = await createPasskey(registration.options);
+    const { ticket } = registration;
+    registration = null;
+    await signedIn((await api('/api/auth/register', { ticket, response })).token);
+  } catch (error) {
+    // コードの確認後に作成が始まらなければ、もう一度押すとパスキーを作る
+    if (error.name === 'NotAllowedError') notify(t('auth.pressAgain'));
+    else {
+      registration = null;
+      notify(error.name === 'InvalidStateError' ? t('auth.already') : error.message);
+    }
+  }
+}
+
+function loginView() {
+  const code = h('input', {
+    type: 'text', inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: '6',
+    'data-key': 'code', 'aria-label': t('auth.code'), placeholder: '000000',
+    oninput: () => { registration = null; },
+  });
+  if (!supported()) return [h('div', { class: 'box' }, h('h1', {}, t('appName')), h('p', {}, t('auth.unsupported')))];
+  return [
+    state.login.registered && h('div', { class: 'box' },
+      h('h1', {}, t('appName')),
+      h('button', { class: 'button primary wide', onclick: logIn }, icon('lock', 'inline'), t('auth.login'))),
+    h('div', { class: 'box group' },
+      h('h3', {}, t('auth.register')),
+      h('p', {}, t(state.login.registered ? 'auth.codeFromDevice' : 'auth.codeFromComputer')),
+      !state.login.registered && h('code', {}, 'swipe-decision-cards-mcp auth code'),
+      h('label', { class: 'field' }, h('span', {}, t('auth.code')), code),
+      h('button', { class: 'button wide', onclick: () => register(code.value.trim()) }, t('auth.registerThis'))),
+  ];
 }
 
 // ---- お知らせ ----
@@ -212,7 +377,8 @@ async function submit(card, body, label) {
   state.pending.add(card.id);
   render();
   try {
-    const res = await api(`/api/cards/${card.id}/answer`, { rev: card.rev, ...body });
+    const res = await send(`/api/cards/${card.id}/answer`, { rev: card.rev, ...body }, body.decision === 'approve' && card.risk === 'high');
+    if (!res) return false;
     replaceCard(res.card);
     state.undo.push({ cardId: card.id, responseId: res.response_id, until: Date.now() + res.undo_seconds * 1000, label, decision: body.decision });
     return true;
@@ -498,16 +664,20 @@ const INTERVALS = [5, 10, 15, 30, 60, 120, 180, 360, 720, 1440];
 const intervalText = (m) => (m < 60 || m % 60 ? t('interval.minutes', { n: m }) : m === 1440 ? t('interval.daily') : t('interval.hours', { n: m / 60 }));
 const clock = (m) => `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`;
 
-async function saveSettings(url, body) {
+// strict で確認が要る項目（サーバーも同じ判定をする）
+const SAFETY = ['paused', 'notify_normal', 'notify_urgent', 'card_guidelines', 'allow_swipe_high_risk', 'quiet_start', 'quiet_end'];
+const needsConfirm = (current, patch) => SAFETY.some((key) => key in patch && patch[key] !== current[key]);
+
+async function saveSettings(url, body, current = state.settings) {
   try {
-    await api(url, body);
+    if (!await send(url, body, needsConfirm(current, body))) state.rendered = '';
   } catch (error) {
     notify(error.message);
     state.rendered = ''; // 画面の表示を、保存されている値に戻す
   }
   await refresh();
 }
-const saveProject = (slug, patch) => saveSettings(`/api/projects/${slug}`, patch);
+const saveProject = (slug, patch) => saveSettings(`/api/projects/${slug}`, patch, projectOf(slug));
 
 function toggle(key, label, checked, onchange, { note, disabled } = {}) {
   return h('div', { class: 'field' },
@@ -590,10 +760,14 @@ function instructionForm(project) {
     const keys = ['guidelines', 'approve', 'reject', 'other'].map((k) => `${project.slug}.${k}`);
     const sent = keys.map((k) => state.drafts.get(k));
     try {
-      await api(`/api/projects/${project.slug}`, {
-        card_guidelines: state.drafts.get(guidelinesKey) ?? project.card_guidelines,
+      const patch = {
+        card_guidelines: (state.drafts.get(guidelinesKey) ?? project.card_guidelines).trim(),
         reasons: { approve: lines('approve'), reject: lines('reject'), other: lines('other') },
-      });
+      };
+      if (!await send(`/api/projects/${project.slug}`, patch, needsConfirm(project, patch))) {
+        save.disabled = false;
+        return;
+      }
       // 送信中に書き足した分は、入力途中として残す
       keys.forEach((k, i) => { if (state.drafts.get(k) === sent[i]) state.drafts.delete(k); });
       notify(t('saved'));
@@ -662,9 +836,111 @@ function projectPanel(p, index) {
   instructionForm(p));
 }
 
+async function deviceAction(url, confirm, after, body = {}) {
+  try {
+    const res = await send(url, body, confirm);
+    if (!res) return;
+    after(res);
+  } catch (error) {
+    notify(error.message);
+  }
+  state.rendered = '';
+  await refresh();
+  render();
+}
+
+function deviceSettings() {
+  return h('div', { class: 'box' },
+    group(t('auth.devices'),
+      state.devices.map((d) => h('div', { class: 'field row' },
+        h('span', {}, d.current ? t('auth.thisDevice', { name: d.name }) : d.name,
+          h('small', { class: 'block' }, t('auth.deviceDates', { created: dateText(d.created_at), used: dateText(d.last_used_at) }))),
+        h('button', {
+          class: 'button', 'data-key': `device.${d.id}`, disabled: state.devices.length === 1,
+          onclick: () => {
+            if (confirm(t('auth.removeConfirm', { name: d.name }))) deviceAction(`/api/auth/devices/${d.id}/remove`, true, () => {});
+          },
+        }, t('auth.remove')))),
+      state.code && Date.parse(state.code.expires_at) > Date.now() && h('div', { class: 'field' },
+        h('strong', { class: 'code' }, state.code.code),
+        h('small', {}, t('auth.codeNote'))),
+      h('div', { class: 'field row' },
+        h('button', { class: 'button', 'data-key': 'addDevice', onclick: () => deviceAction('/api/auth/code', true, (res) => { state.code = res; }) }, t('auth.addDevice')),
+        h('button', {
+          class: 'button', 'data-key': 'logout',
+          onclick: () => deviceAction('/api/auth/logout', false, () => { localStorage.removeItem(TOKEN); }),
+        }, t('auth.logout')))));
+}
+
+// ---- 認証のお知らせと、設定の変更リクエスト ----
+
+const changeValue = (field, value) => {
+  if (field === 'quiet') return value || t('change.off');
+  if (typeof value === 'boolean') return t(value ? 'change.on' : 'change.off');
+  return value;
+};
+
+function alerts() {
+  const latest = state.notices[0];
+  return [
+    latest && h('div', { class: 'alert' },
+      h('ul', {}, state.notices.map((n) => h('li', {}, `${dateText(n.at)}　${t(`notice.${n.kind}`, n.params)}`))),
+      h('button', {
+        class: 'button', onclick: () => deviceAction('/api/auth/seen', false, () => {}, { id: latest.id }),
+      }, t('auth.seen'))),
+    state.requests.length > 0 && h('button', { class: 'alert requests', onclick: openRequests },
+      icon('alert', 'inline'), t('change.pending', { count: state.requests.length })),
+  ];
+}
+
+async function decide(request, decision) {
+  try {
+    const res = await send(`/api/requests/${request.id}`, { decision }, decision === 'approve');
+    if (!res) return;
+    notify(t(decision === 'approve' ? 'change.approved' : 'change.rejected'));
+  } catch (error) {
+    notify(error.message);
+  }
+  await refresh();
+  render();
+}
+
+const requestKey = () => state.requests.map((r) => r.id).join();
+
+function openRequests() {
+  if (!state.requests.length) return closeSheet();
+  const item = (request) => {
+    const project = request.project && projectOf(request.project);
+    return h('div', { class: 'box group' },
+      h('div', { class: 'card-head' },
+        h('strong', {}, t(`change.field.${request.field}`)),
+        h('span', { class: 'asker' }, project ? `${project.emoji} ${project.name}（${project.slug}）` : t('settings.global'))),
+      h('dl', { class: 'diff' },
+        h('dt', {}, t('change.before')), h('dd', {}, changeValue(request.field, request.before)),
+        h('dt', {}, t('change.after')), h('dd', {}, changeValue(request.field, request.after))),
+      h('div', { class: 'buttons' },
+        h('button', { class: 'button reject', onclick: () => decide(request, 'reject') }, t('change.reject')),
+        h('button', { class: 'button approve', onclick: () => decide(request, 'approve') }, t('change.approve'))));
+  };
+  const still = $('sheet').querySelector('.dialog:not(.closing)') ? ' still' : '';
+  const scroll = $('sheet').querySelector('.dialog-body')?.scrollTop ?? 0;
+  const dialog = h('div', { class: `dialog${still}`, role: 'dialog', 'aria-modal': 'true', tabindex: '-1', 'aria-label': t('change.title') },
+    h('div', { class: 'dialog-head' },
+      h('h2', {}, t('change.title')),
+      h('button', { class: 'close', 'aria-label': t('close'), onclick: closeSheet }, icon('cross'))),
+    h('div', { class: 'dialog-body' }, h('p', { class: 'reason' }, t('change.note')), state.requests.map(item)));
+  state.sheet = { requests: requestKey() };
+  $('sheet').replaceChildren(h('div', { class: `backdrop${still}`, onclick: closeSheet }), dialog);
+  $('app').inert = true;
+  dialog.querySelector('.dialog-body').scrollTop = scroll;
+  if (!still) dialog.focus();
+  return undefined;
+}
+
 function settingsView() {
   return [
     h('p', { class: 'hint' }, t('settings.hint')),
+    state.server.auth !== 'off' && deviceSettings(),
     globalSettings(),
     h('div', { class: 'box' }, h('small', {}, t('settings.fixedRuleTitle')), h('p', {}, t('settings.fixedRule'))),
     state.projects.map(projectPanel),
@@ -695,9 +971,12 @@ function fitCard(body) {
 
 // 見た目に関わる値が変わったときだけ作り直す（定期読み込みで操作を邪魔しない）
 function renderKey() {
-  if (state.view === 'settings') return JSON.stringify([state.view, state.loaded, state.lang, state.projects, state.settings, state.server]);
+  const common = [state.login, state.notices.map((n) => n.id), state.requests.map((r) => r.id)];
+  if (state.view === 'settings') {
+    return JSON.stringify([common, state.view, state.loaded, state.lang, state.projects, state.settings, state.server, state.devices, state.code]);
+  }
   return JSON.stringify([
-    state.view, state.lang, state.project, state.asker, state.complexity, state.listTab, state.page, [...state.choice],
+    common, state.view, state.lang, state.project, state.asker, state.complexity, state.listTab, state.page, [...state.choice],
     [...state.pending], state.loaded, state.projects, state.cards.map((c) => [c.id, c.rev, c.status, c.verdict?.response_id]),
   ]);
 }
@@ -713,12 +992,22 @@ function render() {
   const key = renderKey();
   if (key === state.rendered) return;
   state.rendered = key;
+  const main = $('main');
+  if (state.login) {
+    $('header').replaceChildren();
+    $('nav').replaceChildren();
+    $('nav').hidden = true;
+    main.className = 'settings login';
+    main.replaceChildren(...loginView().filter(Boolean));
+    return;
+  }
+  $('nav').hidden = false;
   const title = state.view === 'deck' ? null : t(`title.${state.view}`);
   $('header').replaceChildren(...[
+    ...alerts(),
     title && h('h1', {}, title),
     state.view !== 'settings' && projectFilters(),
   ].filter(Boolean));
-  const main = $('main');
   const focused = main.contains(document.activeElement) ? document.activeElement.dataset.key : null;
   main.className = state.view;
   const views = { deck: deckView, list: listView, settings: settingsView };
@@ -899,6 +1188,11 @@ function openSheet(cardId, decision, draft = '') {
 // ---- 起動 ----
 
 function openLinkedCard() {
+  if (location.hash === '#requests') {
+    render();
+    openRequests();
+    return;
+  }
   const id = /^#card=(c_[a-f0-9]+)$/.exec(location.hash)?.[1];
   if (!id) return;
   const card = cardById(id);
@@ -918,7 +1212,7 @@ window.addEventListener('hashchange', async () => {
 
 document.addEventListener('keydown', (event) => {
   if (event.key === 'Escape' && state.sheet) return closeSheet();
-  if (state.sheet || state.view !== 'deck' || event.repeat) return undefined;
+  if (state.login || state.sheet || state.view !== 'deck' || event.repeat) return undefined;
   if ((event.metaKey || event.ctrlKey) && event.key === 'z') {
     undo();
     return undefined;
@@ -942,7 +1236,7 @@ $('main').addEventListener('focusout', () => setTimeout(render, 0));
 
 setInterval(tickUndo, 250);
 setInterval(() => { if (!document.hidden) refresh(); }, 15_000);
-window.addEventListener('resize', () => { if (state.view === 'deck') { state.rendered = ''; render(); } });
+window.addEventListener('resize', () => { if (state.view === 'deck' && !state.login) { state.rendered = ''; render(); } });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
 setLanguage(matchLanguage(navigator.language) ?? 'en');
 render();

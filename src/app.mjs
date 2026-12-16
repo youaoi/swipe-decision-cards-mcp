@@ -2,6 +2,8 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { AUTH_MODES, createAuth } from './auth.mjs';
+import { createChanges } from './changes.mjs';
 import { createMcpHttpServer, readKeys } from './mcp.mjs';
 import { createNotifier } from './notify.mjs';
 import { createStore } from './store.mjs';
@@ -15,6 +17,7 @@ export const defaults = {
   webPort: 8793,
   dataDir: path.join(os.homedir(), '.local', 'share', 'swipe-decision-cards'),
   undoSeconds: 5,
+  auth: 'on',
 };
 
 const listen = (server, port) =>
@@ -40,6 +43,18 @@ function checkNtfyUrl(value) {
   }
 }
 
+// パスキーは、https のホスト名か localhost でしか使えない
+function checkAuth(mode, webUrl) {
+  if (!AUTH_MODES.includes(mode)) throw new Error(`Unsupported auth mode: ${mode} (use ${AUTH_MODES.join(', ')})`);
+  if (mode === 'off' || !webUrl) return;
+  const url = URL.parse(webUrl);
+  const host = url?.hostname ?? '';
+  const isIp = /^[\d.]+$/.test(host) || host.startsWith('[');
+  if (host !== 'localhost' && (url?.protocol !== 'https:' || isIp)) {
+    throw new Error('Not starting: passkeys need the web URL to be https with a host name, or http://localhost (or set --auth off)');
+  }
+}
+
 const hasKey = (file) => {
   try {
     return readKeys(file).length > 0;
@@ -55,21 +70,28 @@ export async function startApp(options) {
   }
   checkNtfyUrl(config.ntfyUrl);
   const webUrl = config.webUrl?.replace(/\/+$/, '');
+  checkAuth(config.auth, webUrl);
+  const strict = config.auth === 'strict';
+  // strict では、重要カードは毎回パスキーで承認するので、スワイプ承認は使えない
+  const allowHighRiskSwipe = Boolean(config.allowHighRiskSwipe) && !strict;
   const lang = startLanguage(config.lang);
   const store = createStore({
-    dataDir: config.dataDir, undoSeconds: config.undoSeconds, allowHighRiskSwipe: config.allowHighRiskSwipe, lang,
+    dataDir: config.dataDir, undoSeconds: config.undoSeconds, allowHighRiskSwipe, strict, lang,
   });
+  const auth = config.auth === 'off' ? null : createAuth({ store });
+  const changes = auth ? createChanges({ store }) : null;
   const notifier = createNotifier({ store, ntfyUrl: config.ntfyUrl, webUrl });
   const serverInfo = {
     notify_configured: Boolean(config.ntfyUrl),
-    high_risk_swipe_available: Boolean(config.allowHighRiskSwipe),
+    high_risk_swipe_available: allowHighRiskSwipe,
     default_language: lang,
+    auth: config.auth,
   };
   const mcp = createMcpHttpServer({
-    store, notifier, serverInfo, apiKeyFile: config.apiKeyFile, webUrl,
+    store, notifier, changes, serverInfo, apiKeyFile: config.apiKeyFile, webUrl,
     publicMcpUrl: config.publicMcpUrl?.replace(/\/+$/, ''), version,
   });
-  const web = createWebHttpServer({ store, notifier, webUrl, serverInfo });
+  const web = createWebHttpServer({ store, notifier, auth, changes, strict, webUrl, serverInfo });
   const mcpPort = await listen(mcp, config.mcpPort);
   const webPort = await listen(web, config.webPort);
 

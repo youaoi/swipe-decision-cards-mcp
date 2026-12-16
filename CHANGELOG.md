@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.6.0
+
+**Upgrading**: the web UI now asks for a passkey. After restarting, run `swipe-decision-cards-mcp auth code` on the computer running the server and register your device. A `--web-url` that is neither `https` with a host name nor `localhost` now stops the server from starting. `--auth off` keeps the old behavior.
+
+- Passkey login for the web UI and its API (`--auth on|strict|off` / `CARDS_AUTH`, default `on`). `strict` also asks for a passkey on high-risk approvals, safety settings and device changes.
+- `auth code` and `auth reset` commands. Devices can be added, removed and logged out on the Settings screen.
+- With `on` and `strict`, safety settings changed by an agent over MCP (pause, notifications, guidelines, quiet hours, enabling swipe approval) wait for your approval as a setting change request.
+- The risk of a high-risk card can no longer be lowered (all modes).
+- Device changes and change requests are notified regardless of pause, notification settings and quiet hours.
+- Attachments are served through expiring signed URLs.
+- New dependency: `@simplewebauthn/server`.
+
 ## 0.5.2
 
 - `--help` / `-h` shows the options. Unknown options and invalid port numbers now stop with a message.

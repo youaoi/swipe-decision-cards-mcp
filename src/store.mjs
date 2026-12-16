@@ -31,6 +31,9 @@ CREATE TABLE IF NOT EXISTS uploads(
 CREATE TABLE IF NOT EXISTS outbox(
   id INTEGER PRIMARY KEY, card_id TEXT NOT NULL, rev INTEGER NOT NULL,
   due_at INTEGER NOT NULL, sent_at INTEGER, error TEXT, attempts INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS notices(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, params TEXT NOT NULL, at TEXT NOT NULL,
+  due_at INTEGER NOT NULL, sent_at INTEGER, error TEXT, attempts INTEGER NOT NULL DEFAULT 0);
 `;
 
 const PROJECT_SCHEMA = `
@@ -181,7 +184,7 @@ function cardData(input, current, t, changed) {
   return data;
 }
 
-export function createStore({ dataDir, undoSeconds = 5, allowHighRiskSwipe = false, lang = 'en', now = () => Date.now() }) {
+export function createStore({ dataDir, undoSeconds = 5, allowHighRiskSwipe = false, strict = false, lang = 'en', now = () => Date.now() }) {
   const projectsDir = path.join(dataDir, 'projects');
   const filesDir = path.join(dataDir, 'files');
   const incomingDir = path.join(dataDir, 'incoming');
@@ -266,7 +269,7 @@ export function createStore({ dataDir, undoSeconds = 5, allowHighRiskSwipe = fal
     return { quiet_start: saved.quiet_start ?? '', quiet_end: saved.quiet_end ?? '', language: saved.language ?? '' };
   }
 
-  function updateSettings(input) {
+  function updateSettings(input, { dryRun = false } = {}) {
     const next = getSettings();
     for (const key of ['quiet_start', 'quiet_end']) {
       if (input[key] === undefined) continue;
@@ -283,6 +286,7 @@ export function createStore({ dataDir, undoSeconds = 5, allowHighRiskSwipe = fal
       }
       next.language = input.language;
     }
+    if (dryRun) return { current: getSettings(), next };
     const before = language();
     for (const [key, value] of Object.entries(next)) {
       system.prepare('INSERT INTO settings(key, value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(key, value);
@@ -299,7 +303,7 @@ export function createStore({ dataDir, undoSeconds = 5, allowHighRiskSwipe = fal
     return project;
   }
 
-  function updateProject(input) {
+  function updateProject(input, { dryRun = false } = {}) {
     const slug = String(input.project ?? '');
     if (!SLUG_RE.test(slug)) fail('error.slug');
     const limits = limitsFor(language());
@@ -339,9 +343,11 @@ export function createStore({ dataDir, undoSeconds = 5, allowHighRiskSwipe = fal
     if (input.allow_swipe_high_risk !== undefined) {
       next.allow_swipe_high_risk = bool(input.allow_swipe_high_risk, 'allow_swipe_high_risk');
       if (next.allow_swipe_high_risk && !allowHighRiskSwipe) {
-        fail('error.riskDisabled', {}, 403);
+        fail(strict ? 'error.riskStrict' : 'error.riskDisabled', {}, 403);
       }
     }
+    // 変更前と、検証を済ませた変更後だけを返す（承認待ちにする項目を決めるため）
+    if (dryRun) return { existing, next };
     // 作り方に関わる項目が変わったら版を上げる
     if (existing && (next.card_guidelines !== existing.card_guidelines || JSON.stringify(next.reasons) !== JSON.stringify(existing.reasons))) {
       next.guidelines_rev = existing.guidelines_rev + 1;
@@ -536,7 +542,10 @@ export function createStore({ dataDir, undoSeconds = 5, allowHighRiskSwipe = fal
     }
     if (!patch && !attachments) fail('error.nothingToUpdate');
     // 直していない項目は、前の言語で書いたままでも通す
-    const data = cardData({ ...JSON.parse(row.data), ...(patch ?? {}) }, limitsFor(language()), t, patch ?? {});
+    const before = JSON.parse(row.data);
+    const data = cardData({ ...before, ...(patch ?? {}) }, limitsFor(language()), t, patch ?? {});
+    // 重要カードを通常に下げると、承認の確認を飛ばせてしまう
+    if (before.risk === 'high' && data.risk !== 'high') fail('error.riskLower', {}, 403);
     attach(slug, card_id, attachments);
     db.prepare('UPDATE cards SET data = ?, rev = rev + 1, closed = NULL, updated_at = ? WHERE id = ?')
       .run(JSON.stringify(data), nowIso(), card_id);
@@ -621,6 +630,30 @@ export function createStore({ dataDir, undoSeconds = 5, allowHighRiskSwipe = fal
       .run(attempts + 1, now() + 60_000 * 2 ** attempts, error, id);
   }
 
+  // ---- お知らせ（認証の操作と、設定の変更リクエスト） ----
+
+  // 通知の停止、一時停止、通知しない時間帯に関係なく、すぐ送る
+  function addNotice(kind, params = {}) {
+    system.prepare('INSERT INTO notices(kind, params, at, due_at) VALUES(?,?,?,?)')
+      .run(kind, JSON.stringify(params), new Date(now()).toISOString(), now());
+  }
+  const toNotice = (row) => ({ ...row, params: JSON.parse(row.params) });
+  const dueNotices = () =>
+    system.prepare('SELECT * FROM notices WHERE sent_at IS NULL AND due_at <= ? ORDER BY id').all(now()).map(toNotice);
+  const markNotice = (id, error = null) =>
+    system.prepare('UPDATE notices SET sent_at = ?, error = ? WHERE id = ?').run(now(), error, id);
+  function retryNotice(id, error) {
+    const { attempts } = system.prepare('SELECT attempts FROM notices WHERE id = ?').get(id);
+    if (attempts >= 4) return markNotice(id, error);
+    return system.prepare('UPDATE notices SET attempts = ?, due_at = ?, error = ? WHERE id = ?')
+      .run(attempts + 1, now() + 60_000 * 2 ** attempts, error, id);
+  }
+  // 画面に出す認証のお知らせ。新しい順に10件まで
+  const authNotices = (afterId) =>
+    system.prepare("SELECT id, kind, params, at FROM notices WHERE kind LIKE 'auth.%' AND id > ? ORDER BY id DESC LIMIT 10")
+      .all(afterId).map(toNotice);
+  const lastNoticeId = () => system.prepare('SELECT COALESCE(MAX(id), 0) AS id FROM notices').get().id;
+
   // 使われなかったアップロードを消す
   function sweepUploads() {
     for (const row of system.prepare('SELECT id FROM uploads WHERE expires_at < ?').all(now())) {
@@ -635,6 +668,7 @@ export function createStore({ dataDir, undoSeconds = 5, allowHighRiskSwipe = fal
   }
 
   return {
+    db: system, addNotice, dueNotices, markNotice, retryNotice, authNotices, lastNoticeId,
     language, listProjects, getProject, updateProject, getSettings, updateSettings, pendingNotifications, postpone,
     createUpload, claimUpload, finishUpload, attachmentFile,
     getCard, listCards, createCard, updateCard, replyCard,

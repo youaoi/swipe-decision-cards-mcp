@@ -92,6 +92,32 @@ export function createNotifier({ store, ntfyUrl, webUrl, fetchImpl = fetch, now 
     return { sent: true };
   }
 
+  // 認証の操作と変更リクエストは、通知の停止に関係なく送る
+  async function sendNotices() {
+    for (const notice of store.dueNotices()) {
+      // 通知先を後から設定した場合に、古いお知らせをまとめて送らない
+      if (now() - Date.parse(notice.at) > DAY * 60_000) {
+        store.markNotice(notice.id);
+        continue;
+      }
+      let message = t(`notice.${notice.kind}`, notice.params);
+      let title = t('appName');
+      if (notice.kind === 'change') {
+        const { project, field } = notice.params;
+        const found = project && store.listProjects().find((p) => p.slug === project);
+        title = message;
+        message = `${found ? `${found.emoji} ${found.name}: ` : ''}${t(`change.field.${field}`)}`;
+      }
+      try {
+        await send({ title, message, url: webUrl ? `${webUrl}/${notice.kind === 'change' ? '#requests' : ''}` : '' });
+        store.markNotice(notice.id);
+      } catch (error) {
+        log(`[swipe-decision-cards] notification failed: ${error.message}`);
+        store.retryNotice(notice.id, error.message);
+      }
+    }
+  }
+
   let running = false;
   let again = false;
   async function flush() {
@@ -102,6 +128,7 @@ export function createNotifier({ store, ntfyUrl, webUrl, fetchImpl = fetch, now 
     }
     running = true;
     try {
+      await sendNotices();
       const due = store.dueNotifications();
       const pending = [];
       for (const item of due) {

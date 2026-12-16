@@ -182,6 +182,7 @@ export async function startDemo(lang, { seed = true, ntfyUrl = 'http://127.0.0.1
   const { startApp } = await import(path.join(repo, 'src', 'app.mjs'));
   const app = await startApp({
     dataDir: path.join(dir, 'data'), apiKeyFile, mcpPort: 0, webPort: 0, lang, ntfyUrl, allowHighRiskSwipe: false,
+    auth: 'off', // 素材はログインなしで撮る
   });
   const { store } = app;
   for (const project of PROJECTS[lang]) store.updateProject(project);

@@ -46,7 +46,7 @@ The language is chosen in this order: the setting on the Settings screen → `--
 - Node.js 24 or later
 - To answer from a phone, a private way to reach your machine, such as [Tailscale](https://tailscale.com/)
 
-The only runtime dependency is `@modelcontextprotocol/sdk`. Data is stored in SQLite (one file per project) with `node:sqlite`.
+Runtime dependencies are `@modelcontextprotocol/sdk` and `@simplewebauthn/server` (passkeys). Data is stored in SQLite (one file per project) with `node:sqlite`.
 
 ## Quick start
 
@@ -83,7 +83,33 @@ tailscale serve --bg --https=8445 http://127.0.0.1:8793
 node bin/cli.mjs --api-key-file ./api.key --web-url https://<machine>.<tailnet>.ts.net:8445
 ```
 
-The web UI only accepts requests for `localhost` and the host given in `--web-url`.
+The web UI only accepts requests for `localhost` and the host given in `--web-url`. Passkeys are tied to one host name: with `--web-url`, open that URL on this computer too (`localhost` redirects there). `--web-url` must be an `https` URL with a host name, or `localhost`.
+
+---
+
+## Log in with a passkey
+
+The web UI asks for a passkey (Face ID, Touch ID and so on).
+
+**Register the first device**: on the computer running the server, run this and enter the 6-digit code (valid for 5 minutes, once) on the screen.
+
+```bash
+node bin/cli.mjs auth code    # add the same --data-dir if you started the server with one
+```
+
+`auth code` gives a code only while no device is registered. For more devices, open Settings on a logged-in device and choose "Add device". Devices on the same Apple Account can log in with the synced passkey.
+
+**If you lose every device**: `node bin/cli.mjs auth reset` removes the registered devices and logins (cards and settings are kept). Then run `auth code` again.
+
+| Mode | What it asks |
+| --- | --- |
+| `--auth on` (default) | Log in once per device. A login lasts 30 days, extended while used, 90 days at most |
+| `--auth strict` | Also a passkey every time you approve a high-risk card, change a safety setting on the screen (guidelines, pause, notifications, quiet hours), or add or remove a device. Swipe approval of high-risk cards is not available |
+| `--auth off` | No login. Risky, see below |
+
+**Setting changes by agents**: with `on` and `strict`, when an agent changes pause, notifications, guidelines or quiet hours over MCP, or turns on swipe approval of high-risk cards, nothing changes yet. It appears on the screen as a setting change request, with "now → requested" written by the server. It applies when you approve it.
+
+**Notices**: registering or removing a device, a reset and issuing a code are shown on the screen until you confirm them, and sent to ntfy. These and change requests are sent even when notifications are off, a project is paused, or it is quiet hours.
 
 ---
 
@@ -110,7 +136,7 @@ Change these on the Settings screen, or ask your agent to do it over MCP.
 - Per project: pause, order, name, icon, color, normal and urgent notifications, digest interval and minute of the hour, swipe approval of high-risk cards, writing guidelines, reason choices
 - Global: language, quiet hours, test notification
 
-Swipe approval of high-risk cards cannot be changed without the `--allow-high-risk-swipe` startup option.
+Swipe approval of high-risk cards cannot be changed without the `--allow-high-risk-swipe` startup option. With `--auth on` or `strict`, safety settings changed over MCP wait for your approval ([Log in with a passkey](#log-in-with-a-passkey)).
 
 ## MCP tools
 
@@ -121,7 +147,7 @@ Swipe approval of high-risk cards cannot be changed without the `--allow-high-ri
 | `get_settings` / `update_settings` | Read all settings / change global settings (language, quiet hours) |
 | `create_upload` | Get a one-time upload URL (10 minutes). Images 20 MB, videos 95 MB, other files 50 MB |
 | `create_card` | Create a card. Refused if `guidelines_rev` is out of date, so agents read the guidelines first |
-| `get_card` / `list_cards` | Read answers |
+| `get_card` / `list_cards` | Read answers. `get_card` also reads the status of a setting change request |
 | `update_card` | Edit a card (its `rev` goes up and earlier answers no longer apply) or close it |
 | `reply_card` | Answer a returned card |
 
@@ -149,12 +175,14 @@ The notification body contains the question. On a public ntfy server, use a topi
 | `--public-mcp-url` | `CARDS_PUBLIC_MCP_URL` | none. Upload URLs are built from the request host. Set it when MCP is behind a tunnel or proxy |
 | `--ntfy-url` | `CARDS_NTFY_URL` | none (no notifications). The topic is a secret, so prefer the variable |
 | `--lang` | `CARDS_LANG` | from `LANG`, else `en`. One of `en`, `ja`, `zh-CN`, `ko` |
+| `--auth` | `CARDS_AUTH` | `on`. `on`, `strict` or `off` ([Log in with a passkey](#log-in-with-a-passkey)) |
 
 ## Risky options
 
 | Option | Environment variable | What you give up |
 | --- | --- | --- |
 | `--allow-high-risk-swipe` | `CARDS_ALLOW_HIGH_RISK_SWIPE=1` | With the project setting `allow_swipe_high_risk`, high-risk cards can be approved with a single swipe |
+| `--auth off` | `CARDS_AUTH=off` | Anyone who can reach the web port, including an agent on this computer, can read and answer cards and change settings |
 
 ---
 
@@ -167,9 +195,15 @@ Both listeners bind to `127.0.0.1` only.
 | MCP (8792) | `/mcp` (Bearer token), `/uploads/<one-time token>`, `/healthz` | The internet is possible (for example through Cloudflare Tunnel). There is no rate limiting |
 | Web (8793) | The web UI and the answer API | **Only your own devices** |
 
-**The web UI has no authentication.** Anyone who can reach it can read the cards and answer them. Never expose it to the internet. On a shared tailnet, restrict who can reach it.
+**The web UI and its API need a passkey login** (unless `--auth off`). An agent on the same computer that calls the API directly cannot answer cards or change settings. Never expose the web port to the internet.
 
-**An AI agent with shell access on the same machine can call the web API and answer its own cards, including high-risk ones, and change settings such as the writing guidelines and notifications.** The lack of an answering tool in MCP does not stop such an agent. Device registration would raise the bar; it is not implemented. A separate OS user does not help, because every user on a machine can connect to the same `127.0.0.1` port. To prevent it, run the server on a separate machine that the agent cannot operate. Let the agent reach only the MCP port (through a tunnel or proxy), and use access rules (for example Tailscale ACLs) so that only your phone can reach the web UI.
+What it still cannot prevent:
+
+- An agent with a shell running as **the same OS user** can edit the database or the code. It can also run `auth reset` and `auth code` and register its own device (you are logged out, and you see the notice). To prevent this, run the server on another machine, or as another OS user whose files the agent cannot touch.
+- Until the first device is registered, anyone who can run `auth code` can register. Register right after you start the server.
+- An agent that can operate a browser where you are logged in can act as you. Log out on browsers you do not use. With `on`, approving a high-risk card asks nothing more.
+- A device in your tailnet that is not logged in can use up a registration code with five wrong guesses (you see a notice).
+- Safari may forget the login of a tab you have not opened for 7 days.
 
 What it does do:
 
