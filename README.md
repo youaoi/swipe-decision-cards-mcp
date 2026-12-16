@@ -8,6 +8,8 @@
 
 An MCP server with a small web app. When an agent needs your judgement, it creates a card instead of stopping the conversation to wait. You answer on your phone: right to approve, left to reject, up for details.
 
+> **It is much handier with [Tailscale](https://tailscale.com/).** Install it on your computer and your phone, then run `tailscale serve` and pass its URL to `--web-url`: you can answer cards over HTTPS wherever you are. Nothing is published to the internet: the screen is reachable only from devices in your Tailscale network. See [Open it on your phone](#open-it-on-your-phone).
+
 ![Demo: swiping through decision cards](./assets/demo.gif)
 
 ![How it works: the agent creates a card, you get a notification, you swipe, the agent reads the answer](./assets/flow.png)
