@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.1
+
+- The project icon can be any single character. Type it on the Settings screen, below the preset emoji.
+- `update_project` over MCP now rejects an icon of two or more characters. Icons already saved are kept.
+
 ## 0.6.0
 
 **Upgrading**: the web UI now asks for a passkey. After restarting, run `swipe-decision-cards-mcp auth code` on the computer running the server and register your device. A `--web-url` that is neither `https` with a host name nor `localhost` now stops the server from starting. `--auth off` keeps the old behavior.

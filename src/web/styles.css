@@ -188,6 +188,7 @@ label.row > span { white-space: nowrap; }
 /* 入力欄は、iPhone が自動で拡大しないように 16px にする */
 .field input, .field textarea, .field select { min-width: 0; padding: 4px 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text); font: inherit; font-size: 16px; }
 .field textarea { width: 100%; resize: vertical; }
+.field.row input[type='text'] { width: 72px; text-align: center; }
 .switch { flex: none; width: 48px; height: 28px; padding: 2px; border-radius: 99px; background: var(--border); }
 .switch i { display: block; width: 24px; height: 24px; border-radius: 50%; background: #fff; transition: transform .2s ease; }
 .switch[aria-checked='true'] { background: var(--accent); }

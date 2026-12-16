@@ -90,6 +90,16 @@ function text(value, name, max, { required = false } = {}) {
   return trimmed;
 }
 
+// 見た目の1文字（書記素）。結合文字を重ねた長い入力と、見えない文字で始まるものは断る
+const graphemes = new Intl.Segmenter();
+function oneCharacter(value, name) {
+  const trimmed = text(value, name, 16, { required: true });
+  if ([...graphemes.segment(trimmed)].length !== 1 || /^[\p{Cc}\p{Cf}\p{Cs}\p{Z}]/u.test(trimmed)) {
+    fail('error.oneCharacter', { name });
+  }
+  return trimmed;
+}
+
 function bool(value, name, fallback = false) {
   if (value === undefined || value === null) return fallback;
   if (typeof value !== 'boolean') fail('error.boolean', { name });
@@ -325,7 +335,7 @@ export function createStore({ dataDir, undoSeconds = 5, allowHighRiskSwipe = fal
     };
     const next = { ...base };
     if (input.name !== undefined) next.name = text(input.name, 'name', limits.shortText, { required: true });
-    if (input.emoji !== undefined) next.emoji = text(input.emoji, 'emoji', 8, { required: true });
+    if (input.emoji !== undefined) next.emoji = oneCharacter(input.emoji, 'emoji');
     if (input.color !== undefined) {
       if (typeof input.color !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(input.color)) fail('error.color');
       next.color = input.color.toLowerCase();

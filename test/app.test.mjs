@@ -397,6 +397,17 @@ test('起動オプションなしで設定を変えても、保存済みの重�
   assert.equal(store.getProject('game').allow_swipe_high_risk, true);
 });
 
+test('アイコンは、好きな1文字にできる', async (t) => {
+  const { app: { store } } = await setup(t);
+  for (const emoji of ['👨‍👩‍👧‍👦', '🇯🇵', '1️⃣', '山', 'A', ' 🚀 ']) {
+    assert.equal(store.updateProject({ project: 'game', emoji }).emoji, emoji.trim());
+  }
+  for (const emoji of ['AB', '🎲🎲', '', '   ', '\u202e', '\u0007', `a${'\u0301'.repeat(20)}`, 1]) {
+    assert.throws(() => store.updateProject({ project: 'game', emoji }), undefined, JSON.stringify(emoji));
+  }
+  assert.equal(store.getProject('game').emoji, '🚀');
+});
+
 test('4言語の文言表は、同じキーと形を持つ', () => {
   const shape = (table) => Object.fromEntries(Object.entries(table).map(([key, value]) => [
     key, Array.isArray(value) ? value.length : typeof value === 'function' ? 'function' : typeof value,

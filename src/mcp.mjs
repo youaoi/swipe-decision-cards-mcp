@@ -79,7 +79,7 @@ function toolsFor(lang, guarded) {
       inputSchema: object({
         project: str('Identifier (lowercase letters, digits, hyphens)'),
         name: str('Display name'),
-        emoji: str('Emoji'),
+        emoji: str('Icon: a single character (any emoji or letter)'),
         color: str('Accent color #rrggbb (avoid green, red, blue and orange, which mean answers)'),
         card_guidelines: str('How to write cards for this project'),
         reasons: reasonsSchema,

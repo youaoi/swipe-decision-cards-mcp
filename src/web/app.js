@@ -790,10 +790,15 @@ function projectPanel(p, index) {
   const first = p.digest_offset % p.digest_minutes;
   const times = [0, 1, 2].map((i) => first + i * p.digest_minutes).filter((m) => m < 1440).map(clock).join(t('listSeparator'))
     + (p.digest_minutes < 1440 ? ' …' : '');
-  const emojis = EMOJIS.includes(p.emoji) ? EMOJIS : [p.emoji, ...EMOJIS];
   const colors = COLORS.includes(p.color) ? COLORS : [p.color, ...COLORS];
   const name = h('input', { type: 'text', maxlength: '60', 'data-key': `${p.slug}.name`, onchange: () => { name.blur(); set({ name: name.value }); } });
   name.value = p.name;
+  // maxlength は絵文字を数文字と数えるので付けない（1文字かどうかはサーバーが確かめる）
+  const custom = h('input', {
+    type: 'text', 'data-key': `${p.slug}.custom`, onfocus: () => custom.select(),
+    onchange: () => { custom.blur(); if (custom.value.trim()) set({ emoji: custom.value }); else custom.value = p.emoji; },
+  });
+  custom.value = p.emoji;
   return h('details', {
     class: 'project', accent: p.color, open: state.open.has(p.slug),
     ontoggle: (event) => { event.target.open ? state.open.add(p.slug) : state.open.delete(p.slug); },
@@ -814,9 +819,10 @@ function projectPanel(p, index) {
   group(t('project.look'),
     h('label', { class: 'field' }, h('span', {}, t('project.name')), name),
     h('div', { class: 'field' }, h('span', {}, t('project.icon')),
-      h('div', { class: 'swatches' }, emojis.map((e) => h('button', {
+      h('div', { class: 'swatches' }, EMOJIS.map((e) => h('button', {
         class: 'emoji', 'data-key': `${p.slug}.emoji.${e}`, 'aria-pressed': String(e === p.emoji), 'aria-label': t('project.iconOption', { emoji: e }), onclick: () => set({ emoji: e }),
       }, e)))),
+    h('label', { class: 'field row' }, h('span', {}, t('project.iconCustom')), custom),
     h('div', { class: 'field' }, h('span', {}, t('project.color')),
       h('div', { class: 'swatches' }, colors.map((c) => h('button', {
         class: 'color', accent: c, 'data-key': `${p.slug}.color.${c}`, 'aria-pressed': String(c === p.color), 'aria-label': t('project.colorOption', { color: c }), onclick: () => set({ color: c }),
