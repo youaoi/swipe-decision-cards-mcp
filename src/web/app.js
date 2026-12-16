@@ -22,6 +22,11 @@ const state = {
   sheet: null,
   rendered: '',
   loaded: false,
+  settings: { quiet_start: '', quiet_end: '' },
+  server: {},
+  open: new Set(), // 設定画面で開いているプロジェクト
+  drafts: new Map(), // 保存していない入力
+  pressing: false,
 };
 
 const URGENCY = { urgent: '急ぎ', normal: 'まとめて通知', low: '通知なし' };
@@ -58,14 +63,19 @@ const ICONS = {
   check: 'M4 12.5l5 5L20 6.5',
   cards: 'M8 8h12v12H8zM16 4H4v12',
   list: 'M9 6h12M9 12h12M9 18h12M3.5 6h.01M3.5 12h.01M3.5 18h.01',
-  settings: 'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2',
+  settings: 'M10.3 4.6L10.6 2.1L13.4 2.1L13.7 4.6L16.0 5.6L18.0 4.0L20.0 6.0L18.4 8.0L19.4 10.3L21.9 10.6L21.9 13.4L19.4 13.7L18.4 16.0L20.0 18.0L18.0 20.0L16.0 18.4L13.7 19.4L13.4 21.9L10.6 21.9L10.3 19.4L8.0 18.4L6.0 20.0L4.0 18.0L5.6 16.0L4.6 13.7L2.1 13.4L2.1 10.6L4.6 10.3L5.6 8.0L4.0 6.0L6.0 4.0L8.0 5.6zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z',
+  down: 'M5 9l7 7 7-7',
+  lock: 'M7 11V8a5 5 0 0 1 10 0v3M5 11h14v10H5z',
+  clip: 'M21 11.5 12.5 20a5 5 0 0 1-7-7L14 4.5a3.5 3.5 0 0 1 5 5L10.5 18a2 2 0 0 1-3-3L15 7.5',
+  file: 'M14 3H6v18h12V7zM14 3v4h4',
   info: 'M12 11v6M12 7h.01M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20',
 };
 
-function icon(name) {
+function icon(name, cls) {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   svg.setAttribute('viewBox', '0 0 24 24');
   svg.setAttribute('aria-hidden', 'true');
+  if (cls) svg.setAttribute('class', cls);
   const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
   path.setAttribute('d', ICONS[name]);
   svg.append(path);
@@ -76,6 +86,8 @@ const chip = (label, cls = '') => h('span', { class: `chip ${cls}` }, label);
 const fileUrl = (card, attachment) => `/files/${card.project}/${attachment.id}`;
 const projectOf = (slug) => state.projects.find((p) => p.slug === slug);
 const cardById = (id) => state.cards.find((c) => c.id === id);
+// 一時停止中のプロジェクトのカードは、束にも一覧にも出さない
+const activeCards = () => state.cards.filter((c) => !projectOf(c.project)?.paused);
 const askerText = (card) => (card.source ? `${card.asker}（${card.source}の報告）` : card.asker);
 const needsSheet = (card) => card.risk === 'high' && !projectOf(card.project).allow_swipe_high_risk;
 const selectedOf = (card) => state.choice.get(card.id) ?? card.predicted;
@@ -112,6 +124,9 @@ async function refresh() {
     const data = await api('/api/state');
     state.projects = data.projects;
     state.cards = data.cards;
+    state.settings = data.settings;
+    state.server = data.server;
+    if (projectOf(state.project)?.paused) state.project = null;
     if (!state.loaded) {
       state.loaded = true;
       openLinkedCard();
@@ -128,13 +143,27 @@ function replaceCard(card) {
 
 // ---- お知らせ ----
 
+const EASE = 'cubic-bezier(.2, .8, .2, 1)';
+const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+const enter = (el, from, duration = 200) => {
+  if (el && !reducedMotion()) el.animate([from, { opacity: 1, transform: 'none' }], { duration, easing: EASE });
+};
+
+// 消える動きの間は、表示中のお知らせとして扱わない
+function dismiss(box) {
+  if (!box) return;
+  box.classList.remove('notice', 'answered');
+  box.classList.add('closing');
+  setTimeout(() => box.remove(), reducedMotion() ? 0 : 160);
+}
+
 let noticeTimer;
 function notify(message) {
-  $('toast').querySelector('.notice')?.remove();
+  dismiss($('toast').querySelector('.notice'));
   const box = h('div', { class: 'toast notice' }, message);
   $('toast').append(box);
   clearTimeout(noticeTimer);
-  noticeTimer = setTimeout(() => box.remove(), 4000);
+  noticeTimer = setTimeout(() => dismiss(box), 4000);
 }
 
 const latestUndo = () => state.undo.filter((u) => u.until > Date.now()).at(-1);
@@ -145,7 +174,7 @@ function tickUndo() {
   const entry = latestUndo();
   let box = $('toast').querySelector('.answered');
   if (box && box.dataset.id !== String(entry?.responseId)) {
-    box.remove();
+    dismiss(box);
     box = null;
   }
   if (entry && !box) {
@@ -249,7 +278,7 @@ async function act(card, decision, method) {
 // ---- カードの束 ----
 
 function queue() {
-  const list = state.cards.filter((c) =>
+  const list = activeCards().filter((c) =>
     c.status === 'open' && !state.pending.has(c.id) && (!state.project || c.project === state.project));
   const due = (c) => (c.due_at ? Date.parse(c.due_at) : Infinity);
   return list.sort((a, b) =>
@@ -262,7 +291,7 @@ function queue() {
 }
 
 function projectFilters() {
-  const open = state.cards.filter((c) => c.status === 'open');
+  const open = activeCards().filter((c) => c.status === 'open');
   const item = (slug, label, count, color) => h('button', {
     class: 'filter',
     accent: color,
@@ -276,7 +305,7 @@ function projectFilters() {
   }, `${label} ${count}`);
   return h('div', { class: 'filters' },
     item(null, 'すべて', open.length),
-    state.projects.map((p) => item(p.slug, `${p.emoji} ${p.name}`, open.filter((c) => c.project === p.slug).length, p.color)),
+    state.projects.filter((p) => !p.paused).map((p) => item(p.slug, `${p.emoji} ${p.name}`, open.filter((c) => c.project === p.slug).length, p.color)),
   );
 }
 
@@ -299,7 +328,7 @@ function media(card, attachment) {
   const url = fileUrl(card, attachment);
   if (attachment.kind === 'image') return h('img', { src: url, alt: attachment.caption || attachment.name, draggable: 'false' });
   if (attachment.kind === 'video') return h('video', { src: url, controls: true, playsinline: true, preload: 'metadata' });
-  return h('a', { class: 'file', href: url, download: attachment.name }, `📄 ${attachment.name}`);
+  return h('a', { class: 'file', href: url, download: attachment.name }, icon('file', 'inline'), attachment.name);
 }
 
 // スワイプ中にカードを覆う表示。アイコンは下のボタンと同じものを使う
@@ -330,7 +359,7 @@ function cardFace(card, page) {
         state.choice.set(card.id, values);
         render();
       }),
-      needsSheet(card) && h('p', { class: 'guard' }, '🔒 重要カードはスワイプで承認できません。詳細を開いて承認してください。'),
+      needsSheet(card) && h('p', { class: 'guard' }, icon('lock', 'inline'), '重要カードはスワイプで承認できません。詳細を開いて承認してください。'),
     ];
   const el = h('article', { class: 'card top', accent: project.color, 'aria-label': card.title },
     h('div', { class: 'bars' }, Array.from({ length: pages }, (_, i) => h('i', { class: i === page ? 'on' : '' }))),
@@ -339,7 +368,7 @@ function cardFace(card, page) {
     card.kind === 'yesno' && h('div', { class: 'yes-box' }, h('strong', {}, `Yes → ${card.yes_label}`), h('small', {}, `予想の理由：${card.yes_reason}`)),
     card.kind === 'choice' && !attachment && h('p', { class: 'reason' }, `予想の理由：${card.yes_reason}`),
     h('div', { class: 'card-foot' },
-      h('span', {}, pages > 1 ? `📎 ${card.attachments.length}件 ・ 左右のタップで切り替え` : ''),
+      h('span', {}, pages > 1 && [icon('clip', 'inline'), `${card.attachments.length}件 ・ 左右のタップで切り替え`]),
       h('span', { class: 'more' }, '全文は →'),
       h('button', { class: 'info', 'aria-label': '詳細を開く', onclick: () => openSheet(card.id, 'other') }, icon('info'))),
     Object.values(stamps),
@@ -373,7 +402,7 @@ function deckView() {
   const card = list[0];
   state.topId = card?.id ?? null;
   const page = card && state.page.id === card.id ? Math.min(state.page.n, card.attachments.length) : 0;
-  const held = state.cards.filter((c) => c.status === 'hold').length;
+  const held = activeCards().filter((c) => c.status === 'hold').length;
   return [
     h('div', { class: 'stack' },
       list.length > 1 && h('div', { class: 'card under', 'aria-hidden': 'true' }),
@@ -409,12 +438,12 @@ function select(label, value, options, onchange) {
 }
 
 function listView() {
-  const scoped = state.cards.filter((c) =>
+  const scoped = activeCards().filter((c) =>
     (!state.project || c.project === state.project)
     && (!state.asker || c.asker === state.asker)
     && (!state.complexity || String(c.complexity) === state.complexity));
   const rows = scoped.filter(LIST_TABS[state.listTab][1]).sort((a, b) => b.updated_at.localeCompare(a.updated_at));
-  const askers = [...new Set(state.cards.map((c) => c.asker))].sort();
+  const askers = [...new Set(activeCards().map((c) => c.asker))].sort();
   return [
     h('div', { class: 'tabs', role: 'tablist' }, Object.entries(LIST_TABS).map(([key, [label, match]]) =>
       h('button', {
@@ -442,19 +471,183 @@ function listView() {
   ];
 }
 
-// ---- 設定（表示だけ。変更は MCP の update_project） ----
+// ---- 設定 ----
+
+const EMOJIS = ['🎲', '🌐', '📱', '🛠️', '📚', '🎨', '🧪', '📦', '🚀', '💰', '📝', '🎮', '🎵', '🛒', '🏠', '⚙️'];
+// 回答の色（緑・赤・青・橙）と紛らわしくない色
+const COLORS = ['#6d4ad9', '#9c36b5', '#c2378f', '#3f4a9e', '#0f8a8a', '#4a5568', '#8a5a2b', '#7a7d1f'];
+const INTERVALS = [5, 10, 15, 30, 60, 120, 180, 360, 720, 1440];
+const intervalText = (m) => (m < 60 || m % 60 ? `${m}分ごと` : m === 1440 ? '1日1回' : `${m / 60}時間ごと`);
+const clock = (m) => `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`;
+
+async function saveSettings(url, body) {
+  try {
+    await api(url, body);
+  } catch (error) {
+    notify(error.message);
+    state.rendered = ''; // 画面の表示を、保存されている値に戻す
+  }
+  await refresh();
+}
+const saveProject = (slug, patch) => saveSettings(`/api/projects/${slug}`, patch);
+
+function toggle(key, label, checked, onchange, { note, disabled } = {}) {
+  return h('div', { class: 'field' },
+    h('div', { class: 'row' },
+      h('span', {}, label),
+      h('button', { class: 'switch', role: 'switch', 'data-key': key, 'aria-label': label, 'aria-checked': String(checked), disabled, onclick: () => onchange(!checked) }, h('i'))),
+    note && h('small', {}, note));
+}
+
+function choose(key, label, value, options, onchange) {
+  const el = h('select', { 'data-key': key, onchange: (event) => onchange(Number(event.target.value)) },
+    options.map(([v, text]) => h('option', { value: String(v) }, text)));
+  el.value = String(value);
+  return h('label', { class: 'field row' }, h('span', {}, label), el);
+}
+
+function timeField(key, label, value, onsave) {
+  const el = h('input', { type: 'time', 'data-key': key, onblur: () => { if (el.value && el.value !== value) onsave(el.value); } });
+  el.value = value;
+  return h('label', { class: 'field row' }, h('span', {}, label), el);
+}
+
+const group = (title, ...content) => h('div', { class: 'group' }, h('h3', {}, title), content);
+
+function globalSettings() {
+  const { quiet_start: start, quiet_end: end } = state.settings;
+  const save = (patch) => saveSettings('/api/settings', patch);
+  return h('div', { class: 'box' },
+    group('全体',
+      toggle('quiet', '通知しない時間帯', Boolean(start), (on) => save(on ? { quiet_start: '23:00', quiet_end: '07:00' } : { quiet_start: '', quiet_end: '' }),
+        { note: '通常の通知は、時間帯が明けてから送ります。急ぎはすぐ送ります' }),
+      start && [
+        timeField('quiet_start', '開始', start, (v) => save({ quiet_start: v })),
+        timeField('quiet_end', '終了', end, (v) => save({ quiet_end: v })),
+      ],
+      h('div', { class: 'field' },
+        h('div', { class: 'row' },
+          h('span', {}, 'テスト通知'),
+          h('button', {
+            class: 'button', 'data-key': 'test', disabled: !state.server.notify_configured,
+            onclick: async () => {
+              try {
+                await api('/api/notifications/test', {});
+                notify('テスト通知を送りました');
+              } catch (error) {
+                notify(error.message);
+              }
+            },
+          }, '送る')),
+        !state.server.notify_configured && h('small', {}, '通知先（ntfy）が未設定です'))));
+}
+
+function reasonsText(project, key) {
+  return state.drafts.get(`${project.slug}.${key}`) ?? project.reasons[key].join('\n');
+}
+
+function instructionForm(project) {
+  const guidelinesKey = `${project.slug}.guidelines`;
+  const save = h('button', { class: 'button primary', 'data-key': `${project.slug}.save` }, '保存');
+  const dirty = () => ['guidelines', 'approve', 'reject', 'other'].some((k) => state.drafts.has(`${project.slug}.${k}`));
+  const area = (key, label, value, saved, rows) => {
+    const el = h('textarea', {
+      rows, 'data-key': `${project.slug}.${key}`,
+      oninput: () => {
+        if (el.value === saved) state.drafts.delete(`${project.slug}.${key}`);
+        else state.drafts.set(`${project.slug}.${key}`, el.value);
+        save.disabled = !dirty();
+      },
+    });
+    el.value = value;
+    return h('label', { class: 'field' }, h('span', {}, label), el);
+  };
+  save.disabled = !dirty();
+  save.addEventListener('click', async () => {
+    save.disabled = true;
+    const lines = (key) => reasonsText(project, key).split('\n').map((v) => v.trim()).filter(Boolean);
+    const keys = ['guidelines', 'approve', 'reject', 'other'].map((k) => `${project.slug}.${k}`);
+    const sent = keys.map((k) => state.drafts.get(k));
+    try {
+      await api(`/api/projects/${project.slug}`, {
+        card_guidelines: state.drafts.get(guidelinesKey) ?? project.card_guidelines,
+        reasons: { approve: lines('approve'), reject: lines('reject'), other: lines('other') },
+      });
+      // 送信中に書き足した分は、入力途中として残す
+      keys.forEach((k, i) => { if (state.drafts.get(k) === sent[i]) state.drafts.delete(k); });
+      notify('保存しました');
+      await refresh();
+    } catch (error) {
+      notify(error.message);
+      save.disabled = false;
+    }
+  });
+  return group('AI への指示',
+    area('guidelines', '作成方針（AI がカードを作る前に読む）', state.drafts.get(guidelinesKey) ?? project.card_guidelines, project.card_guidelines, '4'),
+    Object.entries(DECISION).map(([key, label]) =>
+      area(key, `理由の候補：${label}（1行に1つ、8件まで）`, reasonsText(project, key), project.reasons[key].join('\n'), '3')),
+    save);
+}
+
+function projectPanel(p, index) {
+  const set = (patch) => saveProject(p.slug, patch);
+  const offsets = [...new Set([...Array.from({ length: 12 }, (_, i) => i * 5), p.digest_offset])].sort((x, y) => x - y);
+  const first = p.digest_offset % p.digest_minutes;
+  const times = [0, 1, 2].map((i) => first + i * p.digest_minutes).filter((m) => m < 1440).map(clock).join('、');
+  const emojis = EMOJIS.includes(p.emoji) ? EMOJIS : [p.emoji, ...EMOJIS];
+  const colors = COLORS.includes(p.color) ? COLORS : [p.color, ...COLORS];
+  const name = h('input', { type: 'text', maxlength: '60', 'data-key': `${p.slug}.name`, onchange: () => { name.blur(); set({ name: name.value }); } });
+  name.value = p.name;
+  return h('details', {
+    class: 'project', accent: p.color, open: state.open.has(p.slug),
+    ontoggle: (event) => { event.target.open ? state.open.add(p.slug) : state.open.delete(p.slug); },
+  },
+  h('summary', { 'data-key': `${p.slug}.summary` },
+    h('span', { class: 'swatch' }),
+    h('span', { class: 'title' }, `${p.emoji} ${p.name}`),
+    p.paused && h('span', { class: 'chip warn' }, '一時停止中'),
+    !p.paused && !(p.notify_normal && p.notify_urgent) && h('span', { class: 'chip' }, !p.notify_normal && !p.notify_urgent ? '通知オフ' : '一部通知オフ'),
+    icon('down', 'chevron')),
+  group('表示',
+    toggle(`${p.slug}.paused`, '一時停止', p.paused, (on) => set({ paused: on }), { note: 'カード、一覧、通知を止めます。AI が作ったカードは溜まり、再開すると出ます' }),
+    h('div', { class: 'field row' },
+      h('span', {}, '並び順'),
+      h('span', { class: 'buttons' },
+        h('button', { class: 'button', 'data-key': `${p.slug}.up`, disabled: index === 0, onclick: () => set({ position: index }) }, icon('up', 'inline'), '上へ'),
+        h('button', { class: 'button', 'data-key': `${p.slug}.down`, disabled: index === state.projects.length - 1, onclick: () => set({ position: index + 2 }) }, icon('down', 'inline'), '下へ')))),
+  group('見た目',
+    h('label', { class: 'field' }, h('span', {}, '名前'), name),
+    h('div', { class: 'field' }, h('span', {}, 'アイコン'),
+      h('div', { class: 'swatches' }, emojis.map((e) => h('button', {
+        class: 'emoji', 'data-key': `${p.slug}.emoji.${e}`, 'aria-pressed': String(e === p.emoji), 'aria-label': `アイコン ${e}`, onclick: () => set({ emoji: e }),
+      }, e)))),
+    h('div', { class: 'field' }, h('span', {}, '色'),
+      h('div', { class: 'swatches' }, colors.map((c) => h('button', {
+        class: 'color', accent: c, 'data-key': `${p.slug}.color.${c}`, 'aria-pressed': String(c === p.color), 'aria-label': `色 ${c}`, onclick: () => set({ color: c }),
+      }))))),
+  group('通知',
+    toggle(`${p.slug}.normal`, '通常の通知', p.notify_normal, (on) => set({ notify_normal: on })),
+    toggle(`${p.slug}.urgent`, '急ぎの通知', p.notify_urgent, (on) => set({ notify_urgent: on })),
+    choose(`${p.slug}.interval`, '通常をまとめて送る間隔', p.digest_minutes,
+      [...new Set([...INTERVALS, p.digest_minutes])].sort((x, y) => x - y).map((m) => [m, intervalText(m)]), (v) => set({ digest_minutes: v })),
+    choose(`${p.slug}.offset`, '毎時何分に送るか', p.digest_offset, offsets.map((m) => [m, `${m}分`]), (v) => set({ digest_offset: v })),
+    h('small', {}, `送る時刻：${times}${p.digest_minutes < 1440 ? ' …' : ''}`)),
+  group('安全',
+    toggle(`${p.slug}.risk`, '重要カードをスワイプとボタンで承認する', p.allow_swipe_high_risk, (on) => set({ allow_swipe_high_risk: on }), {
+      disabled: !state.server.high_risk_swipe_available,
+      note: state.server.high_risk_swipe_available
+        ? 'オフの間は、詳細を開いて承認します'
+        : 'サーバーの起動オプション --allow-high-risk-swipe が必要です',
+    })),
+  instructionForm(p));
+}
 
 function settingsView() {
-  const box = (title, ...content) => h('div', { class: 'box' }, h('small', {}, title), content);
   return [
-    h('p', { class: 'hint' }, '設定の変更は、AI に依頼してください（MCP の update_project）。'),
-    box('固定ルール（全プロジェクト共通）', h('p', {}, 'AI は、予想する回答が Yes になる形で質問を書く')),
-    state.projects.map((p) => h('section', { accent: p.color },
-      h('h2', {}, h('span', { class: 'swatch' }), `${p.emoji} ${p.name}`),
-      box('作成方針（AI が作成前に読む）', h('p', {}, p.card_guidelines)),
-      box('理由の候補', Object.entries(DECISION).map(([key, label]) => h('p', {}, `${label}：${p.reasons[key].join('／') || 'なし'}`))),
-      box('通知', h('p', {}, `通常のカードは ${p.digest_minutes}分ごとにまとめて送る`)),
-      box('安全', h('p', {}, `重要カードをスワイプ／ボタンで承認する：${p.allow_swipe_high_risk ? 'オン' : 'オフ'}`)))),
+    h('p', { class: 'hint' }, 'ここで変更するか、AI に依頼してください'),
+    globalSettings(),
+    h('div', { class: 'box' }, h('small', {}, '固定ルール（全プロジェクト共通）'), h('p', {}, 'AI は、予想する回答が Yes になる形で質問を書く')),
+    state.projects.map(projectPanel),
   ];
 }
 
@@ -482,14 +675,21 @@ function fitCard(body) {
 
 // 見た目に関わる値が変わったときだけ作り直す（定期読み込みで操作を邪魔しない）
 function renderKey() {
+  if (state.view === 'settings') return JSON.stringify([state.view, state.loaded, state.projects, state.settings, state.server]);
   return JSON.stringify([
     state.view, state.project, state.asker, state.complexity, state.listTab, state.page, [...state.choice],
     [...state.pending], state.loaded, state.projects, state.cards.map((c) => [c.id, c.rev, c.status, c.verdict?.response_id]),
   ]);
 }
 
+let shown = { view: null, topId: null };
+
+// 設定画面は、入力中と押している間は作り直さない（入力やタップが失われるため）
+const editing = () => state.view === 'settings' && shown.view === 'settings'
+  && (state.pressing || ($('main').contains(document.activeElement) && document.activeElement.matches('input, textarea')));
+
 function render() {
-  if (state.dragging) return;
+  if (state.dragging || editing()) return;
   const key = renderKey();
   if (key === state.rendered) return;
   state.rendered = key;
@@ -499,22 +699,34 @@ function render() {
     state.view !== 'settings' && projectFilters(),
   ].filter(Boolean));
   const main = $('main');
+  const focused = main.contains(document.activeElement) ? document.activeElement.dataset.key : null;
   main.className = state.view;
   const views = { deck: deckView, list: listView, settings: settingsView };
   main.replaceChildren(...views[state.view]().flat().filter(Boolean));
+  // 保存で作り直しても、操作していた場所にフォーカスを戻す
+  if (focused) [...main.querySelectorAll('[data-key]')].find((el) => el.dataset.key === focused)?.focus({ preventScroll: true });
   fitCard(main.querySelector('.card.top .card-body'));
   // 本文が切れているカードは、右に引いても詳細が開く
   const hint = main.querySelector('.card.top .stamp.right small');
   if (hint && state.clipped.has(state.topId)) hint.textContent = '指を離すと詳細を開く';
   renderNav();
+  // 切り替わったときだけ動かす（選択肢の操作や定期読み込みでは動かさない）
+  if (shown.view && shown.view !== state.view) enter(main, { opacity: 0, transform: 'translateY(8px)' }, 180);
+  else if (state.view === 'deck' && shown.topId && shown.topId !== state.topId) {
+    enter(main.querySelector('.card.top'), { opacity: .4, transform: 'translateY(8px) scale(.97)' });
+  }
+  shown = { view: state.view, topId: state.topId };
 }
 
 // ---- 詳細シート ----
 
 function closeSheet() {
   state.sheet = null;
-  $('sheet').replaceChildren();
   $('app').inert = false;
+  const nodes = [...$('sheet').children];
+  if (!nodes.length || nodes[0].classList.contains('closing')) return;
+  for (const node of nodes) node.classList.add('closing');
+  setTimeout(() => nodes.forEach((node) => node.remove()), reducedMotion() ? 0 : 200);
 }
 
 function verdictText(card, response) {
@@ -533,7 +745,9 @@ function answerPanel(card, sheet) {
   note.value = sheet.note;
   const send = h('button', { class: 'send' });
 
+  const panel = h('div', { class: 'panel' }, decisions, reasons, note, send);
   const update = () => {
+    panel.dataset.decision = sheet.decision; // 理由と送信ボタンを、選んでいる回答の色にする
     decisions.replaceChildren(...[['reject', 'cross'], ['other', 'up'], ['approve', 'check']].map(([key, iconName]) =>
       roundButton(`${key} ${sheet.decision === key ? 'selected' : ''}`, iconName, DECISION[key], () => {
         sheet.decision = key;
@@ -586,7 +800,7 @@ function answerPanel(card, sheet) {
     }
   });
   update();
-  return h('div', { class: 'panel' }, decisions, reasons, note, send);
+  return panel;
 }
 
 function openSheet(cardId, decision, draft = '') {
@@ -611,21 +825,33 @@ function openSheet(cardId, decision, draft = '') {
 
   const grab = h('div', { class: 'grab', 'aria-hidden': 'true' }, h('i'));
   let grabY = null;
+  // つまみを下に引くと、シートが指についてくる。離した位置で閉じるか戻すかを決める
+  const release = (closing) => {
+    grabY = null;
+    if (closing) return closeSheet();
+    dialog.style.transition = `transform .2s ${EASE}`;
+    dialog.style.transform = '';
+    return undefined;
+  };
   grab.addEventListener('pointerdown', (event) => {
     grabY = event.clientY;
+    dialog.style.transition = 'none';
     grab.setPointerCapture(event.pointerId);
   });
-  grab.addEventListener('pointerup', (event) => {
-    if (grabY !== null && event.clientY - grabY > 60) closeSheet();
-    grabY = null;
+  grab.addEventListener('pointermove', (event) => {
+    if (grabY !== null) dialog.style.transform = `translateY(${Math.max(0, event.clientY - grabY)}px)`;
   });
+  grab.addEventListener('pointerup', (event) => {
+    if (grabY !== null) release(event.clientY - grabY > 60);
+  });
+  grab.addEventListener('pointercancel', () => release(false));
 
   const past = card.history.filter((r) => r.rev !== card.rev || card.status !== 'open');
   const dialog = h('div', { class: 'dialog', role: 'dialog', 'aria-modal': 'true', tabindex: '-1', 'aria-label': card.title, accent: project.color },
     grab,
     h('div', { class: 'dialog-head' },
       h('h2', {}, card.title),
-      h('button', { class: 'close', onclick: closeSheet }, '× 閉じる')),
+      h('button', { class: 'close', 'aria-label': '閉じる', onclick: closeSheet }, icon('cross'))),
     h('div', { class: 'dialog-body' },
       h('div', { class: 'card-head' }, h('span', { class: 'badge' }, `${project.emoji} ${project.name}`), h('span', { class: 'asker' }, askerText(card))),
       chips(card),
@@ -642,7 +868,10 @@ function openSheet(cardId, decision, draft = '') {
       past.map((r) => h('p', { class: 'history' }, `履歴　${verdictText(card, r)}`)),
       card.status === 'closed' && h('p', { class: 'guard' }, `このカードは終了しました：${card.closed_reason}`)),
     card.status !== 'closed' && answerPanel(card, sheet));
-  $('sheet').replaceChildren(h('div', { class: 'backdrop', onclick: closeSheet }), dialog);
+  const backdrop = h('div', { class: 'backdrop', onclick: closeSheet });
+  // 開いたまま作り直すときは、出現の動きを繰り返さない
+  if ($('sheet').querySelector('.dialog:not(.closing)')) for (const node of [dialog, backdrop]) node.classList.add('still');
+  $('sheet').replaceChildren(backdrop, dialog);
   $('app').inert = true;
   dialog.focus();
 }
@@ -659,7 +888,7 @@ function openLinkedCard() {
   state.project = null;
   state.focusId = id;
   render();
-  if (card.status !== 'open') openSheet(id, 'other');
+  if (card.status !== 'open' || projectOf(card.project)?.paused) openSheet(id, 'other');
 }
 
 window.addEventListener('hashchange', async () => {
@@ -684,9 +913,16 @@ document.addEventListener('keydown', (event) => {
   return event.preventDefault();
 });
 
+// 押し終わりや入力欄を離れた後（click の後）に、待たせていた描画をする
+const release = () => { state.pressing = false; setTimeout(render, 0); };
+document.addEventListener('pointerdown', () => { state.pressing = true; }, true);
+document.addEventListener('pointerup', release, true);
+document.addEventListener('pointercancel', release, true);
+$('main').addEventListener('focusout', () => setTimeout(render, 0));
+
 setInterval(tickUndo, 250);
 setInterval(() => { if (!document.hidden) refresh(); }, 15_000);
-window.addEventListener('resize', () => { state.rendered = ''; render(); });
+window.addEventListener('resize', () => { if (state.view === 'deck') { state.rendered = ''; render(); } });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
 render();
 refresh();

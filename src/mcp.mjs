@@ -59,7 +59,7 @@ const TOOLS = [
   },
   {
     name: 'update_project',
-    description: 'プロジェクトを作成・変更する。作成方針、理由の候補、まとめ通知の間隔などを設定できる。',
+    description: 'プロジェクトを作成・変更する。表示や通知、色、作成方針、理由の候補などを設定できる。指定した項目だけが変わる。',
     inputSchema: object({
       project: str('識別子（英小文字・数字・ハイフン）'),
       name: str('表示名'),
@@ -68,8 +68,26 @@ const TOOLS = [
       card_guidelines: str('カードの作成方針'),
       reasons: reasonsSchema,
       digest_minutes: { type: 'integer', description: 'normal のカードをまとめて通知する間隔（分、5〜1440。既定 30）' },
+      digest_offset: { type: 'integer', description: 'まとめ通知を毎時何分に合わせるか（0〜59。既定 0）' },
+      notify_normal: { type: 'boolean', description: 'normal のカードを通知する（既定 true）。ユーザーの指示がある場合だけ変える' },
+      notify_urgent: { type: 'boolean', description: 'urgent のカードを通知する（既定 true）。ユーザーの指示がある場合だけ変える' },
+      paused: { type: 'boolean', description: '一時停止。画面にも通知にも出さない（既定 false）。ユーザーの指示がある場合だけ変える' },
+      position: { type: 'integer', description: '画面での並び順（1 が先頭）' },
       allow_swipe_high_risk: { type: 'boolean', description: '重要カードをスワイプで承認できるようにする（既定 false）。ユーザーの指示がある場合だけ true にする' },
     }, ['project']),
+  },
+  {
+    name: 'get_settings',
+    description: '設定の一覧を返す。全体の設定（通知しない時間帯）と、全プロジェクトの設定、サーバー側で使える機能。',
+    inputSchema: object({}),
+  },
+  {
+    name: 'update_settings',
+    description: '全体の設定を変える。通知しない時間帯の normal の通知は、明けてから送る（urgent は送る）。ユーザーの指示がある場合だけ使う。',
+    inputSchema: object({
+      quiet_start: str('通知しない時間帯の開始（HH:MM）。解除するときは quiet_end と両方を空文字にする'),
+      quiet_end: str('通知しない時間帯の終了（HH:MM）'),
+    }),
   },
   {
     name: 'create_upload',
@@ -122,13 +140,23 @@ const summary = (c) => ({
   urgency: c.urgency, verdict: c.verdict && { approved: c.verdict.approved, decision: c.verdict.decision, has_conditions: c.verdict.has_conditions },
 });
 
-export function createToolHandler({ store, notifier, webUrl }) {
+export function createToolHandler({ store, notifier, webUrl, serverInfo }) {
   const cardUrl = (id) => (webUrl ? `${webUrl}/#card=${id}` : undefined);
   const handlers = {
     get_project: ({ project }) => project
       ? { project: store.getProject(project), fixed_rules: FIXED_RULES }
-      : { projects: store.listProjects().map(({ slug, name, emoji, guidelines_rev }) => ({ project: slug, name, emoji, guidelines_rev })) },
-    update_project: (args) => ({ project: store.updateProject(args) }),
+      : { projects: store.listProjects().map(({ slug, name, emoji, guidelines_rev, paused }) => ({ project: slug, name, emoji, guidelines_rev, paused })) },
+    update_project: (args) => {
+      const project = store.updateProject(args);
+      if (args.digest_minutes !== undefined || args.digest_offset !== undefined) notifier.reschedule(project.slug);
+      return { project };
+    },
+    get_settings: () => ({ settings: store.getSettings(), server: serverInfo, projects: store.listProjects() }),
+    update_settings: (args) => {
+      const settings = store.updateSettings(args);
+      notifier.reschedule();
+      return { settings };
+    },
     create_upload: (args, { baseUrl }) => {
       const { token, ...upload } = store.createUpload(args);
       const url = `${baseUrl}/uploads/${token}`;
@@ -137,7 +165,10 @@ export function createToolHandler({ store, notifier, webUrl }) {
     create_card: (args) => {
       const card = store.createCard(args);
       notifier.schedule(card);
-      return { card_id: card.id, rev: card.rev, status: card.status, url: cardUrl(card.id) };
+      const notice = store.getProject(card.project).paused
+        ? 'このプロジェクトは一時停止中です。カードは保存しましたが、再開するまでユーザーの画面に出ません。このカードの通知は、再開した後も送りません'
+        : undefined;
+      return { card_id: card.id, rev: card.rev, status: card.status, url: cardUrl(card.id), notice };
     },
     get_card: ({ card_id }) => store.getCard(card_id),
     list_cards: (args) => ({ cards: store.listCards(args).map(summary) }),
@@ -214,9 +245,9 @@ function baseUrlFrom(headers, publicUrl) {
   return `${local ? 'http' : 'https'}://${host}`;
 }
 
-export function createMcpHttpServer({ store, notifier, apiKeyFile, webUrl, publicMcpUrl, version, log = console.error }) {
+export function createMcpHttpServer({ store, notifier, serverInfo, apiKeyFile, webUrl, publicMcpUrl, version, log = console.error }) {
   const verify = createKeyVerifier(apiKeyFile);
-  const handle = createToolHandler({ store, notifier, webUrl });
+  const handle = createToolHandler({ store, notifier, webUrl, serverInfo });
 
   function createServer() {
     const server = new Server(

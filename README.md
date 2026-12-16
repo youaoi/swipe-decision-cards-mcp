@@ -82,12 +82,22 @@ As soon as you start swiping, the card is covered by a color with the label of t
 - Approving with a reason or a note sets `has_conditions: true`.
 - "Other" sends the card back to the agent (`returned`), or holds it (`hold`).
 
+## Project settings
+
+Change these on the Settings screen, or ask your agent to do it over MCP.
+
+- Per project: pause, order, name, icon, color, normal and urgent notifications, digest interval and minute of the hour, swipe approval of high-risk cards, writing guidelines, reason choices
+- Global: quiet hours, test notification
+
+Swipe approval of high-risk cards cannot be changed without the `--allow-high-risk-swipe` startup option.
+
 ## MCP tools
 
 | Tool | What it does |
 | --- | --- |
 | `get_project` | Read a project's writing guidelines and their revision (`guidelines_rev`), or list projects |
-| `update_project` | Create or change a project: name, color, guidelines, reason choices, digest interval |
+| `update_project` | Create or change a project: name, color, icon, order, pause, notifications, guidelines, reason choices |
+| `get_settings` / `update_settings` | Read all settings / change global settings (quiet hours) |
 | `create_upload` | Get a one-time upload URL (10 minutes). Images 20 MB, videos 95 MB, other files 50 MB |
 | `create_card` | Create a card. Refused if `guidelines_rev` is out of date, so agents read the guidelines first |
 | `get_card` / `list_cards` | Read answers |
@@ -99,6 +109,8 @@ No tool creates an answer. Answers come from the web UI.
 ## Notifications
 
 Set `CARDS_NTFY_URL` to an [ntfy](https://ntfy.sh/) topic URL. `urgent` cards notify at once, `normal` cards are collected and sent every 30 minutes (on the hour and half hour, configurable per project with `digest_minutes`), `low` cards are silent. The notification opens the card.
+
+Paused projects, and projects with that kind of notification turned off, are not notified. During quiet hours `normal` cards wait until the hours end (`urgent` cards are sent at once).
 
 The notification body contains the question. On a public ntfy server, use a topic name nobody can guess.
 
@@ -135,7 +147,7 @@ Both listeners bind to `127.0.0.1` only.
 
 **The web UI has no authentication.** Anyone who can reach it can read the cards and answer them. Never expose it to the internet. On a shared tailnet, restrict who can reach it.
 
-**An AI agent with shell access on the same machine can call the web API and answer its own cards, including high-risk ones.** The lack of an answering tool in MCP does not stop such an agent. Device registration would raise the bar; it is not implemented. To prevent this completely, run the server as a separate OS user.
+**An AI agent with shell access on the same machine can call the web API and answer its own cards, including high-risk ones, and change settings such as the writing guidelines and notifications.** The lack of an answering tool in MCP does not stop such an agent. Device registration would raise the bar; it is not implemented. To prevent this completely, run the server as a separate OS user.
 
 What it does do:
 
@@ -145,7 +157,7 @@ What it does do:
 
 ## Not yet
 
-Answer buttons inside notifications, returning results to an agent's session (webhooks), Telegram, a UI for project settings, other UI languages.
+Answer buttons inside notifications, returning results to an agent's session (webhooks), Telegram, other UI languages.
 
 ## Development
 

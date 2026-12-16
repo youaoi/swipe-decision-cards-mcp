@@ -8,7 +8,7 @@ import test from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { startApp } from '../src/app.mjs';
-import { createNotifier, nextDigestTime } from '../src/notify.mjs';
+import { createNotifier, nextDigestTime, quietUntil } from '../src/notify.mjs';
 import { createStore } from '../src/store.mjs';
 
 async function setup(t, options = {}) {
@@ -246,4 +246,149 @@ test('時刻指定だった 0.1.0 のデータを引き継ぐ', (t) => {
   assert.equal(store.updateProject({ project: 'game', digest_minutes: 60 }).digest_minutes, 60);
   assert.equal(store.getProject('game').guidelines_rev, 3);
   assert.equal(store.updateProject({ project: 'site' }).digest_minutes, 30);
+  const { paused, notify_normal, notify_urgent, digest_offset } = store.getProject('game');
+  assert.deepEqual([paused, notify_normal, notify_urgent, digest_offset], [false, true, true, 0], '0.4.0 の列は初期値で足される');
+  assert.deepEqual(store.listProjects().map((p) => p.slug), ['game', 'site']);
+});
+
+test('画面からの設定変更は、許可した項目と同じオリジンだけ', async (t) => {
+  const { call, post, webBase } = await setup(t);
+  await call('update_project', { project: 'game' });
+  await call('update_project', { project: 'site' });
+  const url = '/api/projects/game';
+
+  assert.equal((await post(url, { paused: true }, {})).status, 403, '独自ヘッダーなし');
+  assert.equal((await post(url, { paused: true }, { 'x-cards-client': 'web', origin: 'https://evil.example' })).status, 403);
+  assert.equal((await post(url, { slug: 'x' })).status, 400, '知らない項目');
+  assert.equal((await post('/api/projects/none', { paused: true })).status, 404, '画面からは作れない');
+  assert.equal((await post(url, { color: ['#aabbcc'] })).status, 400);
+  assert.equal((await post(url, { allow_swipe_high_risk: true })).status, 403, '起動オプションなし');
+
+  const changed = await post(url, { paused: true, notify_urgent: false, digest_offset: 15, position: 2 });
+  assert.equal(changed.status, 200);
+  assert.deepEqual([changed.body.project.paused, changed.body.project.notify_urgent, changed.body.project.digest_offset], [true, false, 15]);
+  const state = await (await fetch(`${webBase}/api/state`)).json();
+  assert.deepEqual(state.projects.map((p) => p.slug), ['site', 'game']);
+  assert.deepEqual(state.server, { notify_configured: false, high_risk_swipe_available: false });
+  assert.equal(state.projects[1].guidelines_rev, 1, '表示や通知の変更では版を上げない');
+  assert.match((await call('create_card', card())).notice, /一時停止/);
+
+  assert.equal((await post('/api/settings', { quiet_start: '23:00' })).status, 400, '片方だけは不可');
+  assert.equal((await post('/api/settings', { quiet_start: '25:00', quiet_end: '07:00' })).status, 400);
+  assert.equal((await post('/api/settings', { quiet_start: '23:00', quiet_end: '07:00' })).status, 200);
+  assert.equal((await call('get_settings')).settings.quiet_end, '07:00');
+  assert.equal((await call('update_settings', { quiet_start: '', quiet_end: '' })).settings.quiet_start, '');
+  assert.equal((await post('/api/notifications/test', {})).status, 400, '通知先がない');
+});
+
+test('まとめ通知の分と、通知しない時間帯', () => {
+  const at = (h, m, day = 1) => new Date(2026, 0, day, h, m);
+  const time = (value) => new Date(value).toTimeString().slice(0, 5);
+  assert.equal(time(nextDigestTime(30, at(14, 0), 10)), '14:10');
+  assert.equal(time(nextDigestTime(30, at(14, 10), 10)), '14:40');
+  assert.equal(time(nextDigestTime(60, at(14, 50), 15)), '15:15');
+  assert.equal(time(nextDigestTime(15, at(14, 0), 40)), '14:10', '間隔より大きい分は、余りにそろえる');
+  assert.equal(new Date(nextDigestTime(60, at(23, 30), 15)).getDate(), 2);
+  assert.equal(time(nextDigestTime(60, at(23, 30), 15)), '00:15');
+
+  const night = { quiet_start: '23:00', quiet_end: '07:00' };
+  assert.equal(quietUntil(night, at(22, 59)), null);
+  assert.equal(quietUntil(night, at(23, 0)), at(7, 0, 2).getTime());
+  assert.equal(quietUntil(night, at(6, 59)), at(7, 0).getTime());
+  assert.equal(quietUntil(night, at(7, 0)), null);
+  assert.equal(quietUntil({ quiet_start: '12:00', quiet_end: '13:00' }, at(12, 30)), at(13, 0).getTime());
+  assert.equal(quietUntil({ quiet_start: '', quiet_end: '' }, at(0, 0)), null);
+});
+
+test('通知: 一時停止と通知オフは送らず、時間帯の間は normal だけ待つ', async (t) => {
+  let clock = new Date(2026, 0, 1, 23, 30).getTime();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cards-quiet-'));
+  const store = createStore({ dataDir: dir, now: () => clock });
+  t.after(() => {
+    store.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const titles = [];
+  const notifier = createNotifier({
+    store, ntfyUrl: 'http://ntfy.invalid/t', now: () => clock, log: () => {},
+    fetchImpl: async (_url, { body }) => {
+      titles.push(body);
+      return { ok: true };
+    },
+  });
+  const add = (project, extra) => {
+    const created = store.createCard(card({ project, ...extra }));
+    notifier.schedule(created);
+    return created;
+  };
+  const tick = async (ms) => {
+    clock += ms;
+    await notifier.flush();
+    await new Promise((r) => setImmediate(r));
+  };
+  store.updateProject({ project: 'game' });
+  store.updateProject({ project: 'stop', paused: true });
+  store.updateProject({ project: 'calm', notify_normal: false });
+  store.updateSettings({ quiet_start: '23:00', quiet_end: '07:00' });
+
+  add('stop', { urgency: 'urgent', question: '停止中' });
+  add('calm', { urgency: 'normal', question: '通常オフ' });
+  add('game', { urgency: 'normal', question: '通常' });
+  add('calm', { urgency: 'urgent', question: '急ぎ' });
+  await tick(3600_000);
+  assert.deepEqual(titles, ['急ぎ'], '停止中と通常オフは送らず、通常は時間帯の後');
+  store.updateProject({ project: 'stop', paused: false });
+  await tick(7 * 3600_000);
+  assert.deepEqual(titles, ['急ぎ', '通常'], '停止中に作られた分は、再開しても送らない');
+
+  assert.deepEqual(await notifier.test(), { sent: true });
+  await assert.rejects(notifier.test(), /10秒/);
+});
+
+test('送信待ちの時刻は、遅らせる理由がない限り動かさない', (t) => {
+  let clock = new Date(2026, 0, 1, 10, 10).getTime();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cards-resched-'));
+  const store = createStore({ dataDir: dir, now: () => clock });
+  t.after(() => {
+    store.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const notifier = createNotifier({ store, ntfyUrl: 'http://ntfy.invalid/t', now: () => clock });
+  const at = (h, m, day = 1) => new Date(2026, 0, day, h, m).getTime();
+  const due = () => store.pendingNotifications()[0].due_at;
+  store.updateProject({ project: 'game' });
+  notifier.schedule(store.createCard(card()));
+  assert.equal(due(), at(10, 30));
+
+  clock = at(10, 31);
+  notifier.reschedule();
+  notifier.reschedule('game');
+  assert.equal(due(), at(10, 30), '送る時刻を過ぎた分は後ろにずらさない');
+
+  clock = at(10, 10);
+  store.postpone(store.pendingNotifications()[0].id, at(11, 0));
+  notifier.reschedule();
+  assert.equal(due(), at(10, 30), '時間帯を外したら早める');
+
+  store.updateProject({ project: 'game', digest_minutes: 1440 });
+  notifier.reschedule();
+  assert.equal(due(), at(10, 30), '全体の設定の変更では遅くしない');
+  notifier.reschedule('game');
+  assert.equal(due(), at(0, 0, 2), '間隔を変えたら新しい区切りにする');
+});
+
+test('起動オプションなしで設定を変えても、保存済みの重要カードの設定は消えない', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cards-risk-'));
+  let store = createStore({ dataDir: dir, allowHighRiskSwipe: true });
+  t.after(() => {
+    store.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  store.updateProject({ project: 'game', allow_swipe_high_risk: true });
+  store.close();
+  store = createStore({ dataDir: dir });
+  assert.equal(store.updateProject({ project: 'game', name: '改名' }).allow_swipe_high_risk, false);
+  store.close();
+  store = createStore({ dataDir: dir, allowHighRiskSwipe: true });
+  assert.equal(store.getProject('game').allow_swipe_high_risk, true);
 });

@@ -32,11 +32,15 @@ export async function startApp(options) {
     dataDir: config.dataDir, undoSeconds: config.undoSeconds, allowHighRiskSwipe: config.allowHighRiskSwipe,
   });
   const notifier = createNotifier({ store, ntfyUrl: config.ntfyUrl, webUrl });
+  const serverInfo = {
+    notify_configured: Boolean(config.ntfyUrl),
+    high_risk_swipe_available: Boolean(config.allowHighRiskSwipe),
+  };
   const mcp = createMcpHttpServer({
-    store, notifier, apiKeyFile: config.apiKeyFile, webUrl,
+    store, notifier, serverInfo, apiKeyFile: config.apiKeyFile, webUrl,
     publicMcpUrl: config.publicMcpUrl?.replace(/\/+$/, ''), version,
   });
-  const web = createWebHttpServer({ store, webUrl });
+  const web = createWebHttpServer({ store, notifier, webUrl, serverInfo });
   const mcpPort = await listen(mcp, config.mcpPort);
   const webPort = await listen(web, config.webPort);
 

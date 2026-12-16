@@ -22,6 +22,7 @@ CREATE TABLE IF NOT EXISTS projects(
   allow_swipe_high_risk INTEGER NOT NULL,
   created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
   digest_minutes INTEGER NOT NULL DEFAULT 30);
+CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS project_history(id INTEGER PRIMARY KEY, slug TEXT, changes TEXT, at TEXT);
 CREATE TABLE IF NOT EXISTS card_index(card_id TEXT PRIMARY KEY, project TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS uploads(
@@ -46,6 +47,16 @@ CREATE TABLE IF NOT EXISTS attachments(
   id TEXT PRIMARY KEY, card_id TEXT NOT NULL, name TEXT NOT NULL, mime TEXT NOT NULL,
   kind TEXT NOT NULL, size INTEGER NOT NULL, caption TEXT NOT NULL, position INTEGER NOT NULL);
 `;
+
+// 0.4.0 で足した列。古いデータには起動時に追加する
+const PROJECT_COLUMNS = {
+  paused: 'INTEGER NOT NULL DEFAULT 0',
+  notify_normal: 'INTEGER NOT NULL DEFAULT 1',
+  notify_urgent: 'INTEGER NOT NULL DEFAULT 1',
+  digest_offset: 'INTEGER NOT NULL DEFAULT 0',
+  position: 'INTEGER NOT NULL DEFAULT 0',
+};
+const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 const MAX_PENDING_UPLOADS = 20;
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
@@ -92,6 +103,11 @@ function stringList(value, name, maxItems, maxLength) {
   if (value === undefined || value === null) return [];
   if (!Array.isArray(value) || value.length > maxItems) fail(`${name} は${maxItems}件までの配列です`);
   return value.map((item) => text(item, `${name} の項目`, maxLength, { required: true }));
+}
+
+function integer(value, name, min, max) {
+  if (!Number.isInteger(value) || value < min || value > max) fail(`${name} は ${min}〜${max} の整数です`);
+  return value;
 }
 
 function normalizeReasons(value, fallback) {
@@ -171,6 +187,16 @@ export function createStore({ dataDir, undoSeconds = 5, allowHighRiskSwipe = fal
   if (system.prepare('PRAGMA table_info(projects)').all().some((c) => c.name === 'digest_hours')) {
     system.exec('ALTER TABLE projects DROP COLUMN digest_hours; ALTER TABLE projects ADD COLUMN digest_minutes INTEGER NOT NULL DEFAULT 30');
   }
+  const columns = system.prepare('PRAGMA table_info(projects)').all().map((c) => c.name);
+  for (const [name, type] of Object.entries(PROJECT_COLUMNS)) {
+    if (columns.includes(name)) continue;
+    system.exec(`ALTER TABLE projects ADD COLUMN ${name} ${type}`);
+    // 並び順は、それまでの表示順（作成順）を引き継ぐ
+    if (name === 'position') {
+      system.prepare('SELECT slug FROM projects ORDER BY created_at').all()
+        .forEach((row, i) => system.prepare('UPDATE projects SET position = ? WHERE slug = ?').run(i + 1, row.slug));
+    }
+  }
   const projectDbs = new Map();
 
   function projectDb(slug) {
@@ -194,12 +220,47 @@ export function createStore({ dataDir, undoSeconds = 5, allowHighRiskSwipe = fal
     guidelines_rev: row.guidelines_rev,
     reasons: JSON.parse(row.reasons),
     digest_minutes: row.digest_minutes,
+    digest_offset: row.digest_offset,
+    paused: Boolean(row.paused),
+    notify_normal: Boolean(row.notify_normal),
+    notify_urgent: Boolean(row.notify_urgent),
     // 起動オプションで許可していなければ、保存済みの設定も効かせない
     allow_swipe_high_risk: allowHighRiskSwipe && Boolean(row.allow_swipe_high_risk),
   };
 
   const listProjects = () =>
-    system.prepare('SELECT * FROM projects ORDER BY created_at').all().map(toProject);
+    system.prepare('SELECT * FROM projects ORDER BY position, created_at').all().map(toProject);
+
+  // position は 1 始まりの表示順
+  function moveProject(slug, position) {
+    const slugs = listProjects().map((p) => p.slug).filter((s) => s !== slug);
+    slugs.splice(position - 1, 0, slug);
+    slugs.forEach((s, i) => system.prepare('UPDATE projects SET position = ? WHERE slug = ?').run(i + 1, s));
+  }
+
+  // ---- 全体の設定 ----
+
+  function getSettings() {
+    const saved = Object.fromEntries(system.prepare('SELECT key, value FROM settings').all().map((r) => [r.key, r.value]));
+    return { quiet_start: saved.quiet_start ?? '', quiet_end: saved.quiet_end ?? '' };
+  }
+
+  function updateSettings(input) {
+    const next = getSettings();
+    for (const key of ['quiet_start', 'quiet_end']) {
+      if (input[key] === undefined) continue;
+      if (typeof input[key] !== 'string' || (input[key] !== '' && !TIME_RE.test(input[key]))) {
+        fail(`${key} は HH:MM（24時間表記）か空文字で指定してください`);
+      }
+      next[key] = input[key];
+    }
+    if (Boolean(next.quiet_start) !== Boolean(next.quiet_end)) fail('quiet_start と quiet_end は両方指定するか、両方空にしてください');
+    if (next.quiet_start && next.quiet_start === next.quiet_end) fail('開始と終了は別の時刻にしてください');
+    for (const [key, value] of Object.entries(next)) {
+      system.prepare('INSERT INTO settings(key, value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(key, value);
+    }
+    return next;
+  }
 
   function getProject(slug) {
     const project = toProject(system.prepare('SELECT * FROM projects WHERE slug = ?').get(String(slug ?? '')));
@@ -223,25 +284,29 @@ export function createStore({ dataDir, undoSeconds = 5, allowHighRiskSwipe = fal
       guidelines_rev: 1,
       reasons: DEFAULT_REASONS,
       digest_minutes: DEFAULT_DIGEST_MINUTES,
+      digest_offset: 0,
+      paused: false,
+      notify_normal: true,
+      notify_urgent: true,
       allow_swipe_high_risk: false,
     };
     const next = { ...base };
     if (input.name !== undefined) next.name = text(input.name, 'name', LIMITS.shortText, { required: true });
     if (input.emoji !== undefined) next.emoji = text(input.emoji, 'emoji', 8, { required: true });
     if (input.color !== undefined) {
-      if (!/^#[0-9a-fA-F]{6}$/.test(input.color)) fail('color は #rrggbb で指定してください');
+      if (typeof input.color !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(input.color)) fail('color は #rrggbb で指定してください');
       next.color = input.color.toLowerCase();
     }
     if (input.card_guidelines !== undefined) {
       next.card_guidelines = text(input.card_guidelines, 'card_guidelines', LIMITS.guidelines, { required: true });
     }
     next.reasons = normalizeReasons(input.reasons, base.reasons);
-    if (input.digest_minutes !== undefined) {
-      if (!Number.isInteger(input.digest_minutes) || input.digest_minutes < 5 || input.digest_minutes > 1440) {
-        fail('digest_minutes は 5〜1440 の整数（分）です');
-      }
-      next.digest_minutes = input.digest_minutes;
+    if (input.digest_minutes !== undefined) next.digest_minutes = integer(input.digest_minutes, 'digest_minutes', 5, 1440);
+    if (input.digest_offset !== undefined) next.digest_offset = integer(input.digest_offset, 'digest_offset', 0, 59);
+    for (const key of ['paused', 'notify_normal', 'notify_urgent']) {
+      if (input[key] !== undefined) next[key] = bool(input[key], key, base[key]);
     }
+    const position = input.position === undefined ? null : integer(input.position, 'position', 1, 1000);
     if (input.allow_swipe_high_risk !== undefined) {
       next.allow_swipe_high_risk = bool(input.allow_swipe_high_risk, 'allow_swipe_high_risk');
       if (next.allow_swipe_high_risk && !allowHighRiskSwipe) {
@@ -254,13 +319,20 @@ export function createStore({ dataDir, undoSeconds = 5, allowHighRiskSwipe = fal
     }
 
     const at = nowIso();
-    system.prepare(`INSERT INTO projects(slug, name, color, emoji, guidelines, guidelines_rev, reasons, digest_minutes, allow_swipe_high_risk, created_at, updated_at)
-      VALUES(?,?,?,?,?,?,?,?,?,?,?)
+    system.prepare(`INSERT INTO projects(slug, name, color, emoji, guidelines, guidelines_rev, reasons, digest_minutes, allow_swipe_high_risk, created_at, updated_at, position)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,(SELECT COALESCE(MAX(position), 0) + 1 FROM projects))
       ON CONFLICT(slug) DO UPDATE SET name=excluded.name, color=excluded.color, emoji=excluded.emoji,
       guidelines=excluded.guidelines, guidelines_rev=excluded.guidelines_rev, reasons=excluded.reasons,
-      digest_minutes=excluded.digest_minutes, allow_swipe_high_risk=excluded.allow_swipe_high_risk, updated_at=excluded.updated_at`)
+      digest_minutes=excluded.digest_minutes, updated_at=excluded.updated_at`)
       .run(slug, next.name, next.color, next.emoji, next.card_guidelines, next.guidelines_rev,
         JSON.stringify(next.reasons), next.digest_minutes, next.allow_swipe_high_risk ? 1 : 0, at, at);
+    system.prepare('UPDATE projects SET digest_offset = ?, paused = ?, notify_normal = ?, notify_urgent = ? WHERE slug = ?')
+      .run(next.digest_offset, Number(next.paused), Number(next.notify_normal), Number(next.notify_urgent), slug);
+    // 起動オプションなしでは常に false として扱うので、指定があるときだけ書き換える（保存済みの値を消さない）
+    if (input.allow_swipe_high_risk !== undefined) {
+      system.prepare('UPDATE projects SET allow_swipe_high_risk = ? WHERE slug = ?').run(Number(next.allow_swipe_high_risk), slug);
+    }
+    if (position !== null) moveProject(slug, position);
     const { project: _ignored, ...changes } = input;
     system.prepare('INSERT INTO project_history(slug, changes, at) VALUES(?,?,?)').run(slug, JSON.stringify(changes), at);
     return getProject(slug);
@@ -498,6 +570,8 @@ export function createStore({ dataDir, undoSeconds = 5, allowHighRiskSwipe = fal
 
   const enqueue = (cardId, rev, dueAt) =>
     system.prepare('INSERT INTO outbox(card_id, rev, due_at) VALUES(?,?,?)').run(cardId, rev, dueAt);
+  const pendingNotifications = () => system.prepare('SELECT * FROM outbox WHERE sent_at IS NULL').all();
+  const postpone = (id, dueAt) => system.prepare('UPDATE outbox SET due_at = ? WHERE id = ?').run(dueAt, id);
   const dueNotifications = () =>
     system.prepare('SELECT * FROM outbox WHERE sent_at IS NULL AND due_at <= ? ORDER BY id').all(now());
   const markNotified = (id, error = null) =>
@@ -525,7 +599,7 @@ export function createStore({ dataDir, undoSeconds = 5, allowHighRiskSwipe = fal
   }
 
   return {
-    listProjects, getProject, updateProject,
+    listProjects, getProject, updateProject, getSettings, updateSettings, pendingNotifications, postpone,
     createUpload, claimUpload, finishUpload, attachmentFile,
     getCard, listCards, createCard, updateCard, replyCard,
     answer, undo,

@@ -23,6 +23,19 @@ const SECURITY_HEADERS = {
   'cache-control': 'no-store',
 };
 
+// 画面から変えられる項目。これ以外は受け付けない（プロジェクトの作成は MCP だけ）
+const PROJECT_FIELDS = [
+  'name', 'emoji', 'color', 'paused', 'notify_normal', 'notify_urgent', 'digest_minutes', 'digest_offset',
+  'position', 'allow_swipe_high_risk', 'card_guidelines', 'reasons',
+];
+const SETTING_FIELDS = ['quiet_start', 'quiet_end'];
+
+function only(body, allowed) {
+  const unknown = Object.keys(body).filter((key) => !allowed.includes(key));
+  if (unknown.length) fail(`変更できない項目です: ${unknown.join(', ')}`);
+  return body;
+}
+
 const sendJson = (res, status, body) => {
   res.writeHead(status, { ...SECURITY_HEADERS, 'content-type': 'application/json; charset=utf-8' });
   res.end(JSON.stringify(body));
@@ -78,7 +91,7 @@ function serveAttachment(req, res, file) {
   return pipeline(fs.createReadStream(file.filePath, { start, end }), res, () => {});
 }
 
-export function createWebHttpServer({ store, webUrl, log = console.error }) {
+export function createWebHttpServer({ store, notifier, webUrl, serverInfo, log = console.error }) {
   const publicHost = webUrl ? new URL(webUrl).host : null;
 
   // 別のサイトや DNS rebinding から回答されないようにする
@@ -104,7 +117,12 @@ export function createWebHttpServer({ store, webUrl, log = console.error }) {
         return res.end('ok');
       }
       if (pathname === '/api/state') {
-        return sendJson(res, 200, { projects: store.listProjects(), cards: store.listCards({}, 'human') });
+        return sendJson(res, 200, {
+          projects: store.listProjects(),
+          cards: store.listCards({}, 'human'),
+          settings: store.getSettings(),
+          server: serverInfo,
+        });
       }
       const file = pathname.match(/^\/files\/([a-z0-9-]+)\/(up_[a-f0-9]+)$/);
       if (file) return serveAttachment(req, res, store.attachmentFile(file[1], file[2]));
@@ -121,6 +139,23 @@ export function createWebHttpServer({ store, webUrl, log = console.error }) {
       if (answer) return sendJson(res, 200, store.answer(answer[1], await readJson(req), 'web'));
       const undo = pathname.match(/^\/api\/cards\/(c_[a-f0-9]+)\/undo$/);
       if (undo) return sendJson(res, 200, store.undo(undo[1], (await readJson(req)).response_id));
+      const project = pathname.match(/^\/api\/projects\/([a-z0-9-]+)$/);
+      if (project) {
+        const body = only(await readJson(req), PROJECT_FIELDS);
+        const { slug } = store.getProject(project[1]);
+        const updated = store.updateProject({ ...body, project: slug });
+        if (body.digest_minutes !== undefined || body.digest_offset !== undefined) notifier.reschedule(slug);
+        return sendJson(res, 200, { project: updated });
+      }
+      if (pathname === '/api/settings') {
+        const settings = store.updateSettings(only(await readJson(req), SETTING_FIELDS));
+        notifier.reschedule();
+        return sendJson(res, 200, { settings });
+      }
+      if (pathname === '/api/notifications/test') {
+        await readJson(req);
+        return sendJson(res, 200, await notifier.test());
+      }
     }
 
     return sendJson(res, 404, { error: 'Not Found' });

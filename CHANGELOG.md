@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.4.0
+
+- Project settings can be changed on the Settings screen: pause, order, name, icon, color, normal and urgent notifications, digest interval and minute, high-risk swipe approval, guidelines and reason choices.
+- Global quiet hours and a test notification button.
+- New MCP tools `get_settings` and `update_settings`; `update_project` accepts the new fields.
+- Existing data is migrated on startup (new columns in `system.sqlite`).
+- The reason choices and the send button in the details sheet take the color of the selected answer.
+- The details sheet, notices and screen changes are animated.
+- Fewer font sizes, spacing on a 4px grid, line icons instead of emoji and symbols, a gear for Settings.
+- Fixed: changing a project while the server runs without `--allow-high-risk-swipe` no longer erases the saved swipe approval setting.
+
 ## 0.3.0
 
 - While you swipe, a translucent overlay covers the card with the matching button icon and the choice label. Long labels shrink to stay on the card.

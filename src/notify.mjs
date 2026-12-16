@@ -1,4 +1,5 @@
 // ntfy への通知（開くリンクのみ）。urgent は即時、normal は一定間隔でまとめて、low は送らない。
+import { fail } from './errors.mjs';
 
 // playwright-mcp-dualhead の src/remote-tunnel.mjs と同じ方式
 export function encodeRfc2047Header(value) {
@@ -7,17 +8,33 @@ export function encodeRfc2047Header(value) {
   return `=?UTF-8?B?${Buffer.from(clean, 'utf8').toString('base64')}?=`;
 }
 
-// 0時から数えて minutes 分ごとの区切り（30分なら毎時 00分 と 30分）
-export function nextDigestTime(minutes, from = new Date()) {
+const DAY = 24 * 60;
+const TEST_COOLDOWN = 10_000;
+
+// 0時 offset 分から数えて minutes 分ごとの区切り（30分・10分なら毎時 10分 と 40分）
+export function nextDigestTime(minutes, from = new Date(), offset = 0) {
+  const base = offset % minutes;
   const elapsed = from.getHours() * 60 + from.getMinutes();
-  const next = (Math.floor(elapsed / minutes) + 1) * minutes;
+  const next = base + (Math.floor((elapsed - base) / minutes) + 1) * minutes;
   const at = new Date(from);
-  // 日をまたぐ場合は、翌日の 0時に送る
-  at.setHours(0, Math.min(next, 24 * 60), 0, 0);
+  // 日をまたぐ場合は、翌日の最初の区切りに送る
+  at.setHours(0, next >= DAY ? DAY + base : next, 0, 0);
   return at.getTime();
 }
 
-export function createNotifier({ store, ntfyUrl, webUrl, fetchImpl = fetch, log = console.error }) {
+// 通知しない時間帯の中なら、明ける時刻を返す（日をまたぐ指定にも対応する）
+export function quietUntil({ quiet_start: start, quiet_end: end }, from = new Date()) {
+  if (!start || !end) return null;
+  const minutes = (hhmm) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3));
+  const [s, e, t] = [minutes(start), minutes(end), from.getHours() * 60 + from.getMinutes()];
+  const quiet = s < e ? t >= s && t < e : t >= s || t < e;
+  if (!quiet) return null;
+  const at = new Date(from);
+  at.setHours(0, t < e ? e : DAY + e, 0, 0);
+  return at.getTime();
+}
+
+export function createNotifier({ store, ntfyUrl, webUrl, fetchImpl = fetch, now = () => Date.now(), log = console.error }) {
   async function send({ title, message, url }) {
     const res = await fetchImpl(ntfyUrl, {
       method: 'POST',
@@ -32,13 +49,44 @@ export function createNotifier({ store, ntfyUrl, webUrl, fetchImpl = fetch, log 
     if (!res.ok) throw new Error(`ntfy HTTP ${res.status}`);
   }
 
+  // 一時停止中や、その種類の通知がオフのプロジェクトは知らせない
+  const muted = (project, urgency) =>
+    project.paused || !(urgency === 'urgent' ? project.notify_urgent : project.notify_normal);
+  const digestTime = (project) => nextDigestTime(project.digest_minutes, new Date(now()), project.digest_offset);
+
   function schedule(card) {
     if (!ntfyUrl || card.urgency === 'low') return;
-    const due = card.urgency === 'urgent'
-      ? Date.now()
-      : nextDigestTime(store.getProject(card.project).digest_minutes);
-    store.enqueue(card.id, card.rev, due);
+    const project = store.getProject(card.project);
+    if (muted(project, card.urgency)) return;
+    store.enqueue(card.id, card.rev, card.urgency === 'urgent' ? now() : digestTime(project));
     if (card.urgency === 'urgent') void flush();
+  }
+
+  // まとめ通知の時刻を計算し直す。slug があれば、そのプロジェクトの間隔か「毎時何分」が変わった場合。
+  // なければ時間帯の変更で、今の予定より遅くしない
+  function reschedule(slug) {
+    for (const item of store.pendingNotifications()) {
+      const card = store.getCard(item.card_id);
+      // 急ぎ、再送中、送る時刻を過ぎて次の処理を待つ分は動かさない
+      if (card.urgency === 'urgent' || item.attempts || item.due_at <= now()) continue;
+      if (slug && card.project !== slug) continue;
+      const next = digestTime(store.getProject(card.project));
+      store.postpone(item.id, slug ? next : Math.min(item.due_at, next));
+    }
+  }
+
+  let lastTest = -TEST_COOLDOWN;
+  async function test() {
+    if (!ntfyUrl) fail('通知先が設定されていません');
+    if (now() - lastTest < TEST_COOLDOWN) fail('テスト通知は10秒ほど空けてください', 429);
+    lastTest = now();
+    try {
+      await send({ title: 'テスト通知', message: '判断カードの通知テストです', url: webUrl ? `${webUrl}/` : '' });
+    } catch (error) {
+      log(`[swipe-decision-cards] テスト通知に失敗: ${error.message}`);
+      fail('通知を送れませんでした。少し待ってからやり直してください', 502);
+    }
+    return { sent: true };
   }
 
   let running = false;
@@ -56,8 +104,15 @@ export function createNotifier({ store, ntfyUrl, webUrl, fetchImpl = fetch, log 
       for (const item of due) {
         const card = store.getCard(item.card_id);
         // 回答済み・更新済みのカードは知らせない
-        if (card.status !== 'open' || card.rev !== item.rev) store.markNotified(item.id);
-        else pending.push({ item, card, project: store.getProject(card.project) });
+        if (card.status !== 'open' || card.rev !== item.rev) {
+          store.markNotified(item.id);
+          continue;
+        }
+        const project = store.getProject(card.project);
+        const until = card.urgency === 'urgent' ? null : quietUntil(store.getSettings(), new Date(now()));
+        if (muted(project, card.urgency)) store.markNotified(item.id);
+        else if (until) store.postpone(item.id, until);
+        else pending.push({ item, card, project });
       }
       const urgent = pending.filter((p) => p.card.urgency === 'urgent');
       const digest = pending.filter((p) => p.card.urgency !== 'urgent');
@@ -93,5 +148,5 @@ export function createNotifier({ store, ntfyUrl, webUrl, fetchImpl = fetch, log 
     }
   }
 
-  return { schedule, flush };
+  return { schedule, reschedule, flush, test };
 }
