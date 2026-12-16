@@ -75,7 +75,7 @@ The web UI only accepts requests for `localhost` and the host given in `--web-ur
 | Swipe up | ↑ | Details, attachments, and an answer with a reason |
 | — | ⌘/Ctrl+Z | Undo (within 5 seconds) |
 
-The labels of the two choices (for example "Ship it" / "Wait") appear as soon as you start swiping. Every gesture also has a button.
+As soon as you start swiping, the card is covered by a color with the label of that choice (for example "Ship it" / "Wait"). Every gesture also has a button, which plays the same motion.
 
 - An answer is stored immediately and becomes final after 5 seconds. Agents cannot see it before that.
 - Cards with `risk: high`, and cards whose text does not fit on the screen, must be approved from the details sheet.

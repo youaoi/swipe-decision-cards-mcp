@@ -56,7 +56,7 @@ main.list, main.settings { overflow-y: auto; }
 .filter[aria-pressed='true'] { background: var(--accent); color: var(--on-accent); }
 
 /* ---- カード ---- */
-.stack { position: relative; flex: 1; min-height: 0; margin: 0 16px; }
+.stack { position: relative; flex: 1; min-height: 0; margin: 0 4px; }
 .card {
   position: absolute; inset: 0 0 8px;
   display: flex; flex-direction: column; gap: 10px; padding: 12px 14px;
@@ -104,13 +104,21 @@ main.list, main.settings { overflow-y: auto; }
 .caption { font-size: 12px; color: var(--muted); text-align: center; }
 .file { padding: 12px; color: var(--text); overflow-wrap: anywhere; }
 
-.label { position: absolute; top: 56px; max-width: 80%; padding: 4px 16px; border: 3px solid; border-radius: 10px; background: var(--surface); font-size: 28px; font-weight: 800; opacity: 0; pointer-events: none; }
-.label.right { left: 20px; color: var(--yes); transform: rotate(-8deg); }
-.label.left { right: 20px; color: var(--no); transform: rotate(8deg); }
-.label.up { left: 50%; top: auto; bottom: 40px; color: var(--other); transform: translateX(-50%); }
-.armed-right .label.right { background: var(--yes); border-color: var(--yes); color: #fff; }
-.armed-left .label.left { background: var(--no); border-color: var(--no); color: #fff; }
-.armed-up .label.up { background: var(--other); border-color: var(--other); color: #fff; }
+/* ---- スワイプ中にカードを覆う表示 ---- */
+.stamp { --tone: var(--yes); position: absolute; inset: -1px; z-index: 1; display: grid; place-items: center; border-radius: 16px; container-type: inline-size; opacity: 0; pointer-events: none; }
+.stamp.left { --tone: var(--no); }
+.stamp.up { --tone: var(--other); }
+.stamp.locked { --tone: var(--muted); }
+.stamp::before { content: ''; position: absolute; inset: 0; border-radius: inherit; background: var(--tone); opacity: calc(var(--p, 0) * .6); }
+.stamp-body { position: relative; display: flex; flex-direction: column; align-items: center; gap: 10px; translate: var(--shift-x, 0) var(--shift-y, 0); scale: .86; transition: scale .12s ease; }
+.stamp-icon { display: grid; place-items: center; width: 96px; height: 96px; border: 3px solid var(--tone); border-radius: 50%; background: var(--surface); color: var(--tone); box-shadow: 0 6px 18px rgb(0 0 0 / .28); }
+.stamp-icon svg { width: 48px; height: 48px; }
+.stamp strong { font-size: min(48px, calc(56cqi / var(--len, 4))); font-weight: 800; line-height: 1.3; white-space: nowrap; color: #fff; text-shadow: 0 3px 10px rgb(0 0 0 / .35); }
+.stamp small { visibility: hidden; font-size: 13px; font-weight: 700; color: #fff; text-shadow: 0 2px 6px rgb(0 0 0 / .35); }
+.armed-right .stamp.right::before, .armed-left .stamp.left::before, .armed-up .stamp.up::before { opacity: .78; }
+.armed-right .stamp.right .stamp-body, .armed-left .stamp.left .stamp-body, .armed-up .stamp.up .stamp-body { scale: 1; }
+.dragging.armed-right .stamp.right small, .dragging.armed-left .stamp.left small, .dragging.armed-up .stamp.up small { visibility: visible; }
+.card.playing { pointer-events: none; }
 
 .options { display: flex; flex-direction: column; gap: 6px; }
 .option { display: block; width: 100%; padding: 8px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); text-align: left; font-size: 13px; }
@@ -119,14 +127,19 @@ main.list, main.settings { overflow-y: auto; }
 .option[aria-checked='true']::before { content: '●'; color: var(--accent-fg); }
 .option small { display: block; margin-left: 20px; font-weight: 400; color: var(--muted); }
 
-/* ---- 丸いボタン：左＝否認、中央（一段高い）＝その他、右＝承認 ---- */
-.actions { display: flex; align-items: flex-end; justify-content: center; gap: 22px; padding: 8px 12px; }
+/* ---- 丸いボタン：左＝否認、中央＝その他、右＝承認 ---- */
+/* 小さい「その他」は上、「元に戻す」は下をそろえて山形にする。文字は同じ高さに並ぶ */
+.actions { --big: 52px; --small: 42px; display: flex; align-items: flex-end; justify-content: center; gap: 22px; padding: 8px 12px; }
 .action { display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 56px; max-width: 80px; font-size: 10px; font-weight: 700; color: var(--text2); }
+/* 同じ幅の5列にする（ラベルの長さで位置がずれないように） */
+.deck-actions { display: grid; grid-template-columns: repeat(5, minmax(0, 72px)); align-items: end; column-gap: 6px; }
+.deck-actions .action { min-width: 0; max-width: none; }
 .action span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.round { display: grid; place-items: center; width: 52px; height: 52px; border: 2px solid currentColor; border-radius: 50%; background: var(--surface); }
-.action.undo .round { width: 42px; height: 42px; color: var(--undo); }
+.round { display: grid; place-items: center; width: var(--big); height: var(--big); border: 2px solid currentColor; border-radius: 50%; background: var(--surface); }
+.action.undo .round, .action.other .round { width: var(--small); height: var(--small); }
+.action.undo .round { margin-top: calc(var(--big) - var(--small)); color: var(--undo); }
 .action.reject .round { color: var(--no); }
-.action.other .round { color: var(--other); margin-bottom: 8px; }
+.action.other .round { margin-bottom: calc(var(--big) - var(--small)); color: var(--other); }
 .action.approve .round { color: var(--yes); }
 .action.locked .round { color: var(--muted); }
 .action.selected.reject .round { background: var(--no); border-color: var(--no); color: #fff; }
@@ -213,9 +226,7 @@ nav svg { width: 20px; height: 20px; stroke-width: 2; }
   .card-foot { min-height: 26px; }
   .info { width: 26px; height: 26px; }
   .yes-box { padding: 4px 10px; }
-  .round { width: 44px; height: 44px; }
-  .action.undo .round { width: 36px; height: 36px; }
-  .actions { padding-block: 4px; }
+  .actions { --big: 44px; --small: 36px; padding-block: 4px; }
   nav button { padding-block: 3px; }
 }
 

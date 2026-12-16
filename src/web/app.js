@@ -1,5 +1,5 @@
 // 回答画面。カードの内容は AI が書くので、すべて textContent で描く（innerHTML は使わない）。
-import { attachSwipe } from '/swipe.js';
+import { attachSwipe, playSwipe, settle } from '/swipe.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -199,14 +199,20 @@ async function undo(entry = latestUndo()) {
   tickUndo();
 }
 
-function swipeAway(direction) {
-  const top = document.querySelector('.card.top');
-  if (!top || matchMedia('(prefers-reduced-motion: reduce)').matches) return Promise.resolve();
-  top.classList.add(direction === 'right' ? 'out-right' : 'out-left');
-  return new Promise((resolve) => setTimeout(resolve, 220));
-}
-
 let acting = false;
+
+const topCard = () => document.querySelector('.card.top');
+
+// 「その他」ボタンと上矢印キー。上スワイプと同じ動きを見せてから詳細を開く
+async function openOther(card) {
+  if (acting) return;
+  const top = topCard();
+  acting = true;
+  if (top) await playSwipe(top, 'up', { lead: true });
+  acting = false;
+  openSheet(card.id, 'other');
+  if (top) settle(top);
+}
 
 // 主画面の Yes / No。スワイプ、ボタン、矢印キーで共通
 async function act(card, decision, method) {
@@ -234,7 +240,8 @@ async function act(card, decision, method) {
     }
   }
   acting = true;
-  await swipeAway(decision === 'approve' ? 'right' : 'left');
+  const top = topCard();
+  if (top) await playSwipe(top, decision === 'approve' ? 'right' : 'left', { lead: method === 'button' });
   acting = false;
   submit(card, body, decision === 'approve' ? yesLabel(card) : card.no_label);
 }
@@ -295,14 +302,23 @@ function media(card, attachment) {
   return h('a', { class: 'file', href: url, download: attachment.name }, `📄 ${attachment.name}`);
 }
 
+// スワイプ中にカードを覆う表示。アイコンは下のボタンと同じものを使う
+function stamp(cls, iconName, label, hint) {
+  const el = h('div', { class: `stamp ${cls}`, 'aria-hidden': 'true' },
+    h('div', { class: 'stamp-body' }, h('span', { class: 'stamp-icon' }, icon(iconName)), h('strong', {}, label), h('small', {}, hint)));
+  el.style.setProperty('--len', String(Math.max([...label].length, 4))); // 長いラベルは文字を小さくする
+  return el;
+}
+
 function cardFace(card, page) {
   const project = projectOf(card.project);
   const pages = 1 + card.attachments.length;
   const attachment = card.attachments[page - 1];
-  const labels = {
-    right: h('div', { class: 'label right' }, needsSheet(card) ? '詳細で承認' : yesLabel(card)),
-    left: h('div', { class: 'label left' }, card.no_label),
-    up: h('div', { class: 'label up' }, '詳細'),
+  const locked = needsSheet(card);
+  const stamps = {
+    right: stamp(locked ? 'right locked' : 'right', 'check', locked ? '詳細で承認' : yesLabel(card), locked ? '指を離すと詳細を開く' : '指を離すと確定'),
+    left: stamp('left', 'cross', card.no_label, card.kind === 'choice' ? '指を離すと詳細を開く' : '指を離すと確定'),
+    up: stamp('up', 'up', '詳細', '指を離すと開く'),
   };
   const body = attachment
     ? [h('div', { class: 'media' }, media(card, attachment)), h('p', { class: 'caption' }, attachment.caption || attachment.name)]
@@ -326,10 +342,10 @@ function cardFace(card, page) {
       h('span', {}, pages > 1 ? `📎 ${card.attachments.length}件 ・ 左右のタップで切り替え` : ''),
       h('span', { class: 'more' }, '全文は →'),
       h('button', { class: 'info', 'aria-label': '詳細を開く', onclick: () => openSheet(card.id, 'other') }, icon('info'))),
-    Object.values(labels),
+    Object.values(stamps),
   );
   attachSwipe(el, {
-    labels,
+    stamps,
     onDragChange: (dragging) => { state.dragging = dragging; },
     onTap: (side) => {
       const next = Math.max(0, Math.min(pages - 1, page + (side === 'right' ? 1 : -1)));
@@ -364,13 +380,15 @@ function deckView() {
       card ? cardFace(card, page) : h('div', { class: 'empty' },
         h('p', {}, state.loaded ? '回答待ちのカードはありません' : '読み込み中…'),
         held > 0 && h('p', {}, `保留が ${held} 件あります（一覧）`))),
-    h('div', { class: 'actions' },
+    h('div', { class: 'actions deck-actions' },
       roundButton('undo', 'undo', '元に戻す', () => undo(), { 'data-undo': true, disabled: !latestUndo() }),
       roundButton('reject', 'cross', card?.no_label ?? '否認', () => act(card, 'reject', 'button'), { disabled: !card }),
-      roundButton('other', 'up', 'その他', () => openSheet(card.id, 'other'), { disabled: !card }),
+      roundButton('other', 'up', 'その他', () => openOther(card), { disabled: !card }),
       roundButton(card && needsSheet(card) ? 'locked' : 'approve', 'check',
         card ? (needsSheet(card) ? '詳細で承認' : yesLabel(card)) : '承認',
-        () => act(card, 'approve', 'button'), { disabled: !card })),
+        () => act(card, 'approve', 'button'), { disabled: !card }),
+      // 左の「元に戻す」と同じ幅を右にも確保して、否認・その他・承認を画面の中央にそろえる
+      h('div', { 'aria-hidden': 'true' })),
   ];
 }
 
@@ -485,6 +503,9 @@ function render() {
   const views = { deck: deckView, list: listView, settings: settingsView };
   main.replaceChildren(...views[state.view]().flat().filter(Boolean));
   fitCard(main.querySelector('.card.top .card-body'));
+  // 本文が切れているカードは、右に引いても詳細が開く
+  const hint = main.querySelector('.card.top .stamp.right small');
+  if (hint && state.clipped.has(state.topId)) hint.textContent = '指を離すと詳細を開く';
   renderNav();
 }
 
@@ -658,7 +679,7 @@ document.addEventListener('keydown', (event) => {
   if (!card) return undefined;
   if (event.key === 'ArrowRight') act(card, 'approve', 'button');
   else if (event.key === 'ArrowLeft') act(card, 'reject', 'button');
-  else if (event.key === 'ArrowUp') openSheet(card.id, 'other');
+  else if (event.key === 'ArrowUp') openOther(card);
   else return undefined;
   return event.preventDefault();
 });

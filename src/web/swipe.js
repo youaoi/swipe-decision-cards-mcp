@@ -3,15 +3,55 @@ const EDGE = 20; // 端から始まる操作は、OS の「戻る」に譲る
 const MOVE = 8;
 const MAX_TILT = 12;
 const FLICK = 0.6; // px/ms
+const LIMIT_X = 0.3; // カード幅に対する、左右の確定位置
+const LIMIT_Y = 110; // 上の確定位置（px）
 
-export function attachSwipe(card, { labels, onSwipe, onTap, onDragChange }) {
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// 覆いの中身は、画面に残っているカードの中央へ寄せる（カードが動いた量の半分だけ戻す）
+function shiftStamp(card, x, y) {
+  card.style.setProperty('--shift-x', `${-x / 2}px`);
+  card.style.setProperty('--shift-y', `${-y / 2}px`);
+}
+
+function paintStamp(stamp, ratio) {
+  stamp.style.opacity = String(Math.min(ratio * 2, 1));
+  stamp.style.setProperty('--p', String(Math.min(ratio, 1)));
+}
+
+export function settle(card) {
+  card.classList.remove('dragging', 'playing', 'armed-right', 'armed-left', 'armed-up');
+  card.style.transform = '';
+  shiftStamp(card, 0, 0);
+  for (const stamp of card.querySelectorAll('.stamp')) paintStamp(stamp, 0);
+}
+
+// スワイプを確定した後の動き。ボタンや矢印キーは、指で引く動きも短く見せる（lead）
+export async function playSwipe(card, direction, { lead = false } = {}) {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const side = { right: 1, left: -1, up: 0 }[direction];
+  const x = side * card.offsetWidth * LIMIT_X;
+  const y = direction === 'up' ? -LIMIT_Y : 0;
+  card.classList.add('playing', `armed-${direction}`);
+  paintStamp(card.querySelector(`.stamp.${direction}`), 1);
+  shiftStamp(card, x, y);
+  if (lead) {
+    card.style.transform = direction === 'up' ? `translateY(${y}px)` : `translate(${x}px) rotate(${side * 7}deg)`;
+    await wait(280);
+  }
+  if (direction !== 'up') {
+    card.style.transform = '';
+    card.classList.add(`out-${direction}`);
+    await wait(220);
+  }
+}
+
+export function attachSwipe(card, { stamps, onSwipe, onTap, onDragChange }) {
   let start = null;
 
   const reset = () => {
     start = null;
-    card.classList.remove('dragging', 'armed-right', 'armed-left', 'armed-up');
-    card.style.transform = '';
-    for (const label of Object.values(labels)) label.style.opacity = '';
+    settle(card);
     onDragChange(false);
   };
 
@@ -19,7 +59,7 @@ export function attachSwipe(card, { labels, onSwipe, onTap, onDragChange }) {
     const dx = event.clientX - start.x;
     const dy = event.clientY - start.y;
     const up = dy < 0 && -dy > Math.abs(dx);
-    return { dx, dy, up, limitX: card.offsetWidth * 0.3, limitY: 110 };
+    return { dx, dy, up, limitX: card.offsetWidth * LIMIT_X, limitY: LIMIT_Y };
   };
 
   card.addEventListener('pointerdown', (event) => {
@@ -42,9 +82,10 @@ export function attachSwipe(card, { labels, onSwipe, onTap, onDragChange }) {
     start.samples = [...start.samples.slice(-4), { x: event.clientX, y: event.clientY, t: event.timeStamp }];
     const tilt = Math.max(-MAX_TILT, Math.min(MAX_TILT, (dx / card.offsetWidth) * 24));
     card.style.transform = up ? `translateY(${dy}px)` : `translate(${dx}px, ${Math.min(dy, 0) * 0.3}px) rotate(${tilt}deg)`;
-    labels.right.style.opacity = !up && dx > 0 ? Math.min(dx / limitX, 1) : 0;
-    labels.left.style.opacity = !up && dx < 0 ? Math.min(-dx / limitX, 1) : 0;
-    labels.up.style.opacity = up ? Math.min(-dy / limitY, 1) : 0;
+    paintStamp(stamps.right, !up && dx > 0 ? dx / limitX : 0);
+    paintStamp(stamps.left, !up && dx < 0 ? -dx / limitX : 0);
+    paintStamp(stamps.up, up ? -dy / limitY : 0);
+    shiftStamp(card, up ? 0 : dx, up ? dy : 0);
     card.classList.toggle('armed-right', !up && dx >= limitX);
     card.classList.toggle('armed-left', !up && dx <= -limitX);
     card.classList.toggle('armed-up', up && -dy >= limitY);
