@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.1
+
+- Publishing a GitHub release now also publishes to npm (Trusted Publishing). No functional changes.
+
 ## 0.9.0
 
 - Published to npm: run it with `npx -y swipe-decision-cards-mcp`, without cloning the repository.
