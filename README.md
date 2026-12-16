@@ -51,12 +51,11 @@ Runtime dependencies are `@modelcontextprotocol/sdk` and `@simplewebauthn/server
 ## Quick start
 
 ```bash
-git clone https://github.com/youaoi/swipe-decision-cards-mcp.git
-cd swipe-decision-cards-mcp
-npm ci
 openssl rand -hex 32 > api.key && chmod 600 api.key
-node bin/cli.mjs --api-key-file ./api.key
+npx -y swipe-decision-cards-mcp --api-key-file ./api.key
 ```
+
+To run from source instead, clone [the repository](https://github.com/youaoi/swipe-decision-cards-mcp), run `npm ci`, and use `node bin/cli.mjs` wherever this README says `npx -y swipe-decision-cards-mcp`.
 
 - MCP: `http://127.0.0.1:8792/mcp`
 - Web UI: `http://127.0.0.1:8793/`
@@ -155,7 +154,7 @@ If you give the agent a goal to work toward (such as `/goal`), write the way out
 
 ```bash
 tailscale serve --bg --https=8445 http://127.0.0.1:8793
-node bin/cli.mjs --api-key-file ./api.key --web-url https://<machine>.<tailnet>.ts.net:8445
+npx -y swipe-decision-cards-mcp --api-key-file ./api.key --web-url https://<machine>.<tailnet>.ts.net:8445
 ```
 
 The web UI only accepts requests for `localhost` and the host given in `--web-url`. Passkeys are tied to one host name: with `--web-url`, open that URL on this computer too (`localhost` redirects there). `--web-url` must be an `https` URL with a host name, or `localhost`.
@@ -169,7 +168,7 @@ The web UI asks for a passkey (Face ID, Touch ID and so on).
 **Register the first device**: on the computer running the server, run this and enter the 6-digit code (valid for 5 minutes, once) on the screen.
 
 ```bash
-node bin/cli.mjs auth code    # add the same --data-dir if you started the server with one
+npx -y swipe-decision-cards-mcp auth code    # add the same --data-dir if you started the server with one
 ```
 
 Type the code on the screen. If `--web-url` is `https`, give `auth code` the same `--web-url` (or `CARDS_WEB_URL`) and it also prints a QR code. Scan it with your phone camera: the registration screen opens with the code filled in, and you press "Create passkey and register". With `--open`, the QR code is shown large in your browser (from a temporary file only you can read, deleted after 10 seconds).
@@ -178,7 +177,7 @@ While no device is registered, cards and projects from agents are still accepted
 
 `auth code` gives a code only while no device is registered. For more devices, open Settings on a logged-in device and choose "Add another device". It shows the next steps with a QR code and a button that sends the URL (AirDrop, Messages, or copy), and "Cancel" disables the code. The notification about the new code carries only the URL, without the code. Devices on the same Apple Account can log in with the synced passkey.
 
-**If you lose every device**: `node bin/cli.mjs auth reset` removes the registered devices and logins (cards and settings are kept). Then run `auth code` again.
+**If you lose every device**: `npx -y swipe-decision-cards-mcp auth reset` removes the registered devices and logins (cards and settings are kept). Then run `auth code` again.
 
 | Mode | What it asks |
 | --- | --- |

@@ -1,7 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.9.0
 
+- Published to npm: run it with `npx -y swipe-decision-cards-mcp`, without cloning the repository.
 - Notifications can go to Slack and Discord webhooks, or to any URL as JSON with `?format=json`. The format follows the URL in `CARDS_NTFY_URL`; other URLs are still sent as ntfy.
 - The cover shows the recommended setup, and the README has example instructions for agents, for one project and for all projects.
 

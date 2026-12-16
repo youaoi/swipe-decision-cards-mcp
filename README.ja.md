@@ -51,12 +51,11 @@ MCP サーバーと小さな Web アプリです。AI エージェントは判�
 ## 起動
 
 ```bash
-git clone https://github.com/youaoi/swipe-decision-cards-mcp.git
-cd swipe-decision-cards-mcp
-npm ci
 openssl rand -hex 32 > api.key && chmod 600 api.key
-node bin/cli.mjs --api-key-file ./api.key
+npx -y swipe-decision-cards-mcp --api-key-file ./api.key
 ```
+
+ソースから動かす場合は、[リポジトリ](https://github.com/youaoi/swipe-decision-cards-mcp)を clone して `npm ci` を実行し、この README の `npx -y swipe-decision-cards-mcp` を `node bin/cli.mjs` に読み替えてください。
 
 - MCP：`http://127.0.0.1:8792/mcp`
 - 回答画面：`http://127.0.0.1:8793/`
@@ -155,7 +154,7 @@ Streamable HTTP と Bearer トークンに対応した MCP クライアントな
 
 ```bash
 tailscale serve --bg --https=8445 http://127.0.0.1:8793
-node bin/cli.mjs --api-key-file ./api.key --web-url https://<machine>.<tailnet>.ts.net:8445
+npx -y swipe-decision-cards-mcp --api-key-file ./api.key --web-url https://<machine>.<tailnet>.ts.net:8445
 ```
 
 回答画面は、`localhost` と `--web-url` のホストへのリクエストだけを受け付けます。パスキーは1つのホスト名に結びつくため、`--web-url` を指定した場合は、このコンピューターでもその URL で開きます（`localhost` を開くと移ります）。`--web-url` は、ホスト名の `https` URL か `localhost` にしてください。
@@ -169,7 +168,7 @@ node bin/cli.mjs --api-key-file ./api.key --web-url https://<machine>.<tailnet>.
 **最初の端末を登録する**：サーバーを動かしているコンピューターで次を実行します。6桁のコード（5分間、1回だけ）が表示されます。
 
 ```bash
-node bin/cli.mjs auth code    # --data-dir を指定して起動した場合は、同じものを付ける
+npx -y swipe-decision-cards-mcp auth code    # --data-dir を指定して起動した場合は、同じものを付ける
 ```
 
 コードは画面に入力します。`--web-url` が `https` のときは、`auth code` にも同じ `--web-url`（または `CARDS_WEB_URL`）を指定すると QR コードも表示されます。スマートフォンのカメラで読み取ると、コードが入力済みの登録画面が開くので、「パスキーを作って登録」を押してください。`--open` を付けると、QR コードをブラウザに大きく表示します（本人だけが読める一時ファイルを開き、10秒後に消します）。
@@ -178,7 +177,7 @@ node bin/cli.mjs auth code    # --data-dir を指定して起動した場合は�
 
 `auth code` がコードを出すのは、登録した端末が1台もないときだけです。2台目以降は、ログイン中の端末の「設定」→「別の端末も追加」を押します。QR コードと、URL を送るボタン（AirDrop、メッセージ、コピー）を手順と一緒に表示し、「やめる」でコードを使えなくできます。コード発行の通知には、コードを含まない URL だけを載せます。同じ Apple アカウントの端末は、同期されたパスキーでそのままログインできます。
 
-**端末をすべてなくした場合**：`node bin/cli.mjs auth reset` で端末の登録とログインを消します（カードと設定は残ります）。その後、`auth code` でやり直します。
+**端末をすべてなくした場合**：`npx -y swipe-decision-cards-mcp auth reset` で端末の登録とログインを消します（カードと設定は残ります）。その後、`auth code` でやり直します。
 
 | モード | 求めること |
 | --- | --- |

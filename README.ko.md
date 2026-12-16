@@ -51,12 +51,11 @@ MCP 서버와 작은 웹 앱입니다. AI 에이전트는 판단이 필요하면
 ## 시작하기
 
 ```bash
-git clone https://github.com/youaoi/swipe-decision-cards-mcp.git
-cd swipe-decision-cards-mcp
-npm ci
 openssl rand -hex 32 > api.key && chmod 600 api.key
-node bin/cli.mjs --api-key-file ./api.key --lang ko
+npx -y swipe-decision-cards-mcp --api-key-file ./api.key --lang ko
 ```
+
+소스에서 실행하려면 [저장소](https://github.com/youaoi/swipe-decision-cards-mcp)를 clone하고 `npm ci`를 실행한 뒤, 이 README의 `npx -y swipe-decision-cards-mcp`를 `node bin/cli.mjs`로 바꿔 사용하세요.
 
 - MCP: `http://127.0.0.1:8792/mcp`
 - 웹 화면: `http://127.0.0.1:8793/`
@@ -155,7 +154,7 @@ Bearer 토큰을 쓰는 Streamable HTTP를 지원하는 MCP 클라이언트라�
 
 ```bash
 tailscale serve --bg --https=8445 http://127.0.0.1:8793
-node bin/cli.mjs --api-key-file ./api.key --web-url https://<machine>.<tailnet>.ts.net:8445
+npx -y swipe-decision-cards-mcp --api-key-file ./api.key --web-url https://<machine>.<tailnet>.ts.net:8445
 ```
 
 웹 화면은 `localhost`와 `--web-url`의 호스트로 온 요청만 받습니다. 패스키는 하나의 호스트 이름에 묶입니다. `--web-url`을 지정하면 이 컴퓨터에서도 그 URL로 여세요(`localhost`를 열면 그쪽으로 이동합니다). `--web-url`은 호스트 이름이 있는 `https` URL이거나 `localhost`여야 합니다.
@@ -169,7 +168,7 @@ node bin/cli.mjs --api-key-file ./api.key --web-url https://<machine>.<tailnet>.
 **첫 기기 등록**: 서버를 실행 중인 컴퓨터에서 다음 명령을 실행하고, 표시된 6자리 코드(5분 동안 1회만 유효)를 화면에 입력합니다.
 
 ```bash
-node bin/cli.mjs auth code    # --data-dir을 지정해 시작했다면 같은 값을 붙이세요
+npx -y swipe-decision-cards-mcp auth code    # --data-dir을 지정해 시작했다면 같은 값을 붙이세요
 ```
 
 코드는 화면에 입력합니다. `--web-url`이 `https`일 때 `auth code`에도 같은 `--web-url`(또는 `CARDS_WEB_URL`)을 지정하면 QR 코드도 표시됩니다. 휴대전화 카메라로 읽으면 코드가 입력된 등록 화면이 열리므로 “패스키를 만들고 등록”을 누르세요. `--open`을 붙이면 QR 코드를 브라우저에 크게 표시합니다(본인만 읽을 수 있는 임시 파일을 열고 10초 뒤 삭제합니다).
@@ -178,7 +177,7 @@ node bin/cli.mjs auth code    # --data-dir을 지정해 시작했다면 같은 �
 
 `auth code`는 등록된 기기가 하나도 없을 때만 코드를 냅니다. 두 번째 기기부터는 로그인한 기기의 “설정”에서 “다른 기기 추가”를 누르세요. 다음 순서와 QR 코드, URL을 보내는 버튼(AirDrop, 메시지, 복사)이 나오며, “그만두기”로 코드를 사용할 수 없게 할 수 있습니다. 코드 발급 알림에는 코드가 없는 URL만 넣습니다. 같은 Apple 계정의 기기는 동기화된 패스키로 바로 로그인할 수 있습니다.
 
-**기기를 모두 잃어버린 경우**: `node bin/cli.mjs auth reset`으로 등록한 기기와 로그인을 삭제합니다(카드와 설정은 남습니다). 그다음 `auth code`를 다시 실행합니다.
+**기기를 모두 잃어버린 경우**: `npx -y swipe-decision-cards-mcp auth reset`으로 등록한 기기와 로그인을 삭제합니다(카드와 설정은 남습니다). 그다음 `auth code`를 다시 실행합니다.
 
 | 모드 | 요구하는 것 |
 | --- | --- |

@@ -51,12 +51,11 @@
 ## 快速开始
 
 ```bash
-git clone https://github.com/youaoi/swipe-decision-cards-mcp.git
-cd swipe-decision-cards-mcp
-npm ci
 openssl rand -hex 32 > api.key && chmod 600 api.key
-node bin/cli.mjs --api-key-file ./api.key --lang zh-CN
+npx -y swipe-decision-cards-mcp --api-key-file ./api.key --lang zh-CN
 ```
+
+如需从源码运行，请 clone [本仓库](https://github.com/youaoi/swipe-decision-cards-mcp)，执行 `npm ci`，并将本 README 中的 `npx -y swipe-decision-cards-mcp` 替换为 `node bin/cli.mjs`。
 
 - MCP：`http://127.0.0.1:8792/mcp`
 - Web 界面：`http://127.0.0.1:8793/`
@@ -155,7 +154,7 @@ claude mcp add --transport http swipe-decision-cards http://127.0.0.1:8792/mcp \
 
 ```bash
 tailscale serve --bg --https=8445 http://127.0.0.1:8793
-node bin/cli.mjs --api-key-file ./api.key --web-url https://<machine>.<tailnet>.ts.net:8445
+npx -y swipe-decision-cards-mcp --api-key-file ./api.key --web-url https://<machine>.<tailnet>.ts.net:8445
 ```
 
 Web 界面只接受发给 `localhost` 和 `--web-url` 所指主机的请求。通行密钥绑定到一个主机名：指定 `--web-url` 后，在本机上也请用该网址打开（打开 `localhost` 会跳转过去）。`--web-url` 必须是带主机名的 `https` 网址，或 `localhost`。
@@ -169,7 +168,7 @@ Web 界面需要用通行密钥（Face ID、Touch ID 等）登录。
 **注册第一台设备**：在运行服务器的电脑上执行下面的命令，在页面上输入显示的 6 位注册码（5 分钟内有效，仅可使用一次）。
 
 ```bash
-node bin/cli.mjs auth code    # 如果启动时指定了 --data-dir，请加上同样的参数
+npx -y swipe-decision-cards-mcp auth code    # 如果启动时指定了 --data-dir，请加上同样的参数
 ```
 
 把注册码输入到页面上。当 `--web-url` 为 `https` 时，给 `auth code` 指定同样的 `--web-url`（或 `CARDS_WEB_URL`），还会显示二维码。用手机相机扫描后，会打开已填好注册码的注册页面，点按“创建通行密钥并注册”即可。加上 `--open`，二维码会在浏览器中放大显示（打开一个只有你能读取的临时文件，10 秒后删除）。
@@ -178,7 +177,7 @@ node bin/cli.mjs auth code    # 如果启动时指定了 --data-dir，请加上�
 
 只有在没有任何已注册设备时，`auth code` 才会给出注册码。添加更多设备时，请在已登录设备的“设置”中点按“添加其他设备”。页面会显示操作步骤、二维码和发送网址的按钮（隔空投送、信息或复制），点按“取消”可让注册码失效。签发注册码的通知只包含不带注册码的网址。同一 Apple 账户的设备可以直接用同步的通行密钥登录。
 
-**如果所有设备都丢失了**：`node bin/cli.mjs auth reset` 会删除已注册的设备和登录状态（卡片和设置保留）。然后再次执行 `auth code`。
+**如果所有设备都丢失了**：`npx -y swipe-decision-cards-mcp auth reset` 会删除已注册的设备和登录状态（卡片和设置保留）。然后再次执行 `auth code`。
 
 | 模式 | 要求 |
 | --- | --- |
