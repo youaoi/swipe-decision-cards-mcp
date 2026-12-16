@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Added a [secure install guide](docs/secure-install.md): run the server as a separate OS user (Linux and macOS).
+
 ## 0.7.0
 
 - `auth code` also prints a QR code when the web URL (`--web-url` / `CARDS_WEB_URL`) is `https`. Scanning it opens the registration screen with the code filled in. `auth code --open` shows it in the browser.

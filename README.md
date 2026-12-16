@@ -203,7 +203,7 @@ Both listeners bind to `127.0.0.1` only.
 
 What it still cannot prevent:
 
-- An agent with a shell running as **the same OS user** can edit the database or the code. It can also run `auth reset` and `auth code` and register its own device (you are logged out, and you see the notice). To prevent this, run the server on another machine, or as another OS user whose files the agent cannot touch.
+- An agent with a shell running as **the same OS user** can edit the database or the code. It can also run `auth reset` and `auth code` and register its own device (you are logged out, and you see the notice). To prevent this, run the server on another machine, or as another OS user whose files the agent cannot touch. The [secure install guide](docs/secure-install.md) has the steps.
 - Until the first device is registered, anyone who can run `auth code` can register. Register right after you start the server.
 - The QR code contains the registration code. Anyone who sees it within 5 minutes can register, so keep it out of screen sharing and recordings.
 - An agent that can operate a browser where you are logged in can act as you. Log out on browsers you do not use. With `on`, approving a high-risk card asks nothing more.
