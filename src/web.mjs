@@ -4,8 +4,10 @@ import http from 'node:http';
 import path from 'node:path';
 import { pipeline } from 'node:stream';
 import { fileURLToPath } from 'node:url';
+import { encode } from 'uqr';
 import { PROJECT_SAFETY } from './changes.mjs';
 import { UserError, fail } from './errors.mjs';
+import { registerUrl } from './setup-qr.mjs';
 import { LANGUAGES, translator } from './web/i18n.js';
 
 const webDir = path.join(path.dirname(fileURLToPath(import.meta.url)), 'web');
@@ -227,9 +229,16 @@ export function createWebHttpServer({ store, notifier, auth, changes, strict, we
     }
     if (pathname === '/api/auth/code') {
       await confirmed(await readJson(req), () => true);
-      const code = auth.issueCode();
+      const issued = auth.issueCode();
       void notifier.flush();
-      return sendJson(res, 200, code);
+      // コード入りの URL は、ログイン中の画面にだけ返す（通知には載せない）
+      const url = registerUrl(webUrl, issued.code);
+      return sendJson(res, 200, { ...issued, url, qr: url && encode(url, { border: 2 }).data });
+    }
+    if (pathname === '/api/auth/code/cancel') {
+      await readJson(req);
+      auth.cancelCode();
+      return sendJson(res, 200, {});
     }
     const device = pathname.match(/^\/api\/auth\/devices\/([A-Za-z0-9_-]+)\/remove$/);
     if (device) {

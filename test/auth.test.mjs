@@ -366,9 +366,34 @@ test('認証のお知らせと変更リクエストは、通知の停止中で�
   assert.equal(sent.length, 2);
   assert.equal(sent[1].headers.Click, 'https://cards.example/#requests');
   assert.match(sent[1].body, /一時停止/);
+  assert.match(sent[0].body, /\nhttps:\/\/cards\.example\/$/, '発行のお知らせには、別の端末で開く URL を添える');
   assert.ok(sent.every((init) => !JSON.stringify(init).includes(code)), 'コードは通知に載せない');
   await notifier.flush();
   assert.equal(sent.length, 2);
+});
+
+test('別の端末の追加：ログイン中の画面にだけ URL と QR を返し、やめるとコードは使えない', async (t) => {
+  const { auth, post, setToken } = await setup(t, { webUrl: 'https://cards.example:8445' });
+  const device = authenticator({ rpId: 'cards.example' });
+  const first = (await post('/api/auth/register/options', { code: auth.issueCode().code })).body;
+  const done = await post('/api/auth/register', { ticket: first.ticket, response: device.create(first.options, 'https://cards.example:8445') });
+  assert.equal(done.status, 200, done.body.error);
+  assert.equal((await post('/api/auth/code/cancel')).status, 401);
+  setToken(done.body.token);
+
+  const issued = (await post('/api/auth/code')).body;
+  assert.equal(issued.url, `https://cards.example:8445/#register=${issued.code}`);
+  assert.ok(issued.qr.length > 20 && issued.qr.every((row) => row.length === issued.qr.length));
+  assert.equal((await post('/api/auth/code/cancel')).status, 200);
+  assert.equal((await post('/api/auth/register/options', { code: issued.code })).status, 403);
+});
+
+test('https の URL がなければ、コードだけを返す', async (t) => {
+  const { post, register } = await setup(t);
+  await register();
+  const { code, url, qr } = (await post('/api/auth/code')).body;
+  assert.match(code, /^\d{6}$/);
+  assert.deepEqual([url, qr], [null, null]);
 });
 
 test('--web-url があれば、このコンピューターのアドレスはそちらへ移す', async (t) => {

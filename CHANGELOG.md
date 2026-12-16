@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.0
+
+- "Add device" is now "Add another device". It shows what to do next: a QR code and a button that sends the URL to the new device, the button to press there, and "Cancel", which disables the code.
+- The notification about a new registration code includes the URL of the web UI (without the code).
+
 ## 0.7.1
 
 - The web port also listens on `::1`. Before this, another program could listen there and receive the requests to `localhost`. The server does not start if `[::1]` on the web port is already in use.

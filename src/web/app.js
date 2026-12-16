@@ -214,6 +214,8 @@ async function refresh() {
     state.settings = data.settings;
     state.server = data.server;
     state.requests = data.requests ?? [];
+    // 新しい端末が登録されたら、追加の手順は閉じる
+    if ((data.devices?.length ?? 0) > state.devices.length) state.code = null;
     state.devices = data.devices ?? [];
     state.notices = data.notices ?? [];
     void prepareNonce();
@@ -866,6 +868,57 @@ async function deviceAction(url, confirm, after, body = {}) {
   render();
 }
 
+const codeActive = () => Boolean(state.code) && Date.parse(state.code.expires_at) > Date.now();
+
+function qrImage(rows) {
+  const NS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(NS, 'svg');
+  svg.setAttribute('viewBox', `0 0 ${rows.length} ${rows.length}`);
+  svg.setAttribute('class', 'qr');
+  svg.setAttribute('role', 'img');
+  svg.setAttribute('aria-label', t('auth.add.qr'));
+  const path = document.createElementNS(NS, 'path');
+  path.setAttribute('d', rows.flatMap((row, y) => row.map((dark, x) => (dark ? `M${x} ${y}h1v1h-1z` : ''))).join(''));
+  svg.append(path);
+  return svg;
+}
+
+// 共有の機能（AirDrop やメッセージ）がなければ、コピーする
+async function shareLink(url) {
+  try {
+    if (navigator.share) await navigator.share({ url });
+    else {
+      await navigator.clipboard.writeText(url);
+      notify(t('auth.add.copied'));
+    }
+  } catch (error) {
+    if (error.name !== 'AbortError') notify(error.message);
+  }
+}
+
+// 別の端末を追加する手順
+function addDevicePanel() {
+  const { code, url, qr, expires_at: expires } = state.code;
+  const time = new Date(expires).toLocaleTimeString(state.lang, { hour: '2-digit', minute: '2-digit' });
+  return h('div', { class: 'field add-device' },
+    h('strong', {}, t('auth.add.title')),
+    h('small', {}, t('auth.add.valid', { time })),
+    url ? [
+      h('p', {}, t('auth.add.open')),
+      qrImage(qr),
+      h('button', { class: 'button wide', 'data-key': 'shareLink', onclick: () => shareLink(url) },
+        t(navigator.share ? 'auth.add.share' : 'auth.add.copy')),
+      h('p', {}, t('auth.add.then')),
+      h('ul', {}, h('li', {}, t('auth.add.sameAccount')), h('li', {}, t('auth.add.otherDevice'))),
+      h('p', {}, t('auth.add.manual')),
+    ] : h('p', {}, t('auth.add.codeOnly')),
+    h('strong', { class: 'code' }, code),
+    h('button', {
+      class: 'button', 'data-key': 'cancelCode',
+      onclick: () => deviceAction('/api/auth/code/cancel', false, () => { state.code = null; }),
+    }, t('auth.add.cancel')));
+}
+
 function deviceSettings() {
   return h('div', { class: 'box' },
     group(t('auth.devices'),
@@ -878,11 +931,13 @@ function deviceSettings() {
             if (confirm(t('auth.removeConfirm', { name: d.name }))) deviceAction(`/api/auth/devices/${d.id}/remove`, true, () => {});
           },
         }, t('auth.remove')))),
-      state.code && Date.parse(state.code.expires_at) > Date.now() && h('div', { class: 'field' },
-        h('strong', { class: 'code' }, state.code.code),
-        h('small', {}, t('auth.codeNote'))),
+      codeActive() && addDevicePanel(),
       h('div', { class: 'field row' },
-        h('button', { class: 'button', 'data-key': 'addDevice', onclick: () => deviceAction('/api/auth/code', true, (res) => { state.code = res; }) }, t('auth.addDevice')),
+        h('button', { class: 'button', 'data-key': 'addDevice', onclick: async () => {
+          await deviceAction('/api/auth/code', true, (res) => { state.code = res; });
+          // 手順はボタンの上に出るので、先頭が見える位置へ動かす
+          document.querySelector('.add-device')?.scrollIntoView({ block: 'start' });
+        } }, t('auth.addDevice')),
         h('button', {
           class: 'button', 'data-key': 'logout',
           onclick: () => deviceAction('/api/auth/logout', false, () => { localStorage.removeItem(TOKEN); }),
@@ -990,7 +1045,7 @@ function fitCard(body) {
 function renderKey() {
   const common = [state.login, state.linkedCode, state.notices.map((n) => n.id), state.requests.map((r) => r.id)];
   if (state.view === 'settings') {
-    return JSON.stringify([common, state.view, state.loaded, state.lang, state.projects, state.settings, state.server, state.devices, state.code]);
+    return JSON.stringify([common, state.view, state.loaded, state.lang, state.projects, state.settings, state.server, state.devices, state.code, codeActive()]);
   }
   return JSON.stringify([
     common, state.view, state.lang, state.project, state.asker, state.complexity, state.listTab, state.page, [...state.choice],

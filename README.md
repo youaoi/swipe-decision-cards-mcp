@@ -99,9 +99,9 @@ node bin/cli.mjs auth code    # add the same --data-dir if you started the serve
 
 Type the code on the screen. If `--web-url` is `https`, give `auth code` the same `--web-url` (or `CARDS_WEB_URL`) and it also prints a QR code. Scan it with your phone camera: the registration screen opens with the code filled in, and you press "Create passkey and register". With `--open`, the QR code is shown large in your browser (from a temporary file only you can read, deleted after 10 seconds).
 
-While no device is registered, cards and projects from agents are still accepted, and MCP replies tell the agent to ask you to run `auth code`. The code and the QR code are never sent over MCP or the web API.
+While no device is registered, cards and projects from agents are still accepted, and MCP replies tell the agent to ask you to run `auth code`. The code and the QR code are never sent over MCP or in notifications, and the web API returns them only to a logged-in device.
 
-`auth code` gives a code only while no device is registered. For more devices, open Settings on a logged-in device and choose "Add device". Devices on the same Apple Account can log in with the synced passkey.
+`auth code` gives a code only while no device is registered. For more devices, open Settings on a logged-in device and choose "Add another device". It shows the next steps with a QR code and a button that sends the URL (AirDrop, Messages, or copy), and "Cancel" disables the code. The notification about the new code carries only the URL, without the code. Devices on the same Apple Account can log in with the synced passkey.
 
 **If you lose every device**: `node bin/cli.mjs auth reset` removes the registered devices and logins (cards and settings are kept). Then run `auth code` again.
 

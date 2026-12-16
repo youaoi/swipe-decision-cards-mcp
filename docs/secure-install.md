@@ -115,7 +115,7 @@ dscl . -create /Users/$SVC IsHidden 1
 Everything is downloaded into a folder only root can write to, so the agent account cannot swap files on the way. Apart from that you trust nodejs.org and GitHub as with any download: the checksum catches a broken download, not a compromised server. Set `V` to the [latest release](https://github.com/youaoi/swipe-decision-cards-mcp/releases/latest).
 
 ```sh
-V=0.7.1
+V=0.8.0
 mkdir -p $APP/node $APP/app && cd $APP
 
 ARCH=$(uname -m | sed 's/x86_64/x64/; s/aarch64/arm64/')

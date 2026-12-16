@@ -108,6 +108,8 @@ export function createNotifier({ store, ntfyUrl, webUrl, fetchImpl = fetch, now 
         title = message;
         message = `${found ? `${found.emoji} ${found.name}: ` : ''}${t(`change.field.${field}`)}`;
       }
+      // コードは載せない。別の端末で開く URL だけを添える
+      if (notice.kind === 'auth.code' && webUrl?.startsWith('https:')) message = `${message}\n${t('notify.otherDevice')}\n${webUrl}/`;
       try {
         await send({ title, message, url: webUrl ? `${webUrl}/${notice.kind === 'change' ? '#requests' : ''}` : '' });
         store.markNotice(notice.id);

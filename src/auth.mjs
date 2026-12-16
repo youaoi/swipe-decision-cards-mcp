@@ -89,6 +89,9 @@ export function createAuth({ store, now = () => Date.now(), log = console.error 
     return { code, expires_at: new Date(expiresAt).toISOString() };
   }
 
+  // 押し間違えたコードを、期限を待たずに使えなくする
+  const cancelCode = () => { db.prepare('DELETE FROM auth_codes').run(); };
+
   function checkCode(input) {
     const row = db.prepare('SELECT * FROM auth_codes ORDER BY id DESC').get();
     if (!row || row.expires_at < now() || row.failures >= CODE_ATTEMPTS) fail('error.code', {}, 403);
@@ -290,7 +293,7 @@ export function createAuth({ store, now = () => Date.now(), log = console.error 
   }
 
   return {
-    count, devices, issueCode, registerOptions, register, loginOptions, login, session, logout, nonce, confirm,
+    count, devices, issueCode, cancelCode, registerOptions, register, loginOptions, login, session, logout, nonce, confirm,
     removeDevice, unseen, markSeen, reset, signFile, checkFile,
   };
 }

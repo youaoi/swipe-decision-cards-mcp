@@ -257,6 +257,10 @@ main.login > :last-child { margin-bottom: auto; }
 .button.reject { border-color: var(--no); color: var(--no); }
 .button.approve { border-color: var(--yes); color: var(--yes); }
 .block { display: block; }
+.add-device { display: flex; flex-direction: column; gap: 8px; }
+.add-device ul { padding-left: 20px; font-size: 13px; }
+/* QR は、ダーク表示でも白地に黒で描く */
+.add-device .qr { align-self: center; width: 100%; max-width: 232px; height: auto; aspect-ratio: 1; border-radius: 8px; background: #fff; fill: #000; stroke: none; shape-rendering: crispEdges; }
 .alert { display: flex; align-items: center; gap: 8px; margin: 8px 12px 0; padding: 8px 12px; border: 2px solid var(--undo); border-radius: 12px; background: var(--surface); font-size: 13px; }
 .alert ul { flex: 1; min-width: 0; max-height: 112px; overflow-y: auto; list-style: none; }
 .alert.requests { width: calc(100% - 24px); font-weight: 700; color: var(--undo); }
