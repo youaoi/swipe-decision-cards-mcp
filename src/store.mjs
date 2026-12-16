@@ -1,0 +1,528 @@
+// 保存と判定。カードの状態は「回答の履歴」と rev から毎回導く（同期ずれを作らない）。
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { fail } from './errors.mjs';
+import {
+  DEFAULT_DIGEST_HOURS,
+  DEFAULT_GUIDELINES,
+  DEFAULT_REASONS,
+  HOLD_REASON,
+  LIMITS,
+  PROJECT_COLORS,
+  PROJECT_EMOJIS,
+  UPLOAD_LIMITS,
+} from './rules.mjs';
+
+const SYSTEM_SCHEMA = `
+CREATE TABLE IF NOT EXISTS projects(
+  slug TEXT PRIMARY KEY, name TEXT NOT NULL, color TEXT NOT NULL, emoji TEXT NOT NULL,
+  guidelines TEXT NOT NULL, guidelines_rev INTEGER NOT NULL, reasons TEXT NOT NULL,
+  digest_hours TEXT NOT NULL, allow_swipe_high_risk INTEGER NOT NULL,
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS project_history(id INTEGER PRIMARY KEY, slug TEXT, changes TEXT, at TEXT);
+CREATE TABLE IF NOT EXISTS card_index(card_id TEXT PRIMARY KEY, project TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS uploads(
+  id TEXT PRIMARY KEY, token TEXT UNIQUE, project TEXT NOT NULL, filename TEXT NOT NULL,
+  mime TEXT NOT NULL, kind TEXT NOT NULL, size INTEGER, expires_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS outbox(
+  id INTEGER PRIMARY KEY, card_id TEXT NOT NULL, rev INTEGER NOT NULL,
+  due_at INTEGER NOT NULL, sent_at INTEGER, error TEXT, attempts INTEGER NOT NULL DEFAULT 0);
+`;
+
+const PROJECT_SCHEMA = `
+CREATE TABLE IF NOT EXISTS cards(
+  id TEXT PRIMARY KEY, rev INTEGER NOT NULL, closed TEXT, data TEXT NOT NULL,
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS responses(
+  id INTEGER PRIMARY KEY, card_id TEXT NOT NULL, card_rev INTEGER NOT NULL, decision TEXT NOT NULL,
+  reasons TEXT NOT NULL, note TEXT NOT NULL, selected TEXT NOT NULL, via TEXT NOT NULL,
+  created_at TEXT NOT NULL, effective_at INTEGER NOT NULL, undone_at TEXT);
+CREATE TABLE IF NOT EXISTS messages(
+  id INTEGER PRIMARY KEY, card_id TEXT NOT NULL, author TEXT NOT NULL, text TEXT NOT NULL, created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS attachments(
+  id TEXT PRIMARY KEY, card_id TEXT NOT NULL, name TEXT NOT NULL, mime TEXT NOT NULL,
+  kind TEXT NOT NULL, size INTEGER NOT NULL, caption TEXT NOT NULL, position INTEGER NOT NULL);
+`;
+
+const MAX_PENDING_UPLOADS = 20;
+const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
+
+const MIME_BY_EXT = {
+  '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif',
+  '.webp': 'image/webp', '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.mov': 'video/quicktime',
+  '.webm': 'video/webm', '.pdf': 'application/pdf', '.txt': 'text/plain; charset=utf-8',
+  '.md': 'text/markdown; charset=utf-8', '.json': 'application/json', '.log': 'text/plain; charset=utf-8',
+};
+
+const kindOf = (mime) =>
+  mime.startsWith('image/') ? 'image' : mime.startsWith('video/') ? 'video' : 'file';
+
+const nowIso = () => new Date().toISOString();
+const randomId = (bytes = 8) => crypto.randomBytes(bytes).toString('hex');
+const length = (value) => [...value].length;
+
+function text(value, name, max, { required = false } = {}) {
+  if (value === undefined || value === null || value === '') {
+    if (required) fail(`${name} は必須です`);
+    return '';
+  }
+  if (typeof value !== 'string') fail(`${name} は文字列で指定してください`);
+  const trimmed = value.trim();
+  if (required && !trimmed) fail(`${name} は必須です`);
+  if (length(trimmed) > max) fail(`${name} は${max}文字までです（現在${length(trimmed)}文字）`);
+  return trimmed;
+}
+
+function bool(value, name, fallback = false) {
+  if (value === undefined || value === null) return fallback;
+  if (typeof value !== 'boolean') fail(`${name} は true か false で指定してください`);
+  return value;
+}
+
+function oneOf(value, name, allowed, fallback) {
+  if (value === undefined || value === null) return fallback;
+  if (!allowed.includes(value)) fail(`${name} は ${allowed.join(' / ')} のいずれかです`);
+  return value;
+}
+
+function stringList(value, name, maxItems, maxLength) {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value) || value.length > maxItems) fail(`${name} は${maxItems}件までの配列です`);
+  return value.map((item) => text(item, `${name} の項目`, maxLength, { required: true }));
+}
+
+function normalizeReasons(value, fallback) {
+  if (value === undefined || value === null) return fallback;
+  const out = {};
+  for (const key of ['approve', 'reject', 'other']) {
+    out[key] = value[key] === undefined ? fallback[key] : stringList(value[key], `reasons.${key}`, 8, LIMITS.reason);
+  }
+  return out;
+}
+
+// カードの内容を検証して保存用の形にする
+function cardData(input) {
+  const kind = oneOf(input.kind, 'kind', ['yesno', 'choice'], 'yesno');
+  const data = {
+    asker: text(input.asker, 'asker', LIMITS.shortText, { required: true }),
+    source: text(input.source, 'source', LIMITS.shortText),
+    tag: text(input.tag, 'tag', LIMITS.shortText),
+    title: text(input.title, 'title', LIMITS.title, { required: true }),
+    question: text(input.question, 'question', LIMITS.question, { required: true }),
+    supplement: text(input.supplement, 'supplement', LIMITS.supplement),
+    kind,
+    yes_label: text(input.yes_label, 'yes_label', LIMITS.label, { required: true }),
+    no_label: text(input.no_label, 'no_label', LIMITS.label, { required: kind === 'yesno' }) || '選び直す',
+    yes_reason: text(input.yes_reason, 'yes_reason', LIMITS.yesReason, { required: true }),
+    urgency: oneOf(input.urgency, 'urgency', ['urgent', 'normal', 'low'], 'normal'),
+    complexity: oneOf(input.complexity, 'complexity', [1, 2, 3], 1),
+    risk: oneOf(input.risk, 'risk', ['normal', 'high'], 'normal'),
+    blocking: bool(input.blocking, 'blocking'),
+    due_at: text(input.due_at, 'due_at', LIMITS.shortText),
+    options: [],
+    multi: false,
+    predicted: [],
+    extra_reasons: { approve: [], reject: [], other: [] },
+  };
+  if (data.due_at && Number.isNaN(Date.parse(data.due_at))) fail('due_at は ISO 8601 の日時で指定してください');
+
+  if (kind === 'choice') {
+    const options = input.options;
+    if (!Array.isArray(options) || options.length < 2 || options.length > 6) fail('options は2〜6件です');
+    data.options = options.map((o) => ({
+      value: text(o?.value, 'options.value', LIMITS.shortText, { required: true }),
+      label: text(o?.label, 'options.label', LIMITS.shortText, { required: true }),
+      desc: text(o?.desc, 'options.desc', LIMITS.yesReason),
+    }));
+    const values = data.options.map((o) => o.value);
+    if (new Set(values).size !== values.length) fail('options.value が重複しています');
+    data.multi = bool(input.multi, 'multi');
+    data.predicted = stringList(input.predicted, 'predicted', 6, LIMITS.shortText);
+    if (!data.predicted.length) fail('choice では predicted（ユーザーが選ぶと予想する value）が必須です');
+    if (data.predicted.some((v) => !values.includes(v))) fail('predicted に options にない value があります');
+    if (!data.multi && data.predicted.length > 1) fail('単一選択の predicted は1件です');
+  }
+
+  if (input.extra_reasons) {
+    let total = 0;
+    for (const key of ['approve', 'reject', 'other']) {
+      data.extra_reasons[key] = stringList(input.extra_reasons[key], `extra_reasons.${key}`, 3, LIMITS.reason);
+      total += data.extra_reasons[key].length;
+    }
+    if (total > 3) fail('extra_reasons は合計3件までです');
+  }
+  return data;
+}
+
+export function createStore({ dataDir, undoSeconds = 5, allowHighRiskSwipe = false, now = () => Date.now() }) {
+  const projectsDir = path.join(dataDir, 'projects');
+  const filesDir = path.join(dataDir, 'files');
+  const incomingDir = path.join(dataDir, 'incoming');
+  for (const dir of [dataDir, projectsDir, filesDir, incomingDir]) {
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  }
+
+  const system = new DatabaseSync(path.join(dataDir, 'system.sqlite'));
+  system.exec(`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=3000; ${SYSTEM_SCHEMA}`);
+  const projectDbs = new Map();
+
+  function projectDb(slug) {
+    let db = projectDbs.get(slug);
+    if (!db) {
+      db = new DatabaseSync(path.join(projectsDir, `${slug}.sqlite`));
+      db.exec(`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=3000; ${PROJECT_SCHEMA}`);
+      projectDbs.set(slug, db);
+    }
+    return db;
+  }
+
+  // ---- プロジェクト ----
+
+  const toProject = (row) => row && {
+    slug: row.slug,
+    name: row.name,
+    color: row.color,
+    emoji: row.emoji,
+    card_guidelines: row.guidelines,
+    guidelines_rev: row.guidelines_rev,
+    reasons: JSON.parse(row.reasons),
+    digest_hours: JSON.parse(row.digest_hours),
+    // 起動オプションで許可していなければ、保存済みの設定も効かせない
+    allow_swipe_high_risk: allowHighRiskSwipe && Boolean(row.allow_swipe_high_risk),
+  };
+
+  const listProjects = () =>
+    system.prepare('SELECT * FROM projects ORDER BY created_at').all().map(toProject);
+
+  function getProject(slug) {
+    const project = toProject(system.prepare('SELECT * FROM projects WHERE slug = ?').get(String(slug ?? '')));
+    if (!project) {
+      const known = listProjects().map((p) => p.slug).join(', ') || 'まだありません';
+      fail(`プロジェクト "${slug}" はありません（登録済み: ${known}）。update_project で作成できます`, 404);
+    }
+    return project;
+  }
+
+  function updateProject(input) {
+    const slug = String(input.project ?? '');
+    if (!SLUG_RE.test(slug)) fail('project は英小文字・数字・ハイフンで40文字までです');
+    const existing = toProject(system.prepare('SELECT * FROM projects WHERE slug = ?').get(slug));
+    const count = system.prepare('SELECT COUNT(*) AS n FROM projects').get().n;
+    const base = existing ?? {
+      name: slug,
+      color: PROJECT_COLORS[count % PROJECT_COLORS.length],
+      emoji: PROJECT_EMOJIS[count % PROJECT_EMOJIS.length],
+      card_guidelines: DEFAULT_GUIDELINES,
+      guidelines_rev: 1,
+      reasons: DEFAULT_REASONS,
+      digest_hours: DEFAULT_DIGEST_HOURS,
+      allow_swipe_high_risk: false,
+    };
+    const next = { ...base };
+    if (input.name !== undefined) next.name = text(input.name, 'name', LIMITS.shortText, { required: true });
+    if (input.emoji !== undefined) next.emoji = text(input.emoji, 'emoji', 8, { required: true });
+    if (input.color !== undefined) {
+      if (!/^#[0-9a-fA-F]{6}$/.test(input.color)) fail('color は #rrggbb で指定してください');
+      next.color = input.color.toLowerCase();
+    }
+    if (input.card_guidelines !== undefined) {
+      next.card_guidelines = text(input.card_guidelines, 'card_guidelines', LIMITS.guidelines, { required: true });
+    }
+    next.reasons = normalizeReasons(input.reasons, base.reasons);
+    if (input.digest_hours !== undefined) {
+      if (!Array.isArray(input.digest_hours) || input.digest_hours.some((h) => !Number.isInteger(h) || h < 0 || h > 23)) {
+        fail('digest_hours は 0〜23 の整数の配列です');
+      }
+      next.digest_hours = [...new Set(input.digest_hours)].sort((a, b) => a - b);
+    }
+    if (input.allow_swipe_high_risk !== undefined) {
+      next.allow_swipe_high_risk = bool(input.allow_swipe_high_risk, 'allow_swipe_high_risk');
+      if (next.allow_swipe_high_risk && !allowHighRiskSwipe) {
+        fail('重要カードのスワイプ承認は無効です。使うには、ユーザーがサーバーを --allow-high-risk-swipe で起動してください', 403);
+      }
+    }
+    // 作り方に関わる項目が変わったら版を上げる
+    if (existing && (next.card_guidelines !== existing.card_guidelines || JSON.stringify(next.reasons) !== JSON.stringify(existing.reasons))) {
+      next.guidelines_rev = existing.guidelines_rev + 1;
+    }
+
+    const at = nowIso();
+    system.prepare(`INSERT INTO projects VALUES(?,?,?,?,?,?,?,?,?,?,?)
+      ON CONFLICT(slug) DO UPDATE SET name=excluded.name, color=excluded.color, emoji=excluded.emoji,
+      guidelines=excluded.guidelines, guidelines_rev=excluded.guidelines_rev, reasons=excluded.reasons,
+      digest_hours=excluded.digest_hours, allow_swipe_high_risk=excluded.allow_swipe_high_risk, updated_at=excluded.updated_at`)
+      .run(slug, next.name, next.color, next.emoji, next.card_guidelines, next.guidelines_rev,
+        JSON.stringify(next.reasons), JSON.stringify(next.digest_hours), next.allow_swipe_high_risk ? 1 : 0, at, at);
+    const { project: _ignored, ...changes } = input;
+    system.prepare('INSERT INTO project_history(slug, changes, at) VALUES(?,?,?)').run(slug, JSON.stringify(changes), at);
+    return getProject(slug);
+  }
+
+  // ---- 添付 ----
+
+  function createUpload({ project, filename, content_type }) {
+    getProject(project);
+    const name = text(filename, 'filename', 120, { required: true }).replace(/[/\\\0\r\n"]/g, '_');
+    const mime = MIME_BY_EXT[path.extname(name).toLowerCase()] ?? 'application/octet-stream';
+    if (content_type !== undefined && typeof content_type !== 'string') fail('content_type は文字列です');
+    const pending = system.prepare('SELECT COUNT(*) AS n FROM uploads WHERE project = ? AND expires_at >= ?').get(project, now()).n;
+    if (pending >= MAX_PENDING_UPLOADS) fail('未使用のアップロードが多すぎます。create_card に添付するか、10分ほど待ってください', 429);
+    const upload = { id: `up_${randomId()}`, token: randomId(24), mime, kind: kindOf(mime) };
+    system.prepare('INSERT INTO uploads VALUES(?,?,?,?,?,?,NULL,?)')
+      .run(upload.id, upload.token, project, name, upload.mime, upload.kind, now() + 10 * 60_000);
+    return { upload_id: upload.id, token: upload.token, kind: upload.kind, max_bytes: UPLOAD_LIMITS[upload.kind] };
+  }
+
+  const incomingPath = (id) => path.join(incomingDir, id);
+
+  // 使い捨てトークンを受け付けた時点で無効にする
+  function claimUpload(token) {
+    const row = system.prepare('SELECT * FROM uploads WHERE token = ?').get(String(token));
+    if (!row || row.expires_at < now()) fail('アップロード用の URL が無効か期限切れです', 404);
+    system.prepare('UPDATE uploads SET token = NULL WHERE id = ?').run(row.id);
+    return { id: row.id, maxBytes: UPLOAD_LIMITS[row.kind], filePath: incomingPath(row.id) };
+  }
+
+  function finishUpload(id, size) {
+    system.prepare('UPDATE uploads SET size = ?, expires_at = ? WHERE id = ?').run(size, now() + 24 * 3600_000, id);
+  }
+
+  function attach(slug, cardId, list) {
+    if (list === undefined || list === null) return;
+    if (!Array.isArray(list) || list.length > 10) fail('attachments は10件までの配列です');
+    const rows = list.map((item) => {
+      const row = system.prepare('SELECT * FROM uploads WHERE id = ?').get(String(item?.upload_id ?? ''));
+      if (!row || row.project !== slug || row.size === null || !fs.existsSync(incomingPath(row.id))) {
+        fail(`添付 ${item?.upload_id} が見つかりません。create_upload の URL に curl -T で送ってから指定してください`);
+      }
+      return { row, caption: text(item.caption, 'caption', LIMITS.shortText) };
+    });
+    const dir = path.join(filesDir, slug, cardId);
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const db = projectDb(slug);
+    const start = db.prepare('SELECT COUNT(*) AS n FROM attachments WHERE card_id = ?').get(cardId).n;
+    rows.forEach(({ row, caption }, i) => {
+      fs.renameSync(incomingPath(row.id), path.join(dir, row.id));
+      db.prepare('INSERT INTO attachments VALUES(?,?,?,?,?,?,?,?)')
+        .run(row.id, cardId, row.filename, row.mime, row.kind, row.size, caption, start + i);
+      system.prepare('DELETE FROM uploads WHERE id = ?').run(row.id);
+    });
+  }
+
+  function attachmentFile(slug, id) {
+    getProject(slug);
+    const row = projectDb(slug).prepare('SELECT * FROM attachments WHERE id = ?').get(String(id));
+    if (!row) fail('添付が見つかりません', 404);
+    return { ...row, filePath: path.join(filesDir, slug, row.card_id, row.id) };
+  }
+
+  // ---- カード ----
+
+  function locate(cardId) {
+    const entry = system.prepare('SELECT project FROM card_index WHERE card_id = ?').get(String(cardId ?? ''));
+    if (!entry) fail(`カード "${cardId}" はありません`, 404);
+    const db = projectDb(entry.project);
+    const row = db.prepare('SELECT * FROM cards WHERE id = ?').get(cardId);
+    return { slug: entry.project, db, row };
+  }
+
+  // viewer が 'agent' のときは、取り消し可能な時間内の回答を見せない
+  function view(slug, row, viewer) {
+    const db = projectDb(slug);
+    const data = JSON.parse(row.data);
+    const responses = db.prepare('SELECT * FROM responses WHERE card_id = ? AND undone_at IS NULL ORDER BY id').all(row.id)
+      .filter((r) => viewer === 'human' || r.effective_at <= now())
+      .map((r) => ({
+        id: r.id,
+        rev: r.card_rev,
+        decision: r.decision,
+        reasons: JSON.parse(r.reasons),
+        note: r.note,
+        selected: JSON.parse(r.selected),
+        via: r.via,
+        created_at: r.created_at,
+      }));
+    const current = responses.filter((r) => r.rev === row.rev).at(-1);
+    let status = 'open';
+    if (row.closed) status = 'closed';
+    else if (current) {
+      status = current.decision === 'other'
+        ? (current.reasons.includes(HOLD_REASON) ? 'hold' : 'returned')
+        : 'answered';
+    }
+    const verdict = current && {
+      approved: current.decision === 'approve',
+      decision: current.decision,
+      has_conditions: current.decision === 'approve' && (current.reasons.length > 0 || current.note !== ''),
+      reasons: current.reasons,
+      note: current.note,
+      selected: current.selected,
+      answered_rev: current.rev,
+      answered_at: current.created_at,
+      via: current.via,
+      response_id: current.id,
+      revised: responses.filter((r) => r.rev === row.rev).length > 1,
+    };
+    return {
+      id: row.id,
+      project: slug,
+      rev: row.rev,
+      status,
+      closed_reason: row.closed ?? undefined,
+      ...data,
+      created_at: row.created_at,
+      updated_at: row.updated_at,
+      verdict: verdict ?? null,
+      history: responses,
+      messages: db.prepare('SELECT author, text, created_at FROM messages WHERE card_id = ? ORDER BY id').all(row.id),
+      attachments: db.prepare('SELECT id, name, mime, kind, size, caption FROM attachments WHERE card_id = ? ORDER BY position').all(row.id),
+    };
+  }
+
+  function getCard(cardId, viewer = 'agent') {
+    const { slug, row } = locate(cardId);
+    return view(slug, row, viewer);
+  }
+
+  function listCards({ project, asker, status } = {}, viewer = 'agent') {
+    const slugs = project ? [getProject(project).slug] : listProjects().map((p) => p.slug);
+    return slugs
+      .flatMap((slug) => projectDb(slug).prepare('SELECT * FROM cards').all().map((row) => view(slug, row, viewer)))
+      .filter((c) => (!asker || c.asker === asker) && (!status || c.status === status));
+  }
+
+  function createCard(input) {
+    const project = getProject(input.project);
+    if (input.guidelines_rev !== project.guidelines_rev) {
+      fail(
+        `guidelines_rev が現在の版（${project.guidelines_rev}）と違います。次の方針を読んでから、guidelines_rev=${project.guidelines_rev} で作り直してください:\n${project.card_guidelines}`,
+        409,
+      );
+    }
+    const data = cardData(input);
+    const id = `c_${randomId(6)}`;
+    const at = nowIso();
+    const db = projectDb(project.slug);
+    db.prepare('INSERT INTO cards VALUES(?,1,NULL,?,?,?)').run(id, JSON.stringify(data), at, at);
+    system.prepare('INSERT INTO card_index VALUES(?,?)').run(id, project.slug);
+    try {
+      attach(project.slug, id, input.attachments);
+    } catch (error) {
+      db.prepare('DELETE FROM cards WHERE id = ?').run(id);
+      system.prepare('DELETE FROM card_index WHERE card_id = ?').run(id);
+      throw error;
+    }
+    return getCard(id);
+  }
+
+  // 内容を変えると rev が上がり、それまでの回答は現在の回答ではなくなる
+  function updateCard({ card_id, patch, close_reason, attachments }) {
+    const { slug, db, row } = locate(card_id);
+    if (close_reason !== undefined) {
+      const reason = text(close_reason, 'close_reason', LIMITS.yesReason, { required: true });
+      db.prepare('UPDATE cards SET closed = ?, updated_at = ? WHERE id = ?').run(reason, nowIso(), card_id);
+      return getCard(card_id);
+    }
+    if (!patch && !attachments) fail('patch、attachments、close_reason のいずれかを指定してください');
+    const data = cardData({ ...JSON.parse(row.data), ...(patch ?? {}) });
+    attach(slug, card_id, attachments);
+    db.prepare('UPDATE cards SET data = ?, rev = rev + 1, closed = NULL, updated_at = ? WHERE id = ?')
+      .run(JSON.stringify(data), nowIso(), card_id);
+    return getCard(card_id);
+  }
+
+  function replyCard({ card_id, text: body, reopen: reopenInput }) {
+    const reopen = bool(reopenInput, 'reopen', true);
+    const { db } = locate(card_id);
+    const message = text(body, 'text', LIMITS.note, { required: true });
+    db.prepare('INSERT INTO messages(card_id, author, text, created_at) VALUES(?,?,?,?)')
+      .run(card_id, 'agent', message, nowIso());
+    if (reopen) {
+      db.prepare('UPDATE cards SET rev = rev + 1, closed = NULL, updated_at = ? WHERE id = ?').run(nowIso(), card_id);
+    }
+    return getCard(card_id);
+  }
+
+  // ---- 人間の回答（Web からだけ呼ぶ） ----
+
+  function answer(cardId, input, via = 'web') {
+    const { slug, db, row } = locate(cardId);
+    if (row.closed) fail('このカードは終了しています', 409);
+    if (input.rev !== row.rev) fail('カードが更新されています。読み直してください', 409);
+    const project = getProject(slug);
+    const data = JSON.parse(row.data);
+    const decision = oneOf(input.decision, 'decision', ['approve', 'reject', 'other'], undefined);
+    if (!decision) fail('decision は必須です');
+    const method = oneOf(input.method, 'method', ['swipe', 'button', 'sheet'], 'button');
+    const reasons = stringList(input.reasons, 'reasons', 8, LIMITS.reason);
+    const allowed = [...project.reasons[decision], ...data.extra_reasons[decision]];
+    if (reasons.some((r) => !allowed.includes(r))) fail('理由の候補にない項目があります');
+    const note = text(input.note, 'note', LIMITS.note);
+    if (decision === 'other' && !reasons.length && !note) fail('「その他」は理由を選ぶか、入力してください');
+    let selected = [];
+    if (data.kind === 'choice' && decision === 'approve') {
+      selected = input.selected === undefined ? data.predicted : stringList(input.selected, 'selected', 6, LIMITS.shortText);
+      const values = data.options.map((o) => o.value);
+      if (!selected.length || selected.some((v) => !values.includes(v))) fail('選択肢を選んでください');
+      if (!data.multi && selected.length > 1) fail('1つだけ選んでください');
+    }
+    if (data.risk === 'high' && decision === 'approve' && method !== 'sheet' && !project.allow_swipe_high_risk) {
+      fail('重要カードは詳細を開いて承認してください', 403);
+    }
+    const at = now();
+    const result = db.prepare(`INSERT INTO responses(card_id, card_rev, decision, reasons, note, selected, via, created_at, effective_at)
+      VALUES(?,?,?,?,?,?,?,?,?)`)
+      .run(cardId, row.rev, decision, JSON.stringify(reasons), note, JSON.stringify(selected), via,
+        new Date(at).toISOString(), at + undoSeconds * 1000);
+    return { response_id: Number(result.lastInsertRowid), undo_seconds: undoSeconds, card: getCard(cardId, 'human') };
+  }
+
+  function undo(cardId, responseId) {
+    const { db } = locate(cardId);
+    const response = db.prepare('SELECT * FROM responses WHERE id = ? AND card_id = ?').get(Number(responseId), cardId);
+    if (!response || response.undone_at) fail('取り消せる回答がありません', 404);
+    if (response.effective_at <= now()) fail('取り消せる時間を過ぎました。一覧から回答し直してください', 409);
+    db.prepare('UPDATE responses SET undone_at = ? WHERE id = ?').run(nowIso(), response.id);
+    return { card: getCard(cardId, 'human') };
+  }
+
+  // ---- 通知の待ち行列 ----
+
+  const enqueue = (cardId, rev, dueAt) =>
+    system.prepare('INSERT INTO outbox(card_id, rev, due_at) VALUES(?,?,?)').run(cardId, rev, dueAt);
+  const dueNotifications = () =>
+    system.prepare('SELECT * FROM outbox WHERE sent_at IS NULL AND due_at <= ? ORDER BY id').all(now());
+  const markNotified = (id, error = null) =>
+    system.prepare('UPDATE outbox SET sent_at = ?, error = ? WHERE id = ?').run(now(), error, id);
+
+  // 1, 2, 4, 8分後に再送し、5回失敗したら諦める
+  function retryNotification(id, error) {
+    const { attempts } = system.prepare('SELECT attempts FROM outbox WHERE id = ?').get(id);
+    if (attempts >= 4) return markNotified(id, error);
+    return system.prepare('UPDATE outbox SET attempts = ?, due_at = ?, error = ? WHERE id = ?')
+      .run(attempts + 1, now() + 60_000 * 2 ** attempts, error, id);
+  }
+
+  // 使われなかったアップロードを消す
+  function sweepUploads() {
+    for (const row of system.prepare('SELECT id FROM uploads WHERE expires_at < ?').all(now())) {
+      fs.rmSync(incomingPath(row.id), { force: true });
+      system.prepare('DELETE FROM uploads WHERE id = ?').run(row.id);
+    }
+  }
+
+  function close() {
+    for (const db of projectDbs.values()) db.close();
+    system.close();
+  }
+
+  return {
+    listProjects, getProject, updateProject,
+    createUpload, claimUpload, finishUpload, attachmentFile,
+    getCard, listCards, createCard, updateCard, replyCard,
+    answer, undo,
+    enqueue, dueNotifications, markNotified, retryNotification, sweepUploads, close,
+  };
+}

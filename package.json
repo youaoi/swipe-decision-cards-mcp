@@ -1,0 +1,46 @@
+{
+  "name": "swipe-decision-cards-mcp",
+  "version": "0.1.0",
+  "description": "MCP server that queues AI agents' questions as decision cards, answered by swiping on your phone",
+  "type": "module",
+  "private": true,
+  "bin": {
+    "swipe-decision-cards-mcp": "./bin/cli.mjs"
+  },
+  "files": [
+    "bin/",
+    "src/",
+    "README.md",
+    "README.ja.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "start": "node ./bin/cli.mjs",
+    "test": "node --test ./test/*.test.mjs"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.25.0"
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "human-in-the-loop",
+    "approval",
+    "swipe",
+    "decision",
+    "ntfy"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/youaoi/swipe-decision-cards-mcp.git"
+  },
+  "homepage": "https://github.com/youaoi/swipe-decision-cards-mcp#readme",
+  "bugs": {
+    "url": "https://github.com/youaoi/swipe-decision-cards-mcp/issues"
+  },
+  "license": "MIT"
+}

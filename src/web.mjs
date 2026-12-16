@@ -1,0 +1,135 @@
+// 回答画面の待受口（Tailscale 内だけに公開する）
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import { pipeline } from 'node:stream';
+import { fileURLToPath } from 'node:url';
+import { UserError, fail } from './errors.mjs';
+
+const webDir = path.join(path.dirname(fileURLToPath(import.meta.url)), 'web');
+
+const STATIC = {
+  '/': ['index.html', 'text/html; charset=utf-8'],
+  '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
+  '/swipe.js': ['swipe.js', 'text/javascript; charset=utf-8'],
+  '/styles.css': ['styles.css', 'text/css; charset=utf-8'],
+  '/manifest.webmanifest': ['manifest.webmanifest', 'application/manifest+json'],
+};
+
+const SECURITY_HEADERS = {
+  'content-security-policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; media-src 'self'; connect-src 'self'; manifest-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
+  'x-content-type-options': 'nosniff',
+  'referrer-policy': 'no-referrer',
+  'cache-control': 'no-store',
+};
+
+const sendJson = (res, status, body) => {
+  res.writeHead(status, { ...SECURITY_HEADERS, 'content-type': 'application/json; charset=utf-8' });
+  res.end(JSON.stringify(body));
+};
+
+async function readJson(req) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > 64 * 1024) fail('リクエストが大きすぎます', 413);
+    chunks.push(chunk);
+  }
+  let body;
+  try {
+    body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+  } catch {
+    body = null;
+  }
+  if (!body || typeof body !== 'object') fail('JSON が不正です');
+  return body;
+}
+
+// 画像と動画だけを画面内に表示し、それ以外はダウンロードさせる
+function serveAttachment(req, res, file) {
+  const { size } = fs.statSync(file.filePath);
+  const inline = file.kind !== 'file';
+  const headers = {
+    'content-type': inline ? file.mime : 'application/octet-stream',
+    'content-disposition': `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(file.name)}`,
+    'content-security-policy': "default-src 'none'; sandbox",
+    'x-content-type-options': 'nosniff',
+    'cache-control': 'private, max-age=3600',
+    'accept-ranges': 'bytes',
+  };
+  // iOS の動画再生には Range が必要
+  const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range ?? '');
+  let start = 0;
+  let end = size - 1;
+  let status = 200;
+  if (range && (range[1] || range[2])) {
+    start = range[1] ? Number(range[1]) : Math.max(size - Number(range[2]), 0);
+    end = range[1] && range[2] ? Math.min(Number(range[2]), size - 1) : size - 1;
+    if (start > end || start >= size) {
+      res.writeHead(416, { 'content-range': `bytes */${size}` });
+      return res.end();
+    }
+    status = 206;
+    headers['content-range'] = `bytes ${start}-${end}/${size}`;
+  }
+  headers['content-length'] = end - start + 1;
+  res.writeHead(status, headers);
+  return pipeline(fs.createReadStream(file.filePath, { start, end }), res, () => {});
+}
+
+export function createWebHttpServer({ store, webUrl, log = console.error }) {
+  const publicHost = webUrl ? new URL(webUrl).host : null;
+
+  // 別のサイトや DNS rebinding から回答されないようにする
+  function checkRequest(req) {
+    const host = String(req.headers.host || '');
+    if (!/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(host) && host !== publicHost) fail('Forbidden', 403);
+    if (req.method === 'POST') {
+      // 独自ヘッダーは、別オリジンからは事前確認（CORS）なしに付けられない
+      if (req.headers['x-cards-client'] !== 'web') fail('Forbidden', 403);
+      const origin = req.headers.origin;
+      if (origin && URL.parse(origin)?.host !== host) fail('Forbidden', 403);
+    }
+  }
+
+  async function onRequest(req, res) {
+    checkRequest(req);
+    const url = new URL(req.url || '/', 'http://localhost');
+    const { pathname } = url;
+
+    if (req.method === 'GET') {
+      if (pathname === '/healthz') {
+        res.writeHead(200, { 'content-type': 'text/plain' });
+        return res.end('ok');
+      }
+      if (pathname === '/api/state') {
+        return sendJson(res, 200, { projects: store.listProjects(), cards: store.listCards({}, 'human') });
+      }
+      const file = pathname.match(/^\/files\/([a-z0-9-]+)\/(up_[a-f0-9]+)$/);
+      if (file) return serveAttachment(req, res, store.attachmentFile(file[1], file[2]));
+      const asset = STATIC[pathname];
+      if (asset) {
+        const [name, type] = asset;
+        res.writeHead(200, { ...SECURITY_HEADERS, 'content-type': type });
+        return res.end(fs.readFileSync(path.join(webDir, name)));
+      }
+    }
+
+    if (req.method === 'POST') {
+      const answer = pathname.match(/^\/api\/cards\/(c_[a-f0-9]+)\/answer$/);
+      if (answer) return sendJson(res, 200, store.answer(answer[1], await readJson(req), 'web'));
+      const undo = pathname.match(/^\/api\/cards\/(c_[a-f0-9]+)\/undo$/);
+      if (undo) return sendJson(res, 200, store.undo(undo[1], (await readJson(req)).response_id));
+    }
+
+    return sendJson(res, 404, { error: 'Not Found' });
+  }
+
+  return http.createServer((req, res) => {
+    onRequest(req, res).catch((error) => {
+      if (!(error instanceof UserError)) log(`[swipe-decision-cards] Web: ${error.stack}`);
+      if (!res.headersSent) sendJson(res, error.status ?? 500, { error: error instanceof UserError ? error.message : 'Internal server error' });
+    });
+  });
+}
