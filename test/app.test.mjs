@@ -7,15 +7,16 @@ import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { startApp } from '../src/app.mjs';
+import { startApp, startLanguage } from '../src/app.mjs';
 import { createNotifier, nextDigestTime, quietUntil } from '../src/notify.mjs';
 import { createStore } from '../src/store.mjs';
+import { LANGUAGES, LOCALES, matchLanguage } from '../src/web/i18n.js';
 
 async function setup(t, options = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cards-test-'));
   const apiKeyFile = path.join(dir, 'keys');
   fs.writeFileSync(apiKeyFile, 'test-key\n');
-  const app = await startApp({ dataDir: path.join(dir, 'data'), apiKeyFile, mcpPort: 0, webPort: 0, undoSeconds: 0, ...options });
+  const app = await startApp({ dataDir: path.join(dir, 'data'), apiKeyFile, mcpPort: 0, webPort: 0, undoSeconds: 0, lang: 'ja', ...options });
   const mcpBase = `http://127.0.0.1:${app.mcpPort}`;
   const webBase = `http://127.0.0.1:${app.webPort}`;
   const client = new Client({ name: 'test', version: '0' });
@@ -269,7 +270,7 @@ test('画面からの設定変更は、許可した項目と同じオリジン�
   assert.deepEqual([changed.body.project.paused, changed.body.project.notify_urgent, changed.body.project.digest_offset], [true, false, 15]);
   const state = await (await fetch(`${webBase}/api/state`)).json();
   assert.deepEqual(state.projects.map((p) => p.slug), ['site', 'game']);
-  assert.deepEqual(state.server, { notify_configured: false, high_risk_swipe_available: false });
+  assert.deepEqual(state.server, { notify_configured: false, high_risk_swipe_available: false, default_language: 'ja' });
   assert.equal(state.projects[1].guidelines_rev, 1, '表示や通知の変更では版を上げない');
   assert.match((await call('create_card', card())).notice, /一時停止/);
 
@@ -342,7 +343,7 @@ test('通知: 一時停止と通知オフは送らず、時間帯の間は norma
   assert.deepEqual(titles, ['急ぎ', '通常'], '停止中に作られた分は、再開しても送らない');
 
   assert.deepEqual(await notifier.test(), { sent: true });
-  await assert.rejects(notifier.test(), /10秒/);
+  await assert.rejects(notifier.test(), { key: 'error.testCooldown' });
 });
 
 test('送信待ちの時刻は、遅らせる理由がない限り動かさない', (t) => {
@@ -391,4 +392,97 @@ test('起動オプションなしで設定を変えても、保存済みの重�
   store.close();
   store = createStore({ dataDir: dir, allowHighRiskSwipe: true });
   assert.equal(store.getProject('game').allow_swipe_high_risk, true);
+});
+
+test('4言語の文言表は、同じキーと形を持つ', () => {
+  const shape = (table) => Object.fromEntries(Object.entries(table).map(([key, value]) => [
+    key, Array.isArray(value) ? value.length : typeof value === 'function' ? 'function' : typeof value,
+  ]).sort());
+  for (const code of Object.keys(LANGUAGES)) {
+    assert.deepEqual(shape(LOCALES[code]), shape(LOCALES.ja), code);
+    assert.equal(LOCALES[code]['rules.fixed']({ label: 10 }).length, LOCALES.ja['rules.fixed']({ label: 10 }).length, code);
+    assert.ok(LOCALES[code]['defaults.reasons'].other.includes(LOCALES[code]['defaults.hold']), code);
+  }
+});
+
+test('言語は、Web の設定、起動オプション、LANG、英語の順で決まる', async (t) => {
+  assert.equal(matchLanguage('zh_TW.UTF-8'), 'zh-CN');
+  assert.equal(startLanguage(undefined, { LANG: 'ko_KR.UTF-8' }), 'ko');
+  assert.equal(startLanguage(undefined, { LANG: 'C' }), 'en');
+  assert.equal(startLanguage('ja', { LANG: 'ko_KR.UTF-8' }), 'ja');
+  assert.throws(() => startLanguage('fr', {}), /Unsupported/);
+
+  const { call, post, webBase, client } = await setup(t, { lang: 'en' });
+  const state = async () => (await fetch(`${webBase}/api/state`)).json();
+  const manifest = async () => (await fetch(`${webBase}/manifest.webmanifest`)).json();
+  await call('update_project', { project: 'game' });
+  assert.equal((await state()).language, 'en');
+  assert.equal((await state()).projects[0].reasons.other.at(-1), 'On hold');
+  assert.equal((await call('get_project', { project: 'game' })).language.code, 'en');
+  assert.match((await call('create_card', card({ title: 'x'.repeat(61) }))).error, /60 characters/);
+  assert.equal((await call('create_card', card({ title: 'x'.repeat(60) }))).rev, 1);
+
+  assert.equal((await post('/api/settings', { language: 'fr' })).status, 400);
+  assert.equal((await post('/api/settings', { language: 'ko' })).status, 200);
+  assert.equal((await state()).language, 'ko');
+  assert.equal((await manifest()).name, '판단 카드');
+  assert.equal((await state()).projects[0].reasons.other.at(-1), '보류', '初期値は切り替えに追随する');
+  assert.equal((await post('/api/settings', { language: '' })).status, 200);
+  assert.equal((await state()).language, 'en');
+  const { tools } = await client.listTools();
+  assert.match(tools.find((x) => x.name === 'create_card').description, /in English/);
+});
+
+test('編集した方針は切り替えても変わらず、どの言語の保留も保留になる', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cards-lang-'));
+  const store = createStore({ dataDir: dir, lang: 'en', undoSeconds: 0 });
+  t.after(() => {
+    store.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  store.updateProject({ project: 'game', card_guidelines: '自分で書いた方針' });
+  const { id } = store.createCard(card({ guidelines_rev: 1 }));
+  store.answer(id, { rev: 1, decision: 'other', reasons: ['On hold'] });
+  store.updateSettings({ language: 'ja' });
+  assert.equal(store.getProject('game').card_guidelines, '自分で書いた方針');
+  assert.equal(store.getProject('game').reasons.other.at(-1), '保留');
+  assert.equal(store.getCard(id).status, 'hold');
+});
+
+test('通知の文面は、選んだ言語になる', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cards-ntfy-'));
+  const store = createStore({ dataDir: dir, lang: 'ko' });
+  t.after(() => {
+    store.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const sent = [];
+  const notifier = createNotifier({
+    store, ntfyUrl: 'http://ntfy.invalid/t',
+    fetchImpl: async (_url, { body }) => {
+      sent.push(body);
+      return { ok: true };
+    },
+  });
+  await notifier.test();
+  assert.deepEqual(sent, ['판단 카드의 알림 테스트입니다']);
+});
+
+test('言語を切り替えると方針を読み直させ、切り替え前のカードと理由も扱える', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cards-switch-'));
+  const store = createStore({ dataDir: dir, lang: 'en', undoSeconds: 0 });
+  t.after(() => {
+    store.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  store.updateProject({ project: 'game' });
+  const { id } = store.createCard(card({ title: 'x'.repeat(45), yes_label: 'x'.repeat(15) }));
+  assert.throws(() => store.updateSettings({ language: ['ja'] }), { key: 'error.language' });
+  store.updateSettings({ language: 'ja' });
+  assert.equal(store.getProject('game').guidelines_rev, 2);
+  store.updateSettings({ language: 'ja' });
+  assert.equal(store.getProject('game').guidelines_rev, 2, '同じ言語なら版を上げない');
+  assert.equal(store.updateCard({ card_id: id, patch: { due_at: '2026-12-31T00:00:00Z' } }).rev, 2);
+  assert.throws(() => store.updateCard({ card_id: id, patch: { title: 'x'.repeat(31) } }), { key: 'error.tooLong' });
+  assert.equal(store.answer(id, { rev: 2, decision: 'other', reasons: ['On hold'] }).card.status, 'hold');
 });

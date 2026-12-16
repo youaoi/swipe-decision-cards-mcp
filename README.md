@@ -1,21 +1,38 @@
 # swipe-decision-cards-mcp
 
-[English](README.md) | [日本語](README.ja.md) | [Changelog](CHANGELOG.md)
+[English](README.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [한국어](README.ko.md) | [Changelog](CHANGELOG.md)
 
-![swipe-decision-cards-mcp](./assets/screens.png)
+![swipe-decision-cards-mcp](./assets/cover.jpg)
 
 **Your AI agents queue their questions. You swipe through them when you have a minute.**
 
 An MCP server with a small web app. When an agent needs your judgement, it creates a card instead of stopping the conversation to wait. You answer on your phone: right to approve, left to reject, up for details.
 
-> The web UI is in Japanese only.
+![Demo: swiping through decision cards](./assets/demo.gif)
+
+![How it works: the agent creates a card, you get a notification, you swipe, the agent reads the answer](./assets/flow.png)
+
+![Screens](./assets/screens.png)
+
+## Languages
+
+| Language | Code |
+| --- | --- |
+| English | `en` |
+| 日本語 (Japanese) | `ja` |
+| 简体中文 (Simplified Chinese) | `zh-CN` |
+| 한국어 (Korean) | `ko` |
+
+The web UI, notifications, error messages, fixed rules and the initial guidelines and reason choices follow the selected language, and agents are told to write cards in it. The Chinese and Korean translations have not been proofread by native speakers; corrections are welcome.
+
+The language is chosen in this order: the setting on the Settings screen → `--lang` / `CARDS_LANG` → `LANG` → English.
 
 ---
 
 ## Concept
 
 1. **"Yes" is always the expected answer.** Agents predict what you will say and phrase the question so that *Yes* is that prediction, so most cards take one swipe.
-2. **One card, one decision, readable at a glance.** Title 30 characters, question 160, reason 60. Longer context goes into the details sheet.
+2. **One card, one decision, readable at a glance.** Title 30 characters, question 160, reason 60 in Japanese and Chinese (1.5× in Korean, 2× in English). Longer context goes into the details sheet.
 3. **Anything that is not a simple yes or no has a place.** Approve with conditions, reject with a reason, send it back ("the premise is wrong"), or put it on hold.
 4. **Projects are told apart by color.** Each project has its own color, writing guidelines and reason choices.
 5. **Risky features are off by default.**
@@ -87,7 +104,7 @@ As soon as you start swiping, the card is covered by a color with the label of t
 Change these on the Settings screen, or ask your agent to do it over MCP.
 
 - Per project: pause, order, name, icon, color, normal and urgent notifications, digest interval and minute of the hour, swipe approval of high-risk cards, writing guidelines, reason choices
-- Global: quiet hours, test notification
+- Global: language, quiet hours, test notification
 
 Swipe approval of high-risk cards cannot be changed without the `--allow-high-risk-swipe` startup option.
 
@@ -95,9 +112,9 @@ Swipe approval of high-risk cards cannot be changed without the `--allow-high-ri
 
 | Tool | What it does |
 | --- | --- |
-| `get_project` | Read a project's writing guidelines and their revision (`guidelines_rev`), or list projects |
+| `get_project` | Read a project's writing guidelines and their revision (`guidelines_rev`), with the card language, fixed rules and length limits, or list projects |
 | `update_project` | Create or change a project: name, color, icon, order, pause, notifications, guidelines, reason choices |
-| `get_settings` / `update_settings` | Read all settings / change global settings (quiet hours) |
+| `get_settings` / `update_settings` | Read all settings / change global settings (language, quiet hours) |
 | `create_upload` | Get a one-time upload URL (10 minutes). Images 20 MB, videos 95 MB, other files 50 MB |
 | `create_card` | Create a card. Refused if `guidelines_rev` is out of date, so agents read the guidelines first |
 | `get_card` / `list_cards` | Read answers |
@@ -127,6 +144,7 @@ The notification body contains the question. On a public ntfy server, use a topi
 | `--web-url` | `CARDS_WEB_URL` | none. Used for notification links and as an allowed host |
 | `--public-mcp-url` | `CARDS_PUBLIC_MCP_URL` | none. Upload URLs are built from the request host |
 | `--ntfy-url` | `CARDS_NTFY_URL` | none (no notifications). The topic is a secret, so prefer the variable |
+| `--lang` | `CARDS_LANG` | from `LANG`, else `en`. One of `en`, `ja`, `zh-CN`, `ko` |
 
 ## Risky options
 
@@ -157,7 +175,7 @@ What it does do:
 
 ## Not yet
 
-Answer buttons inside notifications, returning results to an agent's session (webhooks), Telegram, other UI languages.
+Answer buttons inside notifications, returning results to an agent's session (webhooks), Telegram.
 
 ## Development
 

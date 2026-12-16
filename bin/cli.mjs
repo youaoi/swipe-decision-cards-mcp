@@ -13,6 +13,7 @@ const { values } = parseArgs({
     'ntfy-url': { type: 'string' },
     // 安全性を下げる機能は、既定オフの起動オプションにする
     'allow-high-risk-swipe': { type: 'boolean' },
+    lang: { type: 'string' }, // ja / en / zh-CN / ko
   },
 });
 
@@ -27,6 +28,7 @@ const app = await startApp({
   // ntfy のトピックは秘密なので、引数より環境変数を推奨
   ntfyUrl: values['ntfy-url'] ?? env.CARDS_NTFY_URL,
   allowHighRiskSwipe: values['allow-high-risk-swipe'] ?? env.CARDS_ALLOW_HIGH_RISK_SWIPE === '1',
+  lang: values.lang ?? env.CARDS_LANG,
 });
 
 console.error(`[swipe-decision-cards] MCP http://127.0.0.1:${app.mcpPort}/mcp  Web http://127.0.0.1:${app.webPort}/`);

@@ -1,5 +1,6 @@
 // ntfy への通知（開くリンクのみ）。urgent は即時、normal は一定間隔でまとめて、low は送らない。
 import { fail } from './errors.mjs';
+import { translator } from './web/i18n.js';
 
 // playwright-mcp-dualhead の src/remote-tunnel.mjs と同じ方式
 export function encodeRfc2047Header(value) {
@@ -35,6 +36,8 @@ export function quietUntil({ quiet_start: start, quiet_end: end }, from = new Da
 }
 
 export function createNotifier({ store, ntfyUrl, webUrl, fetchImpl = fetch, now = () => Date.now(), log = console.error }) {
+  const t = (key, params) => translator(store.language())(key, params);
+
   async function send({ title, message, url }) {
     const res = await fetchImpl(ntfyUrl, {
       method: 'POST',
@@ -77,14 +80,14 @@ export function createNotifier({ store, ntfyUrl, webUrl, fetchImpl = fetch, now 
 
   let lastTest = -TEST_COOLDOWN;
   async function test() {
-    if (!ntfyUrl) fail('通知先が設定されていません');
-    if (now() - lastTest < TEST_COOLDOWN) fail('テスト通知は10秒ほど空けてください', 429);
+    if (!ntfyUrl) fail('error.notifyNotConfigured');
+    if (now() - lastTest < TEST_COOLDOWN) fail('error.testCooldown', {}, 429);
     lastTest = now();
     try {
-      await send({ title: 'テスト通知', message: '判断カードの通知テストです', url: webUrl ? `${webUrl}/` : '' });
+      await send({ title: t('notify.testTitle'), message: t('notify.testBody'), url: webUrl ? `${webUrl}/` : '' });
     } catch (error) {
-      log(`[swipe-decision-cards] テスト通知に失敗: ${error.message}`);
-      fail('通知を送れませんでした。少し待ってからやり直してください', 502);
+      log(`[swipe-decision-cards] test notification failed: ${error.message}`);
+      fail('error.notifyFailed', {}, 502);
     }
     return { sent: true };
   }
@@ -124,7 +127,7 @@ export function createNotifier({ store, ntfyUrl, webUrl, fetchImpl = fetch, now 
           await send({
             title: single
               ? `${first.project.emoji} ${first.project.name}: ${first.card.title}`
-              : `判断待ちが${batch.length}件あります`,
+              : t('notify.digestTitle', { count: batch.length }),
             message: single
               ? first.card.question
               : batch.map((p) => `${p.project.emoji} ${p.card.title}`).join('\n'),
@@ -132,13 +135,13 @@ export function createNotifier({ store, ntfyUrl, webUrl, fetchImpl = fetch, now 
           });
           for (const p of batch) store.markNotified(p.item.id);
         } catch (error) {
-          log(`[swipe-decision-cards] 通知に失敗: ${error.message}`);
+          log(`[swipe-decision-cards] notification failed: ${error.message}`);
           for (const p of batch) store.retryNotification(p.item.id, error.message);
         }
       }
     } catch (error) {
       // 定期処理から呼ぶので、例外でプロセスを落とさない
-      log(`[swipe-decision-cards] 通知の処理に失敗: ${error.message}`);
+      log(`[swipe-decision-cards] notification job failed: ${error.message}`);
     } finally {
       running = false;
     }

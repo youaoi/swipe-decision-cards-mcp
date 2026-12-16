@@ -1,19 +1,38 @@
 # swipe-decision-cards-mcp（判断カード）
 
-[English](README.md) | [日本語](README.ja.md) | [Changelog](CHANGELOG.md)
+[English](README.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [한국어](README.ko.md) | [Changelog](CHANGELOG.md)
 
-![swipe-decision-cards-mcp](./assets/screens.png)
+![swipe-decision-cards-mcp](./assets/cover.ja.jpg)
 
 **AI は判断事項をカードに溜める。人は空き時間にスワイプして答える。**
 
 MCP サーバーと小さな Web アプリです。AI エージェントは判断が必要になると、会話を止めて待つ代わりにカードを作ります。人はスマートフォンで、右＝承認、左＝否認、上＝詳細、で回答します。
+
+![デモ：判断カードをスワイプで回答する（英語表示）](./assets/demo.gif)
+
+![流れ：AI がカードを作る → 通知が届く → スワイプする → AI が回答を読む](./assets/flow.ja.png)
+
+![画面](./assets/screens.ja.png)
+
+## 対応言語
+
+| 言語 | コード |
+| --- | --- |
+| 日本語 | `ja` |
+| English（英語） | `en` |
+| 简体中文（簡体字中国語） | `zh-CN` |
+| 한국어（韓国語） | `ko` |
+
+画面、通知、エラー、固定ルール、作成方針と理由の候補の初期値は、選んだ言語になります。AI にはその言語でカードを書くように伝えます。中国語と韓国語は母語話者の校正を受けていないため、直したほうがよい表現があれば教えてください。
+
+言語は「設定」画面の選択 → `--lang` / `CARDS_LANG` → `LANG` → 英語、の順で決まります。
 
 ---
 
 ## コンセプト
 
 1. **「Yes」が常に予想どおりの回答。** AI はあなたの回答を予想し、*Yes* がその予想になる形で質問を書きます。多くのカードは1回のスワイプで終わります。
-2. **1枚に1つの判断を、ひと目で読める長さで。** 件名30文字、質問160文字、理由60文字。長い説明は詳細シートに書きます。
+2. **1枚に1つの判断を、ひと目で読める長さで。** 日本語と中国語では件名30文字、質問160文字、理由60文字です（韓国語は1.5倍、英語は2倍）。長い説明は詳細シートに書きます。
 3. **単純な Yes／No で済まない場合も受けられる。** 条件つき承認、理由つきの否認、差し戻し（「前提が違う」など）、保留。
 4. **プロジェクトは色で見分ける。** 色、カードの作成方針、理由の候補をプロジェクトごとに持てます。
 5. **安全性を下げる機能は、既定でオフ。**
@@ -84,8 +103,8 @@ node bin/cli.mjs --api-key-file ./api.key --web-url https://<machine>.<tailnet>.
 
 画面の「設定」で、次の項目を変えられます。AI に MCP で依頼することもできます。
 
-- プロジェクトごと：一時停止、並び順、名前、アイコン、色、通常と急ぎの通知、まとめ通知の間隔と「毎時何分」、重要カードのスワイプ承認、作成方針、理由の候補
-- 全体：通知しない時間帯、テスト通知
+- プロジェクトごと：一時停止、並び順、名前、アイコン、色、通常と緊急の通知、まとめ通知の間隔と「毎時何分」、重要カードのスワイプ承認、作成方針、理由の候補
+- 全体：言語、通知しない時間帯、テスト通知
 
 重要カードのスワイプ承認は、起動オプション `--allow-high-risk-swipe` がなければ変えられません。
 
@@ -93,9 +112,9 @@ node bin/cli.mjs --api-key-file ./api.key --web-url https://<machine>.<tailnet>.
 
 | ツール | 内容 |
 | --- | --- |
-| `get_project` | 作成方針と版番号（`guidelines_rev`）を読む。省略するとプロジェクト一覧 |
+| `get_project` | 作成方針と版番号（`guidelines_rev`）、カードを書く言語、固定ルール、文字数の上限を読む。省略するとプロジェクト一覧 |
 | `update_project` | プロジェクトの作成・変更（名前、色、アイコン、並び順、一時停止、通知、作成方針、理由の候補） |
-| `get_settings` / `update_settings` | 設定の一覧を読む／全体の設定（通知しない時間帯）を変える |
+| `get_settings` / `update_settings` | 設定の一覧を読む／全体の設定（言語、通知しない時間帯）を変える |
 | `create_upload` | 添付用の使い捨て URL（10分間有効）。画像20MB、動画95MB、その他50MBまで |
 | `create_card` | カードを作る。`guidelines_rev` が古いと拒否するので、AI は方針を読んでから作る |
 | `get_card` / `list_cards` | 回答を読む |
@@ -125,6 +144,7 @@ node bin/cli.mjs --api-key-file ./api.key --web-url https://<machine>.<tailnet>.
 | `--web-url` | `CARDS_WEB_URL` | なし。通知のリンクと、受け付ける Host に使う |
 | `--public-mcp-url` | `CARDS_PUBLIC_MCP_URL` | なし。添付の URL はリクエストの Host から作る |
 | `--ntfy-url` | `CARDS_NTFY_URL` | なし（通知しない）。トピックは秘密なので環境変数を推奨 |
+| `--lang` | `CARDS_LANG` | `LANG` から判定し、なければ `en`。`en`、`ja`、`zh-CN`、`ko` |
 
 ## 危険なオプション
 
@@ -155,7 +175,7 @@ node bin/cli.mjs --api-key-file ./api.key --web-url https://<machine>.<tailnet>.
 
 ## まだ無いもの
 
-通知内の回答ボタン、AI のセッションへの結果の返却（Webhook）、Telegram、日本語以外の画面。
+通知内の回答ボタン、AI のセッションへの結果の返却（Webhook）、Telegram。
 
 ## 開発
 

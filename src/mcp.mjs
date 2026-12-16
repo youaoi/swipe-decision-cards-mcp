@@ -8,132 +8,145 @@ import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { UserError, fail } from './errors.mjs';
-import { FIXED_RULES, LIMITS } from './rules.mjs';
+import { limitsFor } from './rules.mjs';
+import { LANGUAGES, translator } from './web/i18n.js';
 
 const str = (description, extra = {}) => ({ type: 'string', description, ...extra });
 const object = (properties, required = []) => ({ type: 'object', properties, required, additionalProperties: false });
 
+// AI 向けの説明は英語に統一する。カードを書く言語は、ルールと get_project で伝える
 const reasonsSchema = object({
   approve: { type: 'array', items: { type: 'string' } },
   reject: { type: 'array', items: { type: 'string' } },
   other: { type: 'array', items: { type: 'string' } },
 });
 
-const cardProperties = {
-  asker: str('質問者の固定名（毎回同じ表記にする）'),
-  source: str('誰の報告・依頼にもとづくか'),
-  tag: str('話題の分類'),
-  title: str(`件名（${LIMITS.title}文字まで）`),
-  question: str(`質問本文（${LIMITS.question}文字まで）。箇条書き可。Yes が予想回答になる形で書く`),
-  supplement: str('補足。詳細画面に表示する'),
-  kind: str('yesno（既定）または choice', { enum: ['yesno', 'choice'] }),
-  yes_label: str(`Yes（右スワイプ）で何が起きるか。${LIMITS.label}文字まで`),
-  no_label: str(`No（左スワイプ）で何が起きるか。${LIMITS.label}文字まで。yesno では必須`),
-  yes_reason: str(`ユーザーが Yes と答えると予想する理由（${LIMITS.yesReason}文字まで）`),
-  urgency: str('urgent=すぐ通知 / normal=まとめて通知 / low=通知なし', { enum: ['urgent', 'normal', 'low'] }),
-  complexity: { type: 'integer', enum: [1, 2, 3], description: '1=すぐ判断 2=補足を読む 3=じっくり' },
-  risk: str('削除・配信・課金など取り消せないものは high', { enum: ['normal', 'high'] }),
-  blocking: { type: 'boolean', description: 'この回答を待って作業が止まっているか' },
-  due_at: str('期限（ISO 8601）'),
-  options: {
+const ENGLISH_NAMES = { ja: 'Japanese', en: 'English', 'zh-CN': 'Simplified Chinese', ko: 'Korean' };
+
+const englishRules = (lang) => [
+  `Write the card title, question, labels and reasons in ${ENGLISH_NAMES[lang]}.`,
+  ...translator('en')('rules.fixed', limitsFor(lang)),
+].map((rule) => `- ${rule}`).join('\n');
+
+// 文字数の上限は言語で変わるので、接続のたびに組み立てる
+function toolsFor(lang) {
+  const limits = limitsFor(lang);
+  const cardProperties = {
+    asker: str('Fixed name of the asking agent (spell it the same every time)'),
+    source: str('Whose report or request this is based on'),
+    tag: str('Topic'),
+    title: str(`Title (up to ${limits.title} characters)`),
+    question: str(`Question (up to ${limits.question} characters). Bullet points are fine. Word it so that Yes is the expected answer`),
+    supplement: str('Extra context, shown in the details sheet'),
+    kind: str('yesno (default) or choice', { enum: ['yesno', 'choice'] }),
+    yes_label: str(`What happens on Yes (right swipe), up to ${limits.label} characters`),
+    no_label: str(`What happens on No (left swipe), up to ${limits.label} characters. Required for yesno`),
+    yes_reason: str(`Why you expect the user to answer Yes (up to ${limits.yesReason} characters)`),
+    urgency: str('urgent = notify now / normal = digest / low = no notification', { enum: ['urgent', 'normal', 'low'] }),
+    complexity: { type: 'integer', enum: [1, 2, 3], description: '1 = quick 2 = read the supplement 3 = take time' },
+    risk: str('high for anything irreversible such as delete, release or charge', { enum: ['normal', 'high'] }),
+    blocking: { type: 'boolean', description: 'Whether your work is blocked until this is answered' },
+    due_at: str('Deadline (ISO 8601)'),
+    options: {
+      type: 'array',
+      description: 'Options for choice (2 to 6)',
+      items: object({ value: str('Identifier'), label: str('Label'), desc: str('Description') }, ['value', 'label']),
+    },
+    multi: { type: 'boolean', description: 'Whether several options can be picked (choice)' },
+    predicted: { type: 'array', items: { type: 'string' }, description: 'For choice: the values you expect the user to pick' },
+    extra_reasons: { ...reasonsSchema, description: 'Reason choices for this card only (3 in total at most)' },
+  };
+  const attachmentsSchema = {
     type: 'array',
-    description: 'choice の選択肢（2〜6件）',
-    items: object({ value: str('識別子'), label: str('表示名'), desc: str('説明') }, ['value', 'label']),
-  },
-  multi: { type: 'boolean', description: 'choice で複数選べるか' },
-  predicted: { type: 'array', items: { type: 'string' }, description: 'choice で、ユーザーが選ぶと予想する value' },
-  extra_reasons: { ...reasonsSchema, description: 'このカードだけの理由の候補（合計3件まで）' },
-};
+    description: 'Files sent with create_upload',
+    items: object({ upload_id: str('upload_id from create_upload'), caption: str('Caption') }, ['upload_id']),
+  };
 
-const attachmentsSchema = {
-  type: 'array',
-  description: 'create_upload で送ったファイル',
-  items: object({ upload_id: str('create_upload の upload_id'), caption: str('説明') }, ['upload_id']),
-};
-
-const TOOLS = [
-  {
-    name: 'get_project',
-    description: 'プロジェクトの作成方針（card_guidelines）と guidelines_rev を読む。create_card の前に必ず呼ぶ。project を省くと一覧を返す。',
-    inputSchema: object({ project: str('プロジェクトの識別子') }),
-  },
-  {
-    name: 'update_project',
-    description: 'プロジェクトを作成・変更する。表示や通知、色、作成方針、理由の候補などを設定できる。指定した項目だけが変わる。',
-    inputSchema: object({
-      project: str('識別子（英小文字・数字・ハイフン）'),
-      name: str('表示名'),
-      emoji: str('絵文字'),
-      color: str('差し色 #rrggbb（緑・赤・青・橙は回答の色なので避ける）'),
-      card_guidelines: str('カードの作成方針'),
-      reasons: reasonsSchema,
-      digest_minutes: { type: 'integer', description: 'normal のカードをまとめて通知する間隔（分、5〜1440。既定 30）' },
-      digest_offset: { type: 'integer', description: 'まとめ通知を毎時何分に合わせるか（0〜59。既定 0）' },
-      notify_normal: { type: 'boolean', description: 'normal のカードを通知する（既定 true）。ユーザーの指示がある場合だけ変える' },
-      notify_urgent: { type: 'boolean', description: 'urgent のカードを通知する（既定 true）。ユーザーの指示がある場合だけ変える' },
-      paused: { type: 'boolean', description: '一時停止。画面にも通知にも出さない（既定 false）。ユーザーの指示がある場合だけ変える' },
-      position: { type: 'integer', description: '画面での並び順（1 が先頭）' },
-      allow_swipe_high_risk: { type: 'boolean', description: '重要カードをスワイプで承認できるようにする（既定 false）。ユーザーの指示がある場合だけ true にする' },
-    }, ['project']),
-  },
-  {
-    name: 'get_settings',
-    description: '設定の一覧を返す。全体の設定（通知しない時間帯）と、全プロジェクトの設定、サーバー側で使える機能。',
-    inputSchema: object({}),
-  },
-  {
-    name: 'update_settings',
-    description: '全体の設定を変える。通知しない時間帯の normal の通知は、明けてから送る（urgent は送る）。ユーザーの指示がある場合だけ使う。',
-    inputSchema: object({
-      quiet_start: str('通知しない時間帯の開始（HH:MM）。解除するときは quiet_end と両方を空文字にする'),
-      quiet_end: str('通知しない時間帯の終了（HH:MM）'),
-    }),
-  },
-  {
-    name: 'create_upload',
-    description: '画像・動画・ファイルを添付するための使い捨て URL を作る。返る curl で送ってから create_card の attachments に upload_id を渡す。',
-    inputSchema: object({ project: str('プロジェクト'), filename: str('拡張子つきのファイル名') }, ['project', 'filename']),
-  },
-  {
-    name: 'create_card',
-    description: `ユーザーに判断してもらうカードを作る。\n${FIXED_RULES.map((r) => `- ${r}`).join('\n')}`,
-    inputSchema: object({
-      project: str('プロジェクト'),
-      guidelines_rev: { type: 'integer', description: 'get_project で読んだ版番号' },
-      ...cardProperties,
-      attachments: attachmentsSchema,
-    }, ['project', 'guidelines_rev', 'asker', 'title', 'question', 'yes_label', 'yes_reason']),
-  },
-  {
-    name: 'get_card',
-    description: 'カードと回答を読む。status が open なら未回答。verdict が回答。',
-    inputSchema: object({ card_id: str('カード ID') }, ['card_id']),
-  },
-  {
-    name: 'list_cards',
-    description: 'カードの概要一覧。回答を待っているときは status を変えて確認する。',
-    inputSchema: object({
-      project: str('プロジェクト'),
-      asker: str('質問者'),
-      status: str('状態', { enum: ['open', 'hold', 'returned', 'answered', 'closed'] }),
-    }),
-  },
-  {
-    name: 'update_card',
-    description: 'カードを直す（rev が上がり、前の回答は無効になる）。close_reason を指定すると終了にする。',
-    inputSchema: object({
-      card_id: str('カード ID'),
-      patch: object(cardProperties),
-      attachments: attachmentsSchema,
-      close_reason: str('終了にする理由（対応済み・取り下げなど）'),
-    }, ['card_id']),
-  },
-  {
-    name: 'reply_card',
-    description: '聞き返しに答える。既定ではカードを未回答に戻す。',
-    inputSchema: object({ card_id: str('カード ID'), text: str('返信'), reopen: { type: 'boolean' } }, ['card_id', 'text']),
-  },
-];
+  return [
+    {
+      name: 'get_project',
+      description: 'Read a project\'s guidelines (card_guidelines), guidelines_rev, the card language, rules and length limits. Always call it before create_card. Omit project to list projects.',
+      inputSchema: object({ project: str('Project identifier') }),
+    },
+    {
+      name: 'update_project',
+      description: 'Create or change a project: visibility, notifications, color, guidelines, reason choices and so on. Only the given fields change.',
+      inputSchema: object({
+        project: str('Identifier (lowercase letters, digits, hyphens)'),
+        name: str('Display name'),
+        emoji: str('Emoji'),
+        color: str('Accent color #rrggbb (avoid green, red, blue and orange, which mean answers)'),
+        card_guidelines: str('How to write cards for this project'),
+        reasons: reasonsSchema,
+        digest_minutes: { type: 'integer', description: 'Interval for digest notifications of normal cards (minutes, 5 to 1440, default 30)' },
+        digest_offset: { type: 'integer', description: 'Minute past the hour to align digests to (0 to 59, default 0)' },
+        notify_normal: { type: 'boolean', description: 'Notify normal cards (default true). Change only when the user asks' },
+        notify_urgent: { type: 'boolean', description: 'Notify urgent cards (default true). Change only when the user asks' },
+        paused: { type: 'boolean', description: 'Pause: hide from the screen and stop notifications (default false). Change only when the user asks' },
+        position: { type: 'integer', description: 'Display order (1 is first)' },
+        allow_swipe_high_risk: { type: 'boolean', description: 'Allow swipe approval of high-risk cards (default false). Set true only when the user asks' },
+      }, ['project']),
+    },
+    {
+      name: 'get_settings',
+      description: 'All settings: global settings (quiet hours, language), every project, and what the server allows.',
+      inputSchema: object({}),
+    },
+    {
+      name: 'update_settings',
+      description: 'Change global settings. normal notifications wait until quiet hours end (urgent ones are sent). Use only when the user asks.',
+      inputSchema: object({
+        quiet_start: str('Start of quiet hours (HH:MM). To turn off, send empty strings for both'),
+        quiet_end: str('End of quiet hours (HH:MM)'),
+        language: str('Display language. Empty string follows the server default', { enum: ['', ...Object.keys(LANGUAGES)] }),
+      }),
+    },
+    {
+      name: 'create_upload',
+      description: 'Make a one-time URL to attach an image, video or file. Send it with the returned curl, then pass upload_id in attachments of create_card.',
+      inputSchema: object({ project: str('Project'), filename: str('File name with extension') }, ['project', 'filename']),
+    },
+    {
+      name: 'create_card',
+      description: `Create a card for the user to decide.\n${englishRules(lang)}`,
+      inputSchema: object({
+        project: str('Project'),
+        guidelines_rev: { type: 'integer', description: 'The revision read with get_project' },
+        ...cardProperties,
+        attachments: attachmentsSchema,
+      }, ['project', 'guidelines_rev', 'asker', 'title', 'question', 'yes_label', 'yes_reason']),
+    },
+    {
+      name: 'get_card',
+      description: 'Read a card and its answer. status open means unanswered. verdict is the answer.',
+      inputSchema: object({ card_id: str('Card ID') }, ['card_id']),
+    },
+    {
+      name: 'list_cards',
+      description: 'List card summaries. While waiting for answers, check status.',
+      inputSchema: object({
+        project: str('Project'),
+        asker: str('Asker'),
+        status: str('Status', { enum: ['open', 'hold', 'returned', 'answered', 'closed'] }),
+      }),
+    },
+    {
+      name: 'update_card',
+      description: 'Fix a card (rev goes up and the previous answer is void). Give close_reason to close it.',
+      inputSchema: object({
+        card_id: str('Card ID'),
+        patch: object(cardProperties),
+        attachments: attachmentsSchema,
+        close_reason: str('Why it is closed (done, withdrawn and so on)'),
+      }, ['card_id']),
+    },
+    {
+      name: 'reply_card',
+      description: 'Reply to a send-back. By default the card goes back to unanswered.',
+      inputSchema: object({ card_id: str('Card ID'), text: str('Reply'), reopen: { type: 'boolean' } }, ['card_id', 'text']),
+    },
+  ];
+}
 
 const summary = (c) => ({
   card_id: c.id, project: c.project, asker: c.asker, title: c.title, status: c.status, rev: c.rev,
@@ -142,9 +155,20 @@ const summary = (c) => ({
 
 export function createToolHandler({ store, notifier, webUrl, serverInfo }) {
   const cardUrl = (id) => (webUrl ? `${webUrl}/#card=${id}` : undefined);
+  const t = (key, params) => translator(store.language())(key, params);
+  // カードを書く言語、その言語の固定ルールと文字数の上限
+  const writing = () => {
+    const code = store.language();
+    const limits = limitsFor(code);
+    return {
+      language: { code, name: LANGUAGES[code] },
+      fixed_rules: [t('rules.writeIn'), ...t('rules.fixed', limits)],
+      limits: { title: limits.title, question: limits.question, label: limits.label, yes_reason: limits.yesReason },
+    };
+  };
   const handlers = {
     get_project: ({ project }) => project
-      ? { project: store.getProject(project), fixed_rules: FIXED_RULES }
+      ? { project: store.getProject(project), ...writing() }
       : { projects: store.listProjects().map(({ slug, name, emoji, guidelines_rev, paused }) => ({ project: slug, name, emoji, guidelines_rev, paused })) },
     update_project: (args) => {
       const project = store.updateProject(args);
@@ -160,13 +184,13 @@ export function createToolHandler({ store, notifier, webUrl, serverInfo }) {
     create_upload: (args, { baseUrl }) => {
       const { token, ...upload } = store.createUpload(args);
       const url = `${baseUrl}/uploads/${token}`;
-      return { ...upload, upload_url: url, curl: `curl -fsS -T <ファイルのパス> '${url}'`, expires_in_seconds: 600 };
+      return { ...upload, upload_url: url, curl: `curl -fsS -T <FILE> '${url}'`, expires_in_seconds: 600 };
     },
     create_card: (args) => {
       const card = store.createCard(args);
       notifier.schedule(card);
       const notice = store.getProject(card.project).paused
-        ? 'このプロジェクトは一時停止中です。カードは保存しましたが、再開するまでユーザーの画面に出ません。このカードの通知は、再開した後も送りません'
+        ? t('notice.pausedProject')
         : undefined;
       return { card_id: card.id, rev: card.rev, status: card.status, url: cardUrl(card.id), notice };
     },
@@ -186,7 +210,7 @@ export function createToolHandler({ store, notifier, webUrl, serverInfo }) {
 
   return (name, args = {}, context = {}) => {
     const handler = handlers[name];
-    if (!handler) fail(`不明なツール: ${name}`, 404);
+    if (!handler) fail('error.unknownTool', { name }, 404);
     return handler(args, context);
   };
 }
@@ -215,7 +239,7 @@ async function receiveUpload(req, store, token) {
   const limit = new Transform({
     transform(chunk, _encoding, callback) {
       size += chunk.length;
-      callback(size > upload.maxBytes ? new UserError(`ファイルが大きすぎます（上限 ${upload.maxBytes} バイト）`, 413) : null, chunk);
+      callback(size > upload.maxBytes ? new UserError('error.fileTooLarge', { max: upload.maxBytes }, 413) : null, chunk);
     },
   });
   try {
@@ -226,7 +250,7 @@ async function receiveUpload(req, store, token) {
   }
   if (!size) {
     fs.rmSync(upload.filePath, { force: true });
-    fail('ファイルが空です');
+    fail('error.emptyFile');
   }
   store.finishUpload(upload.id, size);
   return { upload_id: upload.id, size };
@@ -254,10 +278,10 @@ export function createMcpHttpServer({ store, notifier, serverInfo, apiKeyFile, w
       { name: 'swipe-decision-cards', version },
       {
         capabilities: { tools: {} },
-        instructions: `ユーザーの判断が必要なことは、会話で待たずに判断カードにする。作る前に get_project で方針を読む。回答を待つ間は他の作業を進める。\n${FIXED_RULES.map((r) => `- ${r}`).join('\n')}`,
+        instructions: `When you need a decision from the user, make a decision card instead of waiting in chat. Read the guidelines with get_project first. Keep working on other things while you wait.\n${englishRules(store.language())}`,
       },
     );
-    server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: TOOLS }));
+    server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: toolsFor(store.language()) }));
     server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
       try {
         const result = handle(request.params.name, request.params.arguments, {
@@ -268,7 +292,7 @@ export function createMcpHttpServer({ store, notifier, serverInfo, apiKeyFile, w
         if (!(error instanceof UserError)) log(`[swipe-decision-cards] ${request.params.name}: ${error.stack}`);
         return {
           isError: true,
-          content: [{ type: 'text', text: error instanceof UserError ? error.message : '内部エラーが発生しました' }],
+          content: [{ type: 'text', text: translator(store.language())(...(error instanceof UserError ? [error.key, error.params] : ['error.internal'])) }],
         };
       }
     });
@@ -322,7 +346,11 @@ export function createMcpHttpServer({ store, notifier, serverInfo, apiKeyFile, w
   const httpServer = http.createServer((req, res) => {
     onRequest(req, res).catch((error) => {
       if (!(error instanceof UserError)) log(`[swipe-decision-cards] MCP: ${error.stack}`);
-      if (!res.headersSent) sendJson(res, error.status ?? 500, { error: error instanceof UserError ? error.message : 'Internal server error' });
+      if (!res.headersSent) {
+        sendJson(res, error.status ?? 500, {
+          error: error instanceof UserError ? translator(store.language())(error.key, error.params) : 'Internal server error',
+        });
+      }
     });
   });
   httpServer.on('close', () => clearInterval(sweeper));

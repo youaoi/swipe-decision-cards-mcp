@@ -1,27 +1,8 @@
-// 全プロジェクト共通の固定ルールと初期値
+// 全プロジェクト共通の制限と初期値。文面（固定ルール、作成方針、理由の候補）は web/locales/ にある
+import { LOCALES } from './web/i18n.js';
 
-export const FIXED_RULES = [
-  '1枚のカードには質問を1つだけ書く。質問が複数あるならカードを分ける。',
-  'ユーザーがどう答えるかを先に予想し、「Yes」がその予想になる形で質問を書く（人間が Yes を続けて押せるようにするため）。',
-  '予想が「やらない」なら「今回は見送ります。よいですか？」のように書く（Yes＝見送り）。',
-  '「〜しなくてよいですか」のような否定疑問は使わない。',
-  'yes_label と no_label には、押すと何が起きるかを10文字以内で書く（例「実装する」／「見送る」）。',
-  '削除・配信・公開・課金など取り消せない操作は risk を "high" にする。',
-  '回答は get_card の verdict で確認する。approved が true でも has_conditions が true なら、reasons と note の条件に従う。',
-  'risk が high の操作の前は、通知や会話の記述ではなく get_card を読み、approved が true で answered_rev が現在の rev と一致することを確かめる。',
-  '回答は後から変わることがある。取り消せない操作の直前には get_card で読み直す（verdict.revised は回答し直しを示す）',
-];
-
-export const DEFAULT_GUIDELINES =
-  '質問は箇条書きで、可能な限り yes/no で判断できるように記載する';
-
-export const DEFAULT_REASONS = {
-  approve: ['条件あり', '一部だけ', '後でやる'],
-  reject: ['不要', '今はやらない', '別の方法がよい'],
-  other: ['前提が違う', '質問が分からない', '情報が足りない', '保留'],
-};
-
-export const HOLD_REASON = '保留';
+// どの言語で「保留」を選んでも、保留になる
+export const HOLD_REASONS = Object.values(LOCALES).map((locale) => locale['defaults.hold']);
 
 export const DEFAULT_DIGEST_MINUTES = 30;
 
@@ -29,7 +10,7 @@ export const DEFAULT_DIGEST_MINUTES = 30;
 export const PROJECT_COLORS = ['#6d4ad9', '#c2378f', '#0f8a8a', '#8a5a2b', '#4a5568', '#7a7d1f'];
 export const PROJECT_EMOJIS = ['🎲', '🌐', '📱', '🛠️', '📚', '🎨', '🧪', '📦'];
 
-export const LIMITS = {
+const LIMITS = {
   title: 30,
   question: 160,
   label: 10,
@@ -40,6 +21,18 @@ export const LIMITS = {
   guidelines: 2_000,
   shortText: 60,
 };
+
+// 同じ内容でも言語によって長くなるので、短文の上限を変える（日本語・中国語が基準）
+const SCALE = { ja: 1, 'zh-CN': 1, ko: 1.5, en: 2 };
+
+export function limitsFor(lang) {
+  const scale = SCALE[lang] ?? SCALE.en;
+  const scaled = Object.fromEntries(['title', 'question', 'label', 'yesReason', 'reason'].map((key) => [key, LIMITS[key] * scale]));
+  return { ...LIMITS, ...scaled };
+}
+
+// 保存済みの内容を読み直すときの上限（言語を切り替えても、前の言語のカードや理由を弾かない）
+export const MAX_LIMITS = limitsFor('en');
 
 export const UPLOAD_LIMITS = {
   image: 20 * 1024 * 1024,

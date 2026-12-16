@@ -5,6 +5,7 @@ import path from 'node:path';
 import { pipeline } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { UserError, fail } from './errors.mjs';
+import { LANGUAGES, translator } from './web/i18n.js';
 
 const webDir = path.join(path.dirname(fileURLToPath(import.meta.url)), 'web');
 
@@ -12,8 +13,10 @@ const STATIC = {
   '/': ['index.html', 'text/html; charset=utf-8'],
   '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
   '/swipe.js': ['swipe.js', 'text/javascript; charset=utf-8'],
+  '/i18n.js': ['i18n.js', 'text/javascript; charset=utf-8'],
+  ...Object.fromEntries(Object.keys(LANGUAGES).map((code) =>
+    [`/locales/${code}.js`, [`locales/${code}.js`, 'text/javascript; charset=utf-8']])),
   '/styles.css': ['styles.css', 'text/css; charset=utf-8'],
-  '/manifest.webmanifest': ['manifest.webmanifest', 'application/manifest+json'],
 };
 
 const SECURITY_HEADERS = {
@@ -28,11 +31,11 @@ const PROJECT_FIELDS = [
   'name', 'emoji', 'color', 'paused', 'notify_normal', 'notify_urgent', 'digest_minutes', 'digest_offset',
   'position', 'allow_swipe_high_risk', 'card_guidelines', 'reasons',
 ];
-const SETTING_FIELDS = ['quiet_start', 'quiet_end'];
+const SETTING_FIELDS = ['quiet_start', 'quiet_end', 'language'];
 
 function only(body, allowed) {
   const unknown = Object.keys(body).filter((key) => !allowed.includes(key));
-  if (unknown.length) fail(`変更できない項目です: ${unknown.join(', ')}`);
+  if (unknown.length) fail('error.unknownFields', { fields: unknown.join(', ') });
   return body;
 }
 
@@ -46,7 +49,7 @@ async function readJson(req) {
   let size = 0;
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > 64 * 1024) fail('リクエストが大きすぎます', 413);
+    if (size > 64 * 1024) fail('error.tooLarge', {}, 413);
     chunks.push(chunk);
   }
   let body;
@@ -55,7 +58,7 @@ async function readJson(req) {
   } catch {
     body = null;
   }
-  if (!body || typeof body !== 'object') fail('JSON が不正です');
+  if (!body || typeof body !== 'object') fail('error.badJson');
   return body;
 }
 
@@ -97,12 +100,12 @@ export function createWebHttpServer({ store, notifier, webUrl, serverInfo, log =
   // 別のサイトや DNS rebinding から回答されないようにする
   function checkRequest(req) {
     const host = String(req.headers.host || '');
-    if (!/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(host) && host !== publicHost) fail('Forbidden', 403);
+    if (!/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(host) && host !== publicHost) fail('Forbidden', {}, 403);
     if (req.method === 'POST') {
       // 独自ヘッダーは、別オリジンからは事前確認（CORS）なしに付けられない
-      if (req.headers['x-cards-client'] !== 'web') fail('Forbidden', 403);
+      if (req.headers['x-cards-client'] !== 'web') fail('Forbidden', {}, 403);
       const origin = req.headers.origin;
-      if (origin && URL.parse(origin)?.host !== host) fail('Forbidden', 403);
+      if (origin && URL.parse(origin)?.host !== host) fail('Forbidden', {}, 403);
     }
   }
 
@@ -122,7 +125,15 @@ export function createWebHttpServer({ store, notifier, webUrl, serverInfo, log =
           cards: store.listCards({}, 'human'),
           settings: store.getSettings(),
           server: serverInfo,
+          language: store.language(),
         });
+      }
+      // ホーム画面に追加するときの名前を、選んでいる言語にする
+      if (pathname === '/manifest.webmanifest') {
+        const manifest = JSON.parse(fs.readFileSync(path.join(webDir, 'manifest.webmanifest'), 'utf8'));
+        const name = translator(store.language())('appName');
+        res.writeHead(200, { ...SECURITY_HEADERS, 'content-type': 'application/manifest+json' });
+        return res.end(JSON.stringify({ ...manifest, name, short_name: name, lang: store.language() }));
       }
       const file = pathname.match(/^\/files\/([a-z0-9-]+)\/(up_[a-f0-9]+)$/);
       if (file) return serveAttachment(req, res, store.attachmentFile(file[1], file[2]));
@@ -164,7 +175,11 @@ export function createWebHttpServer({ store, notifier, webUrl, serverInfo, log =
   return http.createServer((req, res) => {
     onRequest(req, res).catch((error) => {
       if (!(error instanceof UserError)) log(`[swipe-decision-cards] Web: ${error.stack}`);
-      if (!res.headersSent) sendJson(res, error.status ?? 500, { error: error instanceof UserError ? error.message : 'Internal server error' });
+      if (!res.headersSent) {
+        sendJson(res, error.status ?? 500, {
+          error: error instanceof UserError ? translator(store.language())(error.key, error.params) : 'Internal server error',
+        });
+      }
     });
   });
 }

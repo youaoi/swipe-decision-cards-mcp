@@ -183,6 +183,8 @@ nav svg { width: 20px; height: 20px; stroke-width: 2; }
 .project .group { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
 .field { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
 .row, .field.row { display: flex; flex-direction: row; align-items: center; justify-content: space-between; gap: 12px; min-height: 36px; }
+label.row > span { white-space: nowrap; }
+.row select { min-width: 0; }
 /* 入力欄は、iPhone が自動で拡大しないように 16px にする */
 .field input, .field textarea, .field select { min-width: 0; padding: 4px 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text); font: inherit; font-size: 16px; }
 .field textarea { width: 100%; resize: vertical; }

@@ -6,14 +6,14 @@ import { DatabaseSync } from 'node:sqlite';
 import { fail } from './errors.mjs';
 import {
   DEFAULT_DIGEST_MINUTES,
-  DEFAULT_GUIDELINES,
-  DEFAULT_REASONS,
-  HOLD_REASON,
-  LIMITS,
+  HOLD_REASONS,
+  MAX_LIMITS,
   PROJECT_COLORS,
   PROJECT_EMOJIS,
   UPLOAD_LIMITS,
+  limitsFor,
 } from './rules.mjs';
+import { LANGUAGES, LOCALES, translator } from './web/i18n.js';
 
 const SYSTEM_SCHEMA = `
 CREATE TABLE IF NOT EXISTS projects(
@@ -77,36 +77,36 @@ const length = (value) => [...value].length;
 
 function text(value, name, max, { required = false } = {}) {
   if (value === undefined || value === null || value === '') {
-    if (required) fail(`${name} は必須です`);
+    if (required) fail('error.required', { name });
     return '';
   }
-  if (typeof value !== 'string') fail(`${name} は文字列で指定してください`);
+  if (typeof value !== 'string') fail('error.string', { name });
   const trimmed = value.trim();
-  if (required && !trimmed) fail(`${name} は必須です`);
-  if (length(trimmed) > max) fail(`${name} は${max}文字までです（現在${length(trimmed)}文字）`);
+  if (required && !trimmed) fail('error.required', { name });
+  if (length(trimmed) > max) fail('error.tooLong', { name, max, length: length(trimmed) });
   return trimmed;
 }
 
 function bool(value, name, fallback = false) {
   if (value === undefined || value === null) return fallback;
-  if (typeof value !== 'boolean') fail(`${name} は true か false で指定してください`);
+  if (typeof value !== 'boolean') fail('error.boolean', { name });
   return value;
 }
 
 function oneOf(value, name, allowed, fallback) {
   if (value === undefined || value === null) return fallback;
-  if (!allowed.includes(value)) fail(`${name} は ${allowed.join(' / ')} のいずれかです`);
+  if (!allowed.includes(value)) fail('error.oneOf', { name, allowed: allowed.join(' / ') });
   return value;
 }
 
 function stringList(value, name, maxItems, maxLength) {
   if (value === undefined || value === null) return [];
-  if (!Array.isArray(value) || value.length > maxItems) fail(`${name} は${maxItems}件までの配列です`);
-  return value.map((item) => text(item, `${name} の項目`, maxLength, { required: true }));
+  if (!Array.isArray(value) || value.length > maxItems) fail('error.list', { name, max: maxItems });
+  return value.map((item) => text(item, `${name}[]`, maxLength, { required: true }));
 }
 
 function integer(value, name, min, max) {
-  if (!Number.isInteger(value) || value < min || value > max) fail(`${name} は ${min}〜${max} の整数です`);
+  if (!Number.isInteger(value) || value < min || value > max) fail('error.integer', { name, min, max });
   return value;
 }
 
@@ -114,66 +114,69 @@ function normalizeReasons(value, fallback) {
   if (value === undefined || value === null) return fallback;
   const out = {};
   for (const key of ['approve', 'reject', 'other']) {
-    out[key] = value[key] === undefined ? fallback[key] : stringList(value[key], `reasons.${key}`, 8, LIMITS.reason);
+    out[key] = value[key] === undefined ? fallback[key] : stringList(value[key], `reasons.${key}`, 8, MAX_LIMITS.reason);
   }
   return out;
 }
 
 // カードの内容を検証して保存用の形にする
-function cardData(input) {
+// changed があれば、そこに含まれる項目だけを今の言語の上限で検査する
+function cardData(input, current, t, changed) {
+  const limit = (field, key) => (changed && !(field in changed) ? MAX_LIMITS : current)[key];
+  const limits = current;
   const kind = oneOf(input.kind, 'kind', ['yesno', 'choice'], 'yesno');
   const data = {
-    asker: text(input.asker, 'asker', LIMITS.shortText, { required: true }),
-    source: text(input.source, 'source', LIMITS.shortText),
-    tag: text(input.tag, 'tag', LIMITS.shortText),
-    title: text(input.title, 'title', LIMITS.title, { required: true }),
-    question: text(input.question, 'question', LIMITS.question, { required: true }),
-    supplement: text(input.supplement, 'supplement', LIMITS.supplement),
+    asker: text(input.asker, 'asker', limits.shortText, { required: true }),
+    source: text(input.source, 'source', limits.shortText),
+    tag: text(input.tag, 'tag', limits.shortText),
+    title: text(input.title, 'title', limit('title', 'title'), { required: true }),
+    question: text(input.question, 'question', limit('question', 'question'), { required: true }),
+    supplement: text(input.supplement, 'supplement', limits.supplement),
     kind,
-    yes_label: text(input.yes_label, 'yes_label', LIMITS.label, { required: true }),
-    no_label: text(input.no_label, 'no_label', LIMITS.label, { required: kind === 'yesno' }) || '選び直す',
-    yes_reason: text(input.yes_reason, 'yes_reason', LIMITS.yesReason, { required: true }),
+    yes_label: text(input.yes_label, 'yes_label', limit('yes_label', 'label'), { required: true }),
+    no_label: text(input.no_label, 'no_label', limit('no_label', 'label'), { required: kind === 'yesno' }) || t('card.reselect'),
+    yes_reason: text(input.yes_reason, 'yes_reason', limit('yes_reason', 'yesReason'), { required: true }),
     urgency: oneOf(input.urgency, 'urgency', ['urgent', 'normal', 'low'], 'normal'),
     complexity: oneOf(input.complexity, 'complexity', [1, 2, 3], 1),
     risk: oneOf(input.risk, 'risk', ['normal', 'high'], 'normal'),
     blocking: bool(input.blocking, 'blocking'),
-    due_at: text(input.due_at, 'due_at', LIMITS.shortText),
+    due_at: text(input.due_at, 'due_at', limits.shortText),
     options: [],
     multi: false,
     predicted: [],
     extra_reasons: { approve: [], reject: [], other: [] },
   };
-  if (data.due_at && Number.isNaN(Date.parse(data.due_at))) fail('due_at は ISO 8601 の日時で指定してください');
+  if (data.due_at && Number.isNaN(Date.parse(data.due_at))) fail('error.date');
 
   if (kind === 'choice') {
     const options = input.options;
-    if (!Array.isArray(options) || options.length < 2 || options.length > 6) fail('options は2〜6件です');
+    if (!Array.isArray(options) || options.length < 2 || options.length > 6) fail('error.options');
     data.options = options.map((o) => ({
-      value: text(o?.value, 'options.value', LIMITS.shortText, { required: true }),
-      label: text(o?.label, 'options.label', LIMITS.shortText, { required: true }),
-      desc: text(o?.desc, 'options.desc', LIMITS.yesReason),
+      value: text(o?.value, 'options.value', limits.shortText, { required: true }),
+      label: text(o?.label, 'options.label', limits.shortText, { required: true }),
+      desc: text(o?.desc, 'options.desc', limit('options', 'yesReason')),
     }));
     const values = data.options.map((o) => o.value);
-    if (new Set(values).size !== values.length) fail('options.value が重複しています');
+    if (new Set(values).size !== values.length) fail('error.optionValueDuplicate');
     data.multi = bool(input.multi, 'multi');
-    data.predicted = stringList(input.predicted, 'predicted', 6, LIMITS.shortText);
-    if (!data.predicted.length) fail('choice では predicted（ユーザーが選ぶと予想する value）が必須です');
-    if (data.predicted.some((v) => !values.includes(v))) fail('predicted に options にない value があります');
-    if (!data.multi && data.predicted.length > 1) fail('単一選択の predicted は1件です');
+    data.predicted = stringList(input.predicted, 'predicted', 6, limits.shortText);
+    if (!data.predicted.length) fail('error.predictedRequired');
+    if (data.predicted.some((v) => !values.includes(v))) fail('error.predictedUnknown');
+    if (!data.multi && data.predicted.length > 1) fail('error.predictedSingle');
   }
 
   if (input.extra_reasons) {
     let total = 0;
     for (const key of ['approve', 'reject', 'other']) {
-      data.extra_reasons[key] = stringList(input.extra_reasons[key], `extra_reasons.${key}`, 3, LIMITS.reason);
+      data.extra_reasons[key] = stringList(input.extra_reasons[key], `extra_reasons.${key}`, 3, limit('extra_reasons', 'reason'));
       total += data.extra_reasons[key].length;
     }
-    if (total > 3) fail('extra_reasons は合計3件までです');
+    if (total > 3) fail('error.extraReasons');
   }
   return data;
 }
 
-export function createStore({ dataDir, undoSeconds = 5, allowHighRiskSwipe = false, now = () => Date.now() }) {
+export function createStore({ dataDir, undoSeconds = 5, allowHighRiskSwipe = false, lang = 'en', now = () => Date.now() }) {
   const projectsDir = path.join(dataDir, 'projects');
   const filesDir = path.join(dataDir, 'files');
   const incomingDir = path.join(dataDir, 'incoming');
@@ -211,14 +214,27 @@ export function createStore({ dataDir, undoSeconds = 5, allowHighRiskSwipe = fal
 
   // ---- プロジェクト ----
 
+  // Web で選んでいなければ、起動時の言語
+  const savedLanguage = () => system.prepare("SELECT value FROM settings WHERE key = 'language'").get()?.value ?? '';
+  const language = () => savedLanguage() || lang;
+  const t = (key, params) => translator(language())(key, params);
+
+  // 初期値のままの作成方針と理由の候補は、言語の切り替えに合わせる。編集したものは変えない
+  const localized = (stored, pick) =>
+    (Object.values(LOCALES).some((locale) => JSON.stringify(pick(locale)) === JSON.stringify(stored))
+      ? pick(LOCALES[language()])
+      : stored);
+  const localizedReasons = (stored) => Object.fromEntries(['approve', 'reject', 'other']
+    .map((key) => [key, localized(stored[key], (locale) => locale['defaults.reasons'][key])]));
+
   const toProject = (row) => row && {
     slug: row.slug,
     name: row.name,
     color: row.color,
     emoji: row.emoji,
-    card_guidelines: row.guidelines,
+    card_guidelines: localized(row.guidelines, (locale) => locale['defaults.guidelines']),
     guidelines_rev: row.guidelines_rev,
-    reasons: JSON.parse(row.reasons),
+    reasons: localizedReasons(JSON.parse(row.reasons)),
     digest_minutes: row.digest_minutes,
     digest_offset: row.digest_offset,
     paused: Boolean(row.paused),
@@ -242,7 +258,7 @@ export function createStore({ dataDir, undoSeconds = 5, allowHighRiskSwipe = fal
 
   function getSettings() {
     const saved = Object.fromEntries(system.prepare('SELECT key, value FROM settings').all().map((r) => [r.key, r.value]));
-    return { quiet_start: saved.quiet_start ?? '', quiet_end: saved.quiet_end ?? '' };
+    return { quiet_start: saved.quiet_start ?? '', quiet_end: saved.quiet_end ?? '', language: saved.language ?? '' };
   }
 
   function updateSettings(input) {
@@ -250,39 +266,47 @@ export function createStore({ dataDir, undoSeconds = 5, allowHighRiskSwipe = fal
     for (const key of ['quiet_start', 'quiet_end']) {
       if (input[key] === undefined) continue;
       if (typeof input[key] !== 'string' || (input[key] !== '' && !TIME_RE.test(input[key]))) {
-        fail(`${key} は HH:MM（24時間表記）か空文字で指定してください`);
+        fail('error.time', { name: key });
       }
       next[key] = input[key];
     }
-    if (Boolean(next.quiet_start) !== Boolean(next.quiet_end)) fail('quiet_start と quiet_end は両方指定するか、両方空にしてください');
-    if (next.quiet_start && next.quiet_start === next.quiet_end) fail('開始と終了は別の時刻にしてください');
+    if (Boolean(next.quiet_start) !== Boolean(next.quiet_end)) fail('error.quietBoth');
+    if (next.quiet_start && next.quiet_start === next.quiet_end) fail('error.quietSame');
+    if (input.language !== undefined) {
+      if (input.language !== '' && (typeof input.language !== 'string' || !Object.hasOwn(LANGUAGES, input.language))) {
+        fail('error.language', { allowed: Object.keys(LANGUAGES).join(' / ') });
+      }
+      next.language = input.language;
+    }
+    const before = language();
     for (const [key, value] of Object.entries(next)) {
       system.prepare('INSERT INTO settings(key, value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(key, value);
     }
+    if (language() !== before) system.prepare('UPDATE projects SET guidelines_rev = guidelines_rev + 1').run();
     return next;
   }
 
   function getProject(slug) {
     const project = toProject(system.prepare('SELECT * FROM projects WHERE slug = ?').get(String(slug ?? '')));
     if (!project) {
-      const known = listProjects().map((p) => p.slug).join(', ') || 'まだありません';
-      fail(`プロジェクト "${slug}" はありません（登録済み: ${known}）。update_project で作成できます`, 404);
+      fail('error.noProject', { slug: String(slug), known: listProjects().map((p) => p.slug).join(', ') }, 404);
     }
     return project;
   }
 
   function updateProject(input) {
     const slug = String(input.project ?? '');
-    if (!SLUG_RE.test(slug)) fail('project は英小文字・数字・ハイフンで40文字までです');
+    if (!SLUG_RE.test(slug)) fail('error.slug');
+    const limits = limitsFor(language());
     const existing = toProject(system.prepare('SELECT * FROM projects WHERE slug = ?').get(slug));
     const count = system.prepare('SELECT COUNT(*) AS n FROM projects').get().n;
     const base = existing ?? {
       name: slug,
       color: PROJECT_COLORS[count % PROJECT_COLORS.length],
       emoji: PROJECT_EMOJIS[count % PROJECT_EMOJIS.length],
-      card_guidelines: DEFAULT_GUIDELINES,
+      card_guidelines: t('defaults.guidelines'),
       guidelines_rev: 1,
-      reasons: DEFAULT_REASONS,
+      reasons: t('defaults.reasons'),
       digest_minutes: DEFAULT_DIGEST_MINUTES,
       digest_offset: 0,
       paused: false,
@@ -291,14 +315,14 @@ export function createStore({ dataDir, undoSeconds = 5, allowHighRiskSwipe = fal
       allow_swipe_high_risk: false,
     };
     const next = { ...base };
-    if (input.name !== undefined) next.name = text(input.name, 'name', LIMITS.shortText, { required: true });
+    if (input.name !== undefined) next.name = text(input.name, 'name', limits.shortText, { required: true });
     if (input.emoji !== undefined) next.emoji = text(input.emoji, 'emoji', 8, { required: true });
     if (input.color !== undefined) {
-      if (typeof input.color !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(input.color)) fail('color は #rrggbb で指定してください');
+      if (typeof input.color !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(input.color)) fail('error.color');
       next.color = input.color.toLowerCase();
     }
     if (input.card_guidelines !== undefined) {
-      next.card_guidelines = text(input.card_guidelines, 'card_guidelines', LIMITS.guidelines, { required: true });
+      next.card_guidelines = text(input.card_guidelines, 'card_guidelines', limits.guidelines, { required: true });
     }
     next.reasons = normalizeReasons(input.reasons, base.reasons);
     if (input.digest_minutes !== undefined) next.digest_minutes = integer(input.digest_minutes, 'digest_minutes', 5, 1440);
@@ -310,7 +334,7 @@ export function createStore({ dataDir, undoSeconds = 5, allowHighRiskSwipe = fal
     if (input.allow_swipe_high_risk !== undefined) {
       next.allow_swipe_high_risk = bool(input.allow_swipe_high_risk, 'allow_swipe_high_risk');
       if (next.allow_swipe_high_risk && !allowHighRiskSwipe) {
-        fail('重要カードのスワイプ承認は無効です。使うには、ユーザーがサーバーを --allow-high-risk-swipe で起動してください', 403);
+        fail('error.riskDisabled', {}, 403);
       }
     }
     // 作り方に関わる項目が変わったら版を上げる
@@ -344,9 +368,9 @@ export function createStore({ dataDir, undoSeconds = 5, allowHighRiskSwipe = fal
     getProject(project);
     const name = text(filename, 'filename', 120, { required: true }).replace(/[/\\\0\r\n"]/g, '_');
     const mime = MIME_BY_EXT[path.extname(name).toLowerCase()] ?? 'application/octet-stream';
-    if (content_type !== undefined && typeof content_type !== 'string') fail('content_type は文字列です');
+    if (content_type !== undefined && typeof content_type !== 'string') fail('error.string', { name: 'content_type' });
     const pending = system.prepare('SELECT COUNT(*) AS n FROM uploads WHERE project = ? AND expires_at >= ?').get(project, now()).n;
-    if (pending >= MAX_PENDING_UPLOADS) fail('未使用のアップロードが多すぎます。create_card に添付するか、10分ほど待ってください', 429);
+    if (pending >= MAX_PENDING_UPLOADS) fail('error.tooManyUploads', {}, 429);
     const upload = { id: `up_${randomId()}`, token: randomId(24), mime, kind: kindOf(mime) };
     system.prepare('INSERT INTO uploads VALUES(?,?,?,?,?,?,NULL,?)')
       .run(upload.id, upload.token, project, name, upload.mime, upload.kind, now() + 10 * 60_000);
@@ -358,7 +382,7 @@ export function createStore({ dataDir, undoSeconds = 5, allowHighRiskSwipe = fal
   // 使い捨てトークンを受け付けた時点で無効にする
   function claimUpload(token) {
     const row = system.prepare('SELECT * FROM uploads WHERE token = ?').get(String(token));
-    if (!row || row.expires_at < now()) fail('アップロード用の URL が無効か期限切れです', 404);
+    if (!row || row.expires_at < now()) fail('error.uploadUrl', {}, 404);
     system.prepare('UPDATE uploads SET token = NULL WHERE id = ?').run(row.id);
     return { id: row.id, maxBytes: UPLOAD_LIMITS[row.kind], filePath: incomingPath(row.id) };
   }
@@ -369,13 +393,13 @@ export function createStore({ dataDir, undoSeconds = 5, allowHighRiskSwipe = fal
 
   function attach(slug, cardId, list) {
     if (list === undefined || list === null) return;
-    if (!Array.isArray(list) || list.length > 10) fail('attachments は10件までの配列です');
+    if (!Array.isArray(list) || list.length > 10) fail('error.attachments');
     const rows = list.map((item) => {
       const row = system.prepare('SELECT * FROM uploads WHERE id = ?').get(String(item?.upload_id ?? ''));
       if (!row || row.project !== slug || row.size === null || !fs.existsSync(incomingPath(row.id))) {
-        fail(`添付 ${item?.upload_id} が見つかりません。create_upload の URL に curl -T で送ってから指定してください`);
+        fail('error.attachmentMissing', { id: String(item?.upload_id) });
       }
-      return { row, caption: text(item.caption, 'caption', LIMITS.shortText) };
+      return { row, caption: text(item.caption, 'caption', MAX_LIMITS.shortText) };
     });
     const dir = path.join(filesDir, slug, cardId);
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -392,7 +416,7 @@ export function createStore({ dataDir, undoSeconds = 5, allowHighRiskSwipe = fal
   function attachmentFile(slug, id) {
     getProject(slug);
     const row = projectDb(slug).prepare('SELECT * FROM attachments WHERE id = ?').get(String(id));
-    if (!row) fail('添付が見つかりません', 404);
+    if (!row) fail('error.attachmentNotFound', {}, 404);
     return { ...row, filePath: path.join(filesDir, slug, row.card_id, row.id) };
   }
 
@@ -400,7 +424,7 @@ export function createStore({ dataDir, undoSeconds = 5, allowHighRiskSwipe = fal
 
   function locate(cardId) {
     const entry = system.prepare('SELECT project FROM card_index WHERE card_id = ?').get(String(cardId ?? ''));
-    if (!entry) fail(`カード "${cardId}" はありません`, 404);
+    if (!entry) fail('error.noCard', { id: String(cardId) }, 404);
     const db = projectDb(entry.project);
     const row = db.prepare('SELECT * FROM cards WHERE id = ?').get(cardId);
     return { slug: entry.project, db, row };
@@ -427,7 +451,7 @@ export function createStore({ dataDir, undoSeconds = 5, allowHighRiskSwipe = fal
     if (row.closed) status = 'closed';
     else if (current) {
       status = current.decision === 'other'
-        ? (current.reasons.includes(HOLD_REASON) ? 'hold' : 'returned')
+        ? (current.reasons.some((r) => HOLD_REASONS.includes(r)) ? 'hold' : 'returned')
         : 'answered';
     }
     const verdict = current && {
@@ -474,12 +498,9 @@ export function createStore({ dataDir, undoSeconds = 5, allowHighRiskSwipe = fal
   function createCard(input) {
     const project = getProject(input.project);
     if (input.guidelines_rev !== project.guidelines_rev) {
-      fail(
-        `guidelines_rev が現在の版（${project.guidelines_rev}）と違います。次の方針を読んでから、guidelines_rev=${project.guidelines_rev} で作り直してください:\n${project.card_guidelines}`,
-        409,
-      );
+      fail('error.guidelinesRev', { rev: project.guidelines_rev, guidelines: project.card_guidelines }, 409);
     }
-    const data = cardData(input);
+    const data = cardData(input, limitsFor(language()), t);
     const id = `c_${randomId(6)}`;
     const at = nowIso();
     const db = projectDb(project.slug);
@@ -499,12 +520,13 @@ export function createStore({ dataDir, undoSeconds = 5, allowHighRiskSwipe = fal
   function updateCard({ card_id, patch, close_reason, attachments }) {
     const { slug, db, row } = locate(card_id);
     if (close_reason !== undefined) {
-      const reason = text(close_reason, 'close_reason', LIMITS.yesReason, { required: true });
+      const reason = text(close_reason, 'close_reason', limitsFor(language()).yesReason, { required: true });
       db.prepare('UPDATE cards SET closed = ?, updated_at = ? WHERE id = ?').run(reason, nowIso(), card_id);
       return getCard(card_id);
     }
-    if (!patch && !attachments) fail('patch、attachments、close_reason のいずれかを指定してください');
-    const data = cardData({ ...JSON.parse(row.data), ...(patch ?? {}) });
+    if (!patch && !attachments) fail('error.nothingToUpdate');
+    // 直していない項目は、前の言語で書いたままでも通す
+    const data = cardData({ ...JSON.parse(row.data), ...(patch ?? {}) }, limitsFor(language()), t, patch ?? {});
     attach(slug, card_id, attachments);
     db.prepare('UPDATE cards SET data = ?, rev = rev + 1, closed = NULL, updated_at = ? WHERE id = ?')
       .run(JSON.stringify(data), nowIso(), card_id);
@@ -514,7 +536,7 @@ export function createStore({ dataDir, undoSeconds = 5, allowHighRiskSwipe = fal
   function replyCard({ card_id, text: body, reopen: reopenInput }) {
     const reopen = bool(reopenInput, 'reopen', true);
     const { db } = locate(card_id);
-    const message = text(body, 'text', LIMITS.note, { required: true });
+    const message = text(body, 'text', MAX_LIMITS.note, { required: true });
     db.prepare('INSERT INTO messages(card_id, author, text, created_at) VALUES(?,?,?,?)')
       .run(card_id, 'agent', message, nowIso());
     if (reopen) {
@@ -527,27 +549,31 @@ export function createStore({ dataDir, undoSeconds = 5, allowHighRiskSwipe = fal
 
   function answer(cardId, input, via = 'web') {
     const { slug, db, row } = locate(cardId);
-    if (row.closed) fail('このカードは終了しています', 409);
-    if (input.rev !== row.rev) fail('カードが更新されています。読み直してください', 409);
+    if (row.closed) fail('error.cardClosed', {}, 409);
+    if (input.rev !== row.rev) fail('error.cardUpdated', {}, 409);
     const project = getProject(slug);
     const data = JSON.parse(row.data);
     const decision = oneOf(input.decision, 'decision', ['approve', 'reject', 'other'], undefined);
-    if (!decision) fail('decision は必須です');
+    if (!decision) fail('error.decision');
     const method = oneOf(input.method, 'method', ['swipe', 'button', 'sheet'], 'button');
-    const reasons = stringList(input.reasons, 'reasons', 8, LIMITS.reason);
+    const reasons = stringList(input.reasons, 'reasons', 8, MAX_LIMITS.reason);
     const allowed = [...project.reasons[decision], ...data.extra_reasons[decision]];
-    if (reasons.some((r) => !allowed.includes(r))) fail('理由の候補にない項目があります');
-    const note = text(input.note, 'note', LIMITS.note);
-    if (decision === 'other' && !reasons.length && !note) fail('「その他」は理由を選ぶか、入力してください');
+    // 初期値の理由は、切り替え前の言語で開いていた画面からも選べるようにする
+    if (JSON.stringify(project.reasons[decision]) === JSON.stringify(t('defaults.reasons')[decision])) {
+      allowed.push(...Object.values(LOCALES).flatMap((locale) => locale['defaults.reasons'][decision]));
+    }
+    if (reasons.some((r) => !allowed.includes(r))) fail('error.reasonUnknown');
+    const note = text(input.note, 'note', MAX_LIMITS.note);
+    if (decision === 'other' && !reasons.length && !note) fail('error.otherNeedsReason');
     let selected = [];
     if (data.kind === 'choice' && decision === 'approve') {
-      selected = input.selected === undefined ? data.predicted : stringList(input.selected, 'selected', 6, LIMITS.shortText);
+      selected = input.selected === undefined ? data.predicted : stringList(input.selected, 'selected', 6, MAX_LIMITS.shortText);
       const values = data.options.map((o) => o.value);
-      if (!selected.length || selected.some((v) => !values.includes(v))) fail('選択肢を選んでください');
-      if (!data.multi && selected.length > 1) fail('1つだけ選んでください');
+      if (!selected.length || selected.some((v) => !values.includes(v))) fail('notice.choose');
+      if (!data.multi && selected.length > 1) fail('error.chooseOne');
     }
     if (data.risk === 'high' && decision === 'approve' && method !== 'sheet' && !project.allow_swipe_high_risk) {
-      fail('重要カードは詳細を開いて承認してください', 403);
+      fail('error.highRisk', {}, 403);
     }
     const at = now();
     const result = db.prepare(`INSERT INTO responses(card_id, card_rev, decision, reasons, note, selected, via, created_at, effective_at)
@@ -560,8 +586,8 @@ export function createStore({ dataDir, undoSeconds = 5, allowHighRiskSwipe = fal
   function undo(cardId, responseId) {
     const { db } = locate(cardId);
     const response = db.prepare('SELECT * FROM responses WHERE id = ? AND card_id = ?').get(Number(responseId), cardId);
-    if (!response || response.undone_at) fail('取り消せる回答がありません', 404);
-    if (response.effective_at <= now()) fail('取り消せる時間を過ぎました。一覧から回答し直してください', 409);
+    if (!response || response.undone_at) fail('error.nothingToUndo', {}, 404);
+    if (response.effective_at <= now()) fail('error.undoExpired', {}, 409);
     db.prepare('UPDATE responses SET undone_at = ? WHERE id = ?').run(nowIso(), response.id);
     return { card: getCard(cardId, 'human') };
   }
@@ -599,7 +625,7 @@ export function createStore({ dataDir, undoSeconds = 5, allowHighRiskSwipe = fal
   }
 
   return {
-    listProjects, getProject, updateProject, getSettings, updateSettings, pendingNotifications, postpone,
+    language, listProjects, getProject, updateProject, getSettings, updateSettings, pendingNotifications, postpone,
     createUpload, claimUpload, finishUpload, attachmentFile,
     getCard, listCards, createCard, updateCard, replyCard,
     answer, undo,

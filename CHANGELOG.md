@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.0
+
+- Languages: Japanese, English, Simplified Chinese and Korean for the web UI, notifications, errors, fixed rules and the initial guidelines and reason choices. Choose with `--lang` / `CARDS_LANG` or on the Settings screen.
+- Length limits of short texts depend on the language (Korean 1.5×, English 2×).
+- Tool descriptions for agents are now in English. `get_project` returns the card language, fixed rules and limits.
+- The Japanese label for urgent cards changed from 急ぎ to 緊急.
+- New cover, screenshots, flow diagram and demo, and README files in four languages.
+
 ## 0.4.0
 
 - Project settings can be changed on the Settings screen: pause, order, name, icon, color, normal and urgent notifications, digest interval and minute, high-risk swipe approval, guidelines and reason choices.
