@@ -192,7 +192,7 @@ The notification body contains the question. On a public ntfy server, use a topi
 
 ## What it protects, and what it doesn't
 
-Both listeners bind to `127.0.0.1` only.
+Both listeners accept connections from this computer only (`127.0.0.1`). The web port also listens on `::1`, so another program cannot take `localhost` from the server.
 
 | Listener | Serves | Expose it to |
 | --- | --- | --- |

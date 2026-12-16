@@ -1,7 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.7.1
 
+- The web port also listens on `::1`. Before this, another program could listen there and receive the requests to `localhost`. The server does not start if `[::1]` on the web port is already in use.
 - Added a [secure install guide](docs/secure-install.md): run the server as a separate OS user (Linux and macOS).
 
 ## 0.7.0

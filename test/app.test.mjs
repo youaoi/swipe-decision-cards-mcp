@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -577,4 +578,36 @@ test('CLI は使い方を表示し、誤ったポートでは起動しない', (
     assert.equal(result.status, 1);
     assert.match(result.stderr, /Usage:/);
   }
+});
+
+const ipv6 = await new Promise((resolve) => {
+  const probe = net.createServer().once('error', () => resolve(false));
+  probe.listen(0, '::1', () => probe.close(() => resolve(true)));
+});
+const listen6 = (server, port) => new Promise((resolve, reject) => server.once('error', reject).listen(port, '::1', resolve));
+
+test('回答画面は ::1 でも受け、後から別のプログラムに取られない', { skip: !ipv6 }, async (t) => {
+  const { app } = await setup(t);
+  const status = await new Promise((resolve, reject) => {
+    http.get({ host: '::1', port: app.webPort, path: '/healthz', headers: { host: `localhost:${app.webPort}` } }, (res) => {
+      res.resume();
+      resolve(res.statusCode);
+    }).on('error', reject);
+  });
+  assert.equal(status, 200);
+  await assert.rejects(listen6(net.createServer(), app.webPort), { code: 'EADDRINUSE' });
+});
+
+test('::1 を別のプログラムが使っていたら起動しない', { skip: !ipv6 }, async (t) => {
+  const squatter = net.createServer();
+  await listen6(squatter, 0);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cards-test-'));
+  t.after(() => {
+    squatter.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const apiKeyFile = path.join(dir, 'keys');
+  fs.writeFileSync(apiKeyFile, 'test-key\n');
+  const options = { dataDir: path.join(dir, 'data'), apiKeyFile, mcpPort: 0, webPort: squatter.address().port };
+  await assert.rejects(startApp(options), /\[::1\]/);
 });

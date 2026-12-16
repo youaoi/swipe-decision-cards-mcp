@@ -115,7 +115,7 @@ dscl . -create /Users/$SVC IsHidden 1
 root だけが書けるフォルダにダウンロードするので、途中で AI のアカウントがファイルを差し替えることはできません。それ以外は、通常のダウンロードと同じく nodejs.org と GitHub を信頼します。チェックサムで分かるのは壊れたダウンロードで、配布元の改ざんは分かりません。`V` には[最新のリリース](https://github.com/youaoi/swipe-decision-cards-mcp/releases/latest)の版を指定します。
 
 ```sh
-V=0.7.0
+V=0.7.1
 mkdir -p $APP/node $APP/app && cd $APP
 
 ARCH=$(uname -m | sed 's/x86_64/x64/; s/aarch64/arm64/')
@@ -259,7 +259,7 @@ claude mcp add --transport http swipe-decision-cards http://127.0.0.1:8792/mcp \
 1. 画面のポートを tailnet 内に公開します：`tailscale serve --bg --https=8445 http://127.0.0.1:8793`
    - Linux：root で実行します。AI のアカウントに Tailscale の操作権を**渡さないでください**（`tailscale set --operator=...`）。
    - macOS：Tailscale アプリを動かしているアカウントで実行します（[それでも残ること](#8-それでも残ること)を参照）。
-2. `/etc/swipe-decision-cards/env` の `CARDS_WEB_URL` の行の `#` を外して、その URL を書き、サービスを再起動します。以後はその URL だけを開き、`http://localhost:8793` は開かないでください。サーバーは `127.0.0.1` でだけ待ち受けるので、このコンピューターの別のプログラムが `[::1]:8793` で待ち受けて、間に入れます。
+2. `/etc/swipe-decision-cards/env` の `CARDS_WEB_URL` の行の `#` を外して、その URL を書き、サービスを再起動します。
 3. 管理用アカウントで、コードと QR コードを表示して、スマートフォンを登録します。
 
 ```sh

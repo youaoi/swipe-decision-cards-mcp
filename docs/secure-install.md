@@ -115,7 +115,7 @@ dscl . -create /Users/$SVC IsHidden 1
 Everything is downloaded into a folder only root can write to, so the agent account cannot swap files on the way. Apart from that you trust nodejs.org and GitHub as with any download: the checksum catches a broken download, not a compromised server. Set `V` to the [latest release](https://github.com/youaoi/swipe-decision-cards-mcp/releases/latest).
 
 ```sh
-V=0.7.0
+V=0.7.1
 mkdir -p $APP/node $APP/app && cd $APP
 
 ARCH=$(uname -m | sed 's/x86_64/x64/; s/aarch64/arm64/')
@@ -259,7 +259,7 @@ claude mcp add --transport http swipe-decision-cards http://127.0.0.1:8792/mcp \
 1. Share the web port in your tailnet: `tailscale serve --bg --https=8445 http://127.0.0.1:8793`
    - Linux: run it as root, and do **not** give the agent account control of Tailscale (`tailscale set --operator=...`).
    - macOS: run it in the account where the Tailscale app runs (see [what still remains](#8-what-still-remains)).
-2. In `/etc/swipe-decision-cards/env`, remove the `#` before `CARDS_WEB_URL` and enter that URL. Restart the service. From then on open only that URL, not `http://localhost:8793`: the server listens on `127.0.0.1` only, so another program on this computer can listen on `[::1]:8793` and get in between.
+2. In `/etc/swipe-decision-cards/env`, remove the `#` before `CARDS_WEB_URL` and enter that URL. Restart the service.
 3. From the admin account, show the code and QR code, and register your phone:
 
 ```sh

@@ -1,5 +1,6 @@
 // 2つの待受口と定期処理をまとめて起動する
 import fs from 'node:fs';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { AUTH_MODES, createAuth } from './auth.mjs';
@@ -20,11 +21,25 @@ export const defaults = {
   auth: 'on',
 };
 
-const listen = (server, port) =>
+const listen = (server, port, address = '127.0.0.1') =>
   new Promise((resolve, reject) => {
     server.once('error', reject);
-    server.listen(port, '127.0.0.1', () => resolve(server.address().port));
+    server.listen(port, address, () => resolve(server.address().port));
   });
+
+// ブラウザは localhost を ::1 から試すので、回答画面は ::1 でも受ける（空けておくと、別のプログラムが間に入れる）。
+// 受けた接続は同じ HTTP サーバーに渡す。IPv6 がない環境では何もしない
+async function listenLoopback6(server, port) {
+  const extra = net.createServer({ allowHalfOpen: true, noDelay: true }, (socket) => server.emit('connection', socket));
+  try {
+    await listen(extra, port, '::1');
+    return extra;
+  } catch (error) {
+    if (['EADDRNOTAVAIL', 'EAFNOSUPPORT'].includes(error.code)) return null;
+    if (error.code !== 'EADDRINUSE') throw error;
+    throw new Error(`Not starting: another program is using [::1]:${port} and would receive requests to localhost`);
+  }
+}
 
 // 起動時の言語: 指定 → 端末の LANG → 英語。Web の設定で上書きできる
 export function startLanguage(option, env = process.env) {
@@ -93,8 +108,18 @@ export async function startApp(options) {
     needsDevice: () => Boolean(auth) && auth.count() === 0,
   });
   const web = createWebHttpServer({ store, notifier, auth, changes, strict, webUrl, serverInfo });
-  const mcpPort = await listen(mcp, config.mcpPort);
-  const webPort = await listen(web, config.webPort);
+  let mcpPort;
+  let webPort;
+  let web6;
+  try {
+    mcpPort = await listen(mcp, config.mcpPort);
+    webPort = await listen(web, config.webPort);
+    web6 = await listenLoopback6(web, webPort);
+  } catch (error) {
+    for (const server of [mcp, web]) server.close();
+    store.close();
+    throw error;
+  }
 
   const timer = setInterval(() => {
     try {
@@ -112,9 +137,9 @@ export async function startApp(options) {
     webPort,
     async close() {
       clearInterval(timer);
-      for (const server of [mcp, web]) {
-        server.closeAllConnections();
-        await new Promise((resolve) => server.close(resolve));
+      for (const server of [mcp, web]) server.closeAllConnections();
+      for (const server of [mcp, web, web6]) {
+        if (server) await new Promise((resolve) => server.close(resolve));
       }
       store.close();
     },
