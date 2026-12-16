@@ -90,6 +90,7 @@ export async function startApp(options) {
   const mcp = createMcpHttpServer({
     store, notifier, changes, serverInfo, apiKeyFile: config.apiKeyFile, webUrl,
     publicMcpUrl: config.publicMcpUrl?.replace(/\/+$/, ''), version,
+    needsDevice: () => Boolean(auth) && auth.count() === 0,
   });
   const web = createWebHttpServer({ store, notifier, auth, changes, strict, webUrl, serverInfo });
   const mcpPort = await listen(mcp, config.mcpPort);

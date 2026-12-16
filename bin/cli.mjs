@@ -2,14 +2,17 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
+import { renderANSI } from 'uqr';
 import { defaults, startApp, startLanguage } from '../src/app.mjs';
 import { createAuth } from '../src/auth.mjs';
 import { UserError } from '../src/errors.mjs';
+import { openQr, registerUrl } from '../src/setup-qr.mjs';
 import { createStore } from '../src/store.mjs';
 import { translator } from '../src/web/i18n.js';
 
 const HELP = `Usage: swipe-decision-cards-mcp --api-key-file <path> [options]
-       swipe-decision-cards-mcp auth code [--data-dir <path>]    Show a code to register the first device
+       swipe-decision-cards-mcp auth code [--data-dir <path>] [--open]
+           Show a code and a QR code to register the first device. --open also shows the QR code in the browser
        swipe-decision-cards-mcp auth reset [--data-dir <path>]   Remove every registered device and login
 
   --api-key-file <path>    File with one API key per line (CARDS_API_KEY_FILE)
@@ -52,6 +55,7 @@ try {
       'allow-high-risk-swipe': { type: 'boolean' },
       lang: { type: 'string' }, // ja / en / zh-CN / ko
       help: { type: 'boolean', short: 'h' },
+      open: { type: 'boolean' },
     },
   }));
 } catch (error) {
@@ -66,7 +70,7 @@ if (values.help) {
 const env = process.env;
 
 // 端末の登録は、サーバーを動かしたまま、同じコンピューターから操作する
-function runAuth(command) {
+async function runAuth(command) {
   const dataDir = values['data-dir'] ?? env.CARDS_DATA_DIR ?? defaults.dataDir;
   // 場所を間違えて、空のデータを作らないようにする
   if (!fs.existsSync(path.join(dataDir, 'system.sqlite'))) exitWithUsage(`No data in ${dataDir}. Start the server first, or pass --data-dir`);
@@ -74,8 +78,20 @@ function runAuth(command) {
   const auth = createAuth({ store });
   const t = translator(store.language());
   try {
-    if (command === 'code') console.log(t('cli.code', { code: auth.issueCode({ fromCli: true }).code }));
-    else console.log(t('cli.reset', { count: auth.reset() }));
+    if (command === 'reset') {
+      console.log(t('cli.reset', { count: auth.reset() }));
+      return;
+    }
+    const { code } = auth.issueCode({ fromCli: true });
+    console.log(t('cli.code', { code }));
+    const url = registerUrl(values['web-url'] ?? env.CARDS_WEB_URL, code);
+    if (!url) {
+      console.log(t('cli.qrNeedsUrl'));
+      return;
+    }
+    console.log(renderANSI(url, { border: 2 }));
+    console.log(t('cli.qr'));
+    if (values.open) console.log(t(await openQr(url, t('cli.qr')) ? 'cli.opened' : 'cli.openFailed'));
   } catch (error) {
     if (!(error instanceof UserError)) throw error;
     console.error(t(error.key, error.params));
@@ -88,9 +104,11 @@ function runAuth(command) {
 if (positionals.length) {
   const [group, command, ...extra] = positionals;
   if (group !== 'auth' || !['code', 'reset'].includes(command) || extra.length) exitWithUsage(`Unknown command: ${positionals.join(' ')}`);
-  runAuth(command);
+  if (values.open && command !== 'code') exitWithUsage('--open is only for auth code');
+  await runAuth(command);
   process.exit();
 }
+if (values.open) exitWithUsage('--open is only for auth code');
 
 function port(name, value) {
   const number = Number(value);

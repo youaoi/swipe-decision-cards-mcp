@@ -12,6 +12,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { startApp, startLanguage } from '../src/app.mjs';
 import { baseUrlFrom } from '../src/mcp.mjs';
 import { createNotifier, nextDigestTime, quietUntil } from '../src/notify.mjs';
+import { qrPage, registerUrl } from '../src/setup-qr.mjs';
 import { createStore } from '../src/store.mjs';
 import { LANGUAGES, LOCALES, matchLanguage } from '../src/web/i18n.js';
 
@@ -406,6 +407,12 @@ test('アイコンは、好きな1文字にできる', async (t) => {
     assert.throws(() => store.updateProject({ project: 'game', emoji }), undefined, JSON.stringify(emoji));
   }
   assert.equal(store.getProject('game').emoji, '🚀');
+});
+
+test('端末の登録用の QR は、https の回答画面があるときだけ作る', () => {
+  assert.equal(registerUrl('https://cards.example.test:8445/', '012345'), 'https://cards.example.test:8445/#register=012345');
+  for (const webUrl of [undefined, '', 'http://localhost:8793', 'not a url']) assert.equal(registerUrl(webUrl, '012345'), null);
+  assert.match(qrPage('https://cards.example.test/#register=012345', '<注意>'), /<svg style=[\s\S]*&lt;注意&gt;/);
 });
 
 test('4言語の文言表は、同じキーと形を持つ', () => {

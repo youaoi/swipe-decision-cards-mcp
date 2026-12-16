@@ -1,6 +1,6 @@
 {
   "name": "swipe-decision-cards-mcp",
-  "version": "0.6.1",
+  "version": "0.7.0",
   "description": "MCP server that queues AI agents' questions as decision cards, answered by swiping on your phone",
   "type": "module",
   "private": true,
@@ -26,7 +26,8 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.25.0",
-    "@simplewebauthn/server": "14.2.0"
+    "@simplewebauthn/server": "14.2.0",
+    "uqr": "0.1.3"
   },
   "keywords": [
     "mcp",

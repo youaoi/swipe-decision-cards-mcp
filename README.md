@@ -97,6 +97,10 @@ The web UI asks for a passkey (Face ID, Touch ID and so on).
 node bin/cli.mjs auth code    # add the same --data-dir if you started the server with one
 ```
 
+Type the code on the screen. If `--web-url` is `https`, give `auth code` the same `--web-url` (or `CARDS_WEB_URL`) and it also prints a QR code. Scan it with your phone camera: the registration screen opens with the code filled in, and you press "Create passkey and register". With `--open`, the QR code is shown large in your browser (from a temporary file only you can read, deleted after 10 seconds).
+
+While no device is registered, cards and projects from agents are still accepted, and MCP replies tell the agent to ask you to run `auth code`. The code and the QR code are never sent over MCP or the web API.
+
 `auth code` gives a code only while no device is registered. For more devices, open Settings on a logged-in device and choose "Add device". Devices on the same Apple Account can log in with the synced passkey.
 
 **If you lose every device**: `node bin/cli.mjs auth reset` removes the registered devices and logins (cards and settings are kept). Then run `auth code` again.
@@ -201,6 +205,7 @@ What it still cannot prevent:
 
 - An agent with a shell running as **the same OS user** can edit the database or the code. It can also run `auth reset` and `auth code` and register its own device (you are logged out, and you see the notice). To prevent this, run the server on another machine, or as another OS user whose files the agent cannot touch.
 - Until the first device is registered, anyone who can run `auth code` can register. Register right after you start the server.
+- The QR code contains the registration code. Anyone who sees it within 5 minutes can register, so keep it out of screen sharing and recordings.
 - An agent that can operate a browser where you are logged in can act as you. Log out on browsers you do not use. With `on`, approving a high-risk card asks nothing more.
 - A device in your tailnet that is not logged in can use up a registration code with five wrong guesses (you see a notice).
 - Safari may forget the login of a tab you have not opened for 7 days.

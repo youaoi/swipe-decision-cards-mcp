@@ -172,6 +172,30 @@ test('登録コードは1回限りで、5回間違えると使えない。Mac �
   assert.equal(spawnSync(process.execPath, [cli, 'auth', 'code', '--data-dir', path.join(dataDir, 'none')], { encoding: 'utf8' }).status, 1);
 });
 
+test('端末が未登録でもカードとプロジェクトは登録でき、AI には登録の案内を返す', async (t) => {
+  const { call, register, dataDir } = await setup(t);
+  const results = [
+    await call('update_project', { project: 'game' }),
+    await call('get_project', { project: 'game' }),
+    await call('get_project'),
+    await call('create_card', card()),
+  ];
+  for (const result of results) assert.match(result.setup_notice, /auth code/);
+  assert.equal(results[3].status, 'open');
+
+  // https の回答画面があるときは、コマンドがコードと QR を表示する
+  const run = (...args) => spawnSync(process.execPath, [cli, 'auth', 'code', '--data-dir', dataDir, '--lang', 'en', ...args], { encoding: 'utf8' });
+  assert.match(run('--web-url', 'http://localhost:8793').stdout, /shown when --web-url/);
+  const shown = run('--web-url', 'https://cards.example.test:8445');
+  assert.match(shown.stdout, /\d{6}[\s\S]*\x1b\[[\s\S]*Scan it/);
+  assert.equal(spawnSync(process.execPath, [cli, 'auth', 'reset', '--open', '--data-dir', dataDir]).status, 1);
+
+  await register();
+  for (const result of [await call('get_project', { project: 'game' }), await call('create_card', card())]) {
+    assert.equal(result.setup_notice, undefined);
+  }
+});
+
 test('別のオリジン、本人確認なし、値の使い回し、登録していない鍵は拒否する', async (t) => {
   const { post, register, origin, auth } = await setup(t);
   const tryRegister = async (device, at) => {

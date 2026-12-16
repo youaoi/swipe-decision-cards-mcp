@@ -48,6 +48,7 @@ const state = {
   notices: [],
   nonce: null, // strict の確認に使う一度きりの値
   code: null, // この画面で出した登録コード
+  linkedCode: null, // QR コードから開いたときの登録コード
 };
 
 const TOKEN = 'cards.session';
@@ -207,6 +208,7 @@ async function refresh() {
     const data = await api('/api/state');
     const switched = setLanguage(data.language);
     state.login = null;
+    state.linkedCode = null; // ログイン済みなら使わない
     state.projects = data.projects;
     state.cards = data.cards;
     state.settings = data.settings;
@@ -301,12 +303,21 @@ async function register(code) {
   }
 }
 
+// QR コードから開いたときの登録コードは、読んだらすぐアドレス欄と履歴から消す
+function takeLinkedCode() {
+  const code = /^#register=(\d{6})$/.exec(location.hash)?.[1];
+  if (!code) return;
+  state.linkedCode = code;
+  history.replaceState(null, '', location.pathname + location.search);
+}
+
 function loginView() {
   const code = h('input', {
     type: 'text', inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: '6',
     'data-key': 'code', 'aria-label': t('auth.code'), placeholder: '000000',
     oninput: () => { registration = null; },
   });
+  code.value = state.linkedCode ?? '';
   if (!supported()) return [h('div', { class: 'box' }, h('h1', {}, t('appName')), h('p', {}, t('auth.unsupported')))];
   return [
     state.login.registered && h('div', { class: 'box' },
@@ -977,7 +988,7 @@ function fitCard(body) {
 
 // 見た目に関わる値が変わったときだけ作り直す（定期読み込みで操作を邪魔しない）
 function renderKey() {
-  const common = [state.login, state.notices.map((n) => n.id), state.requests.map((r) => r.id)];
+  const common = [state.login, state.linkedCode, state.notices.map((n) => n.id), state.requests.map((r) => r.id)];
   if (state.view === 'settings') {
     return JSON.stringify([common, state.view, state.loaded, state.lang, state.projects, state.settings, state.server, state.devices, state.code]);
   }
@@ -1212,6 +1223,7 @@ function openLinkedCard() {
 }
 
 window.addEventListener('hashchange', async () => {
+  takeLinkedCode();
   await refresh();
   openLinkedCard();
 });
@@ -1245,5 +1257,6 @@ setInterval(() => { if (!document.hidden) refresh(); }, 15_000);
 window.addEventListener('resize', () => { if (state.view === 'deck' && !state.login) { state.rendered = ''; render(); } });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
 setLanguage(matchLanguage(navigator.language) ?? 'en');
+takeLinkedCode();
 render();
 refresh();

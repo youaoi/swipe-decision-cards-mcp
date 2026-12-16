@@ -159,7 +159,7 @@ const summary = (c) => ({
 });
 
 // changes があれば（認証が有効なら）、安全に関わる設定の変更は承認待ちにする
-export function createToolHandler({ store, notifier, changes, webUrl, serverInfo }) {
+export function createToolHandler({ store, notifier, changes, webUrl, serverInfo, needsDevice = () => false }) {
   const cardUrl = (id) => (webUrl ? `${webUrl}/#card=${id}` : undefined);
   const t = (key, params) => translator(store.language())(key, params);
   // カードを書く言語、その言語の固定ルールと文字数の上限
@@ -181,14 +181,16 @@ export function createToolHandler({ store, notifier, changes, webUrl, serverInfo
       url: webUrl ? `${webUrl}/#requests` : undefined,
     };
   };
+  // 端末がまだないと、ユーザーは回答できない。登録は受け付けて、AI から案内してもらう（コードは渡さない）
+  const setup = () => (needsDevice() ? { setup_notice: t('notice.noDevice') } : {});
   const handlers = {
-    get_project: ({ project }) => project
-      ? { project: store.getProject(project), ...writing() }
-      : { projects: store.listProjects().map(({ slug, name, emoji, guidelines_rev, paused }) => ({ project: slug, name, emoji, guidelines_rev, paused })) },
+    get_project: ({ project }) => (project
+      ? { project: store.getProject(project), ...writing(), ...setup() }
+      : { projects: store.listProjects().map(({ slug, name, emoji, guidelines_rev, paused }) => ({ project: slug, name, emoji, guidelines_rev, paused })), ...setup() }),
     update_project: (args) => {
       const { project, requests } = changes ? changes.updateProject(args) : { project: store.updateProject(args), requests: [] };
       if (args.digest_minutes !== undefined || args.digest_offset !== undefined) notifier.reschedule(project.slug);
-      return { project, ...waiting(requests) };
+      return { project, ...waiting(requests), ...setup() };
     },
     get_settings: () => ({ settings: store.getSettings(), server: serverInfo, projects: store.listProjects() }),
     update_settings: (args) => {
@@ -208,7 +210,7 @@ export function createToolHandler({ store, notifier, changes, webUrl, serverInfo
       const notice = store.getProject(card.project).paused
         ? t('notice.pausedProject')
         : undefined;
-      return { card_id: card.id, rev: card.rev, status: card.status, url: cardUrl(card.id), notice };
+      return { card_id: card.id, rev: card.rev, status: card.status, url: cardUrl(card.id), notice, ...setup() };
     },
     get_card: ({ card_id }) => (changes && String(card_id).startsWith('r_') ? changes.get(card_id) : store.getCard(card_id)),
     list_cards: (args) => ({ cards: store.listCards(args).map(summary) }),
@@ -294,9 +296,9 @@ export function baseUrlFrom(headers, publicUrl) {
   return `${local ? 'http' : 'https'}://${host}`;
 }
 
-export function createMcpHttpServer({ store, notifier, changes, serverInfo, apiKeyFile, webUrl, publicMcpUrl, version, log = console.error }) {
+export function createMcpHttpServer({ store, notifier, changes, serverInfo, apiKeyFile, webUrl, publicMcpUrl, needsDevice, version, log = console.error }) {
   const verify = createKeyVerifier(apiKeyFile);
-  const handle = createToolHandler({ store, notifier, changes, webUrl, serverInfo });
+  const handle = createToolHandler({ store, notifier, changes, webUrl, serverInfo, needsDevice });
 
   function createServer() {
     const server = new Server(

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.0
+
+- `auth code` also prints a QR code when the web URL (`--web-url` / `CARDS_WEB_URL`) is `https`. Scanning it opens the registration screen with the code filled in. `auth code --open` shows it in the browser.
+- While no device is registered, MCP replies from `get_project`, `update_project` and `create_card` ask the agent to have you run `auth code`. Cards and projects are still accepted.
+- New dependency: `uqr`.
+
 ## 0.6.1
 
 - The project icon can be any single character. Type it on the Settings screen, below the preset emoji.
