@@ -115,7 +115,7 @@ dscl . -create /Users/$SVC IsHidden 1
 root だけが書けるフォルダにダウンロードするので、途中で AI のアカウントがファイルを差し替えることはできません。それ以外は、通常のダウンロードと同じく nodejs.org と GitHub を信頼します。チェックサムで分かるのは壊れたダウンロードで、配布元の改ざんは分かりません。`V` には[最新のリリース](https://github.com/youaoi/swipe-decision-cards-mcp/releases/latest)の版を指定します。
 
 ```sh
-V=0.8.0
+V=x.y.z
 mkdir -p $APP/node $APP/app && cd $APP
 
 ARCH=$(uname -m | sed 's/x86_64/x64/; s/aarch64/arm64/')
