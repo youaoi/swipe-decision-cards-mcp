@@ -16,8 +16,8 @@
 //   - 一時フォルダにデータを置いて、空いているポートでサーバーを起動する。稼働中のサービスや既定のデータには触れない
 //   - アプリの画面は本物を撮る。見本のカード（lib.mjs）は架空のもの
 //   - 通知は手元の受け口で受け取り、外へは何も送らない
-//   - 書き出し先: assets/cover(.ja).jpg, screens(.ja).png, flow(.ja).png, demo.gif, demo.mp4（demo.mp4 は git に入れない）
-//   - 文言や構図は pages.mjs（静止画）と demo.mjs（動画）で変える
+//   - 書き出し先: assets/cover(.ja).jpg, social.jpg, screens(.ja).png, flow(.ja).png, demo.gif, demo.mp4（demo.mp4 は git に入れない）
+//   - 文言や構図は pages.mjs（静止画）と demo.mjs（動画）で変える。表紙に出すロゴは icons/
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

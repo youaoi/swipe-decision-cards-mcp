@@ -74,7 +74,7 @@ export default {
   'settings.test': 'テスト通知',
   'settings.send': '送る',
   'settings.testSent': 'テスト通知を送りました',
-  'settings.noNtfy': '通知先（ntfy）が未設定です',
+  'settings.noNtfy': '通知先が未設定です',
   'settings.fixedRuleTitle': '固定ルール（全プロジェクト共通）',
   'settings.fixedRule': 'AI は、予想する回答が Yes になる形で質問を書く',
   'project.paused': '一時停止中',

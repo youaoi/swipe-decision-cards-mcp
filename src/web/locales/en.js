@@ -73,7 +73,7 @@ export default {
   'settings.test': 'Test notification',
   'settings.send': 'Send',
   'settings.testSent': 'Test notification sent',
-  'settings.noNtfy': 'No notification target (ntfy) is set',
+  'settings.noNtfy': 'No notification target is set',
   'settings.fixedRuleTitle': 'Fixed rule (all projects)',
   'settings.fixedRule': 'The AI words each question so that the answer it expects is Yes',
   'project.paused': 'Paused',

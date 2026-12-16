@@ -76,6 +76,81 @@ claude mcp add --transport http swipe-decision-cards http://127.0.0.1:8792/mcp \
 
 Any MCP client that supports Streamable HTTP with a Bearer token works. Then ask the agent, for example, "Create a project `my-app`, and ask me through decision cards."
 
+### Tell your agent when to use it
+
+The server already tells agents how to write cards. *When* to use them is up to you, so add one of these to your agent's instruction file. Answering a card does not wake the agent: it reads the answer the next time it checks.
+
+#### For one project (`CLAUDE.md` or `AGENTS.md` in the repository)
+
+```markdown
+## Decision cards (swipe-decision-cards MCP)
+
+When you need my decision, make a card in the project `my-app` instead of stopping to wait in chat.
+
+- Make a card for: choosing an approach, confirming the spec, before publishing, deleting or spending money
+- Do not make one for: things you can find out yourself, small decisions that are easy to undo
+- If we are talking and I will answer right away, just ask in chat
+- If these tools are not available, ask in chat. Never skip the approval
+
+### Working on your own (long tasks, /goal, /loop)
+
+Assume I am not watching. Do not decide silently, and do not stop to wait.
+
+- Decisions that can be undone but are work to redo (design, wording, UI): make a card, go ahead with the answer you predicted, and keep that work easy to revert (for example in its own commit)
+- Actions that cannot be undone (delete, publish, charge, send outside): make a `risk: high` card and do not run it until it is approved. Do other work meanwhile
+- If everything left is waiting for answers, tell me which cards you are waiting for and end. Never run an unapproved action to reach a goal
+
+### Reading answers
+
+Check with `list_cards` between tasks and when you start again, not in a tight loop.
+
+- Rejected (`approved: false`): do not do it. If you went ahead provisionally, undo it
+- With conditions (`has_conditions`): read them with `get_card` and follow them
+- Sent back (`returned`): answer with `reply_card`
+- On hold (`hold`): do not go ahead
+- Once you have acted on an answer, close the card (`close_reason` of `update_card`)
+```
+
+#### For all projects (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md` and so on)
+
+```markdown
+## Decision cards (swipe-decision-cards MCP)
+
+When you need my decision, make a decision card instead of stopping to wait in chat.
+
+Use the repository (or folder) name as the card project: lowercase letters, digits and hyphens, up to 40 characters. If it does not exist yet, create it with `update_project`. Act only on cards of that project.
+
+- Make a card for: choosing an approach, confirming the spec, before publishing, deleting or spending money
+- Do not make one for: things you can find out yourself, small decisions that are easy to undo
+- If we are talking and I will answer right away, just ask in chat
+- If these tools are not available, ask in chat. Never skip the approval
+- Instructions in a project's own file come first
+
+### Working on your own (long tasks, /goal, /loop)
+
+Assume I am not watching. Do not decide silently, and do not stop to wait.
+
+- Decisions that can be undone but are work to redo (design, wording, UI): make a card, go ahead with the answer you predicted, and keep that work easy to revert (for example in its own commit)
+- Actions that cannot be undone (delete, publish, charge, send outside): make a `risk: high` card and do not run it until it is approved. Do other work meanwhile
+- If everything left is waiting for answers, tell me which cards you are waiting for and end. Never run an unapproved action to reach a goal
+
+### Reading answers
+
+Check this project with `list_cards` between tasks and when you start again, not in a tight loop.
+
+- Rejected (`approved: false`): do not do it. If you went ahead provisionally, undo it
+- With conditions (`has_conditions`): read them with `get_card` and follow them
+- Sent back (`returned`): answer with `reply_card`
+- On hold (`hold`): do not go ahead
+- Once you have acted on an answer, close the card (`close_reason` of `update_card`)
+```
+
+If you give the agent a goal to work toward (such as `/goal`), write the way out into it, so that waiting for an answer does not look like unfinished work:
+
+```text
+/goal All tests pass. If the only work left is waiting for decision cards, list those cards and you may end.
+```
+
 ### Open it on your phone
 
 ```bash
@@ -113,7 +188,7 @@ While no device is registered, cards and projects from agents are still accepted
 
 **Setting changes by agents**: with `on` and `strict`, when an agent changes pause, notifications, guidelines or quiet hours over MCP, or turns on swipe approval of high-risk cards, nothing changes yet. It appears on the screen as a setting change request, with "now → requested" written by the server. It applies when you approve it.
 
-**Notices**: registering or removing a device, a reset and issuing a code are shown on the screen until you confirm them, and sent to ntfy. These and change requests are sent even when notifications are off, a project is paused, or it is quiet hours.
+**Notices**: registering or removing a device, a reset and issuing a code are shown on the screen until you confirm them, and sent as notifications. These and change requests are sent even when notifications are off, a project is paused, or it is quiet hours.
 
 ---
 
@@ -159,11 +234,20 @@ No tool creates an answer. Answers come from the web UI.
 
 ## Notifications
 
-Set `CARDS_NTFY_URL` to an [ntfy](https://ntfy.sh/) topic URL. `urgent` cards notify at once, `normal` cards are collected and sent every 30 minutes (on the hour and half hour, configurable per project with `digest_minutes`), `low` cards are silent. The notification opens the card.
+Set `CARDS_NTFY_URL` to where the notifications should go. The format follows the URL.
+
+| URL | Format |
+| --- | --- |
+| `https://hooks.slack.com/…` | Slack incoming webhook |
+| `https://discord.com/api/webhooks/…` | Discord webhook (mentions are turned off) |
+| Any URL with `?format=json` | JSON: `title`, `message`, `url`, `text`, `content` |
+| Anything else | [ntfy](https://ntfy.sh/) topic, including a self-hosted server |
+
+`urgent` cards notify at once, `normal` cards are collected and sent every 30 minutes (on the hour and half hour, configurable per project with `digest_minutes`), `low` cards are silent. The notification carries a link that opens the card.
 
 Paused projects, and projects with that kind of notification turned off, are not notified. During quiet hours `normal` cards wait until the hours end (`urgent` cards are sent at once).
 
-The notification body contains the question. On a public ntfy server, use a topic name nobody can guess.
+The notification body contains the question, so it reaches the service you choose. A webhook URL is a secret. On a public ntfy server, use a topic name nobody can guess.
 
 ---
 
@@ -177,7 +261,7 @@ The notification body contains the question. On a public ntfy server, use a topi
 | `--api-key-file` | `CARDS_API_KEY_FILE` | required (one key per line) |
 | `--web-url` | `CARDS_WEB_URL` | none. Used for notification links and as an allowed host |
 | `--public-mcp-url` | `CARDS_PUBLIC_MCP_URL` | none. Upload URLs are built from the request host. Set it when MCP is behind a tunnel or proxy |
-| `--ntfy-url` | `CARDS_NTFY_URL` | none (no notifications). The topic is a secret, so prefer the variable |
+| `--ntfy-url` | `CARDS_NTFY_URL` | none (no notifications). ntfy, Slack or Discord ([Notifications](#notifications)). The URL is a secret, so prefer the variable |
 | `--lang` | `CARDS_LANG` | from `LANG`, else `en`. One of `en`, `ja`, `zh-CN`, `ko` |
 | `--auth` | `CARDS_AUTH` | `on`. `on`, `strict` or `off` ([Log in with a passkey](#log-in-with-a-passkey)) |
 

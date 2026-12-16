@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Notifications can go to Slack and Discord webhooks, or to any URL as JSON with `?format=json`. The format follows the URL in `CARDS_NTFY_URL`; other URLs are still sent as ntfy.
+- The cover shows the recommended setup, and the README has example instructions for agents, for one project and for all projects.
+
 ## 0.8.0
 
 - "Add device" is now "Add another device". It shows what to do next: a QR code and a button that sends the URL to the new device, the button to press there, and "Cancel", which disables the code.

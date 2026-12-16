@@ -21,7 +21,7 @@ const HELP = `Usage: swipe-decision-cards-mcp --api-key-file <path> [options]
   --data-dir <path>        Data directory (CARDS_DATA_DIR)
   --web-url <url>          URL of the web UI, for notification links (CARDS_WEB_URL)
   --public-mcp-url <url>   Public URL of the MCP endpoint (CARDS_PUBLIC_MCP_URL)
-  --ntfy-url <url>         ntfy topic URL; prefer the variable (CARDS_NTFY_URL)
+  --ntfy-url <url>         ntfy topic or Slack/Discord webhook URL; prefer the variable (CARDS_NTFY_URL)
   --lang <code>            en, ja, zh-CN or ko (CARDS_LANG)
   --auth <mode>            Passkey login for the web UI, default on (CARDS_AUTH)
                              on      log in once per device
@@ -123,7 +123,7 @@ const app = await startApp({
   apiKeyFile: values['api-key-file'] ?? env.CARDS_API_KEY_FILE,
   webUrl: values['web-url'] ?? env.CARDS_WEB_URL,
   publicMcpUrl: values['public-mcp-url'] ?? env.CARDS_PUBLIC_MCP_URL,
-  // ntfy のトピックは秘密なので、引数より環境変数を推奨
+  // 通知先の URL は秘密なので、引数より環境変数を推奨
   ntfyUrl: values['ntfy-url'] ?? env.CARDS_NTFY_URL,
   allowHighRiskSwipe: values['allow-high-risk-swipe'] ?? env.CARDS_ALLOW_HIGH_RISK_SWIPE === '1',
   lang: values.lang ?? env.CARDS_LANG,

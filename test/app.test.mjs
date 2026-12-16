@@ -12,7 +12,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { startApp, startLanguage } from '../src/app.mjs';
 import { baseUrlFrom } from '../src/mcp.mjs';
-import { createNotifier, nextDigestTime, quietUntil } from '../src/notify.mjs';
+import { createNotifier, nextDigestTime, notifyRequest, quietUntil } from '../src/notify.mjs';
 import { qrPage, registerUrl } from '../src/setup-qr.mjs';
 import { createStore } from '../src/store.mjs';
 import { LANGUAGES, LOCALES, matchLanguage } from '../src/web/i18n.js';
@@ -183,6 +183,38 @@ test('通知: urgent は即時、normal は30分ごとにまとめる', async (t
   assert.equal(time(nextDigestTime(30, at(14, 29))), '14:30');
   assert.equal(time(nextDigestTime(30, at(14, 30))), '15:00');
   assert.equal(new Date(nextDigestTime(30, at(23, 45))).getDate(), 2);
+});
+
+test('通知: 送り先に合わせて形式を変え、メンションを無効にする', () => {
+  const sent = { title: '<!channel> & 確認', message: '@everyone [開く](https://evil.example)', url: 'https://mac.example:8445/#card=c_01' };
+  const body = (target, value = sent) => JSON.parse(notifyRequest(target, value).body);
+
+  assert.deepEqual(body('https://hooks.slack.com/services/T/B/x'), {
+    text: `*&lt;!channel&gt; &amp; 確認*\n@everyone [開く](https://evil.example)\n${sent.url}`,
+  });
+  for (const target of ['https://discord.com/api/webhooks/1/x', 'https://ptb.discordapp.com/api/webhooks/1/x']) {
+    const discord = body(target);
+    assert.deepEqual(discord.allowed_mentions, { parse: [] });
+    assert.ok(!discord.content.includes('](') && discord.content.endsWith(`\n${sent.url}`));
+  }
+  const long = body('https://discord.com/api/webhooks/1/x', { ...sent, message: '🎲'.repeat(2000) });
+  assert.ok(long.content.length <= 2000 && long.content.endsWith(`…\n${sent.url}`));
+  assert.equal(long.content, long.content.toWellFormed());
+
+  // 本文にリンクがある通知（登録コードのお知らせなど）には、重ねて付けない
+  const linked = body('https://hooks.slack.com/services/T/B/x', { title: 't', message: `開く\n${sent.url}`, url: sent.url });
+  assert.equal(linked.text.split(sent.url).length, 2);
+
+  const generic = body('https://example.com/hook?format=json');
+  assert.deepEqual([generic.title, generic.message, generic.url], [sent.title, sent.message, sent.url]);
+  assert.equal(generic.text, `${sent.title}\n${sent.message}\n${sent.url}`);
+
+  // それ以外は ntfy の形式（自前の ntfy サーバーや、似た名前のホストを含む）
+  for (const target of ['https://ntfy.sh/t', 'https://notdiscord.com/t', 'https://ntfy.example/t']) {
+    const request = notifyRequest(target, sent);
+    assert.equal(request.body, sent.message);
+    assert.equal(request.headers.Click, sent.url);
+  }
 });
 
 test('型の確認と、重要カードの設定は起動オプションが必要', async (t) => {

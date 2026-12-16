@@ -73,7 +73,7 @@ export default {
   'settings.test': '테스트 알림',
   'settings.send': '보내기',
   'settings.testSent': '테스트 알림을 보냈습니다',
-  'settings.noNtfy': '알림 대상(ntfy)이 설정되지 않았습니다',
+  'settings.noNtfy': '알림 대상이 설정되지 않았습니다',
   'settings.fixedRuleTitle': '고정 규칙 (모든 프로젝트 공통)',
   'settings.fixedRule': 'AI는 예상 답변이 Yes가 되도록 질문을 씁니다',
   'project.paused': '일시 중지',

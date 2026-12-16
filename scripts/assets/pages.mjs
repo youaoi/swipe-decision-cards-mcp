@@ -1,4 +1,8 @@
 // 表紙・画面一覧・流れ図の HTML。アプリの画面は stills.mjs が撮った本物の画像を埋め込む。
+import fs from 'node:fs';
+import path from 'node:path';
+import { assetsDir, here } from './lib.mjs';
+
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
 // アプリと同じ色（src/web/styles.css）
@@ -26,52 +30,121 @@ const ICONS = {
 };
 const arrow = (direction, size = 24) => `<svg class="arrow" width="${size}" height="${size}" viewBox="0 0 24 24">${ICONS[direction]}</svg>`;
 
-// ---- 表紙（1600×900） ----
+// ---- 表紙（1600×900。共有画像は同じ構図を 1600×800 で描いて縮める） ----
 
 const COVER = {
   en: {
     headline: ['Agents queue', 'their questions.', 'You swipe.'],
     sub: 'An MCP server with a small web app. Your agents keep working, and you answer from your phone when you have a minute.',
     gestures: ['Reject', 'Details', 'Approve'],
+    setup: 'Recommended setup',
+    steps: [
+      ['AI agent', 'Creates a card over MCP when it needs your call'],
+      ['Card server', 'Runs on your computer and listens on 127.0.0.1 only'],
+      ['Push notification', 'ntfy, Slack, Discord or a JSON webhook pings you'],
+      ['Private access', 'Tailscale keeps the screen to your own devices'],
+      ['Passkey and swipe', 'Log in with Face ID or Touch ID, then answer'],
+    ],
   },
   ja: {
     headline: ['AI は判断を', 'カードに溜める。', '人はスワイプで答える。'],
     sub: 'MCP サーバーと小さな Web アプリ。AI は作業を止めずに進め、人は空いた時間にスマートフォンで答えます。',
     gestures: ['否認', '詳細', '承認'],
+    setup: 'おすすめの構成',
+    steps: [
+      ['AI エージェント', '判断が必要になったら MCP でカードを作る'],
+      ['カードサーバー', '自分の PC で常駐。待ち受けは 127.0.0.1 だけ'],
+      ['プッシュ通知', 'ntfy・Slack・Discord などの Webhook に通知'],
+      ['安全な接続', '画面は Tailscale 内の自分の端末からだけ'],
+      ['スワイプで回答', 'パスキー（Face ID / Touch ID）でログイン'],
+    ],
   },
 };
 
-export function coverPage(lang, shots) {
+// 構成の各段に出すロゴ（Simple Icons の SVG は単色なので、ここで色を付ける）
+const STEP_ICONS = [
+  [['modelcontextprotocol', '#111111']],
+  [['app'], ['sqlite', '#003b57', 'small']],
+  [['ntfy', '#317f6f'], ['slack', '#4a154b', 'small'], ['discord', '#5865f2', 'small'], ['json', null, 'small']],
+  [['tailscale', '#242424']],
+  [['passkey']],
+];
+
+// ロゴのないもの：汎用の Webhook と、パスキー（指紋）
+const MARKS = {
+  json: '<em class="mono">{ }</em>',
+  passkey: `<svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="${COLORS.accent}" stroke-width="1.8" stroke-linecap="round">
+<path d="M4.5 6.5a10 10 0 0 1 15 0"/><path d="M3.5 13a8.5 8.5 0 0 1 17 0v2"/><path d="M6.8 18.5c-.3-1.8-.3-3.6-.3-5.5a5.5 5.5 0 0 1 11 0v1.5c0 2 .1 3.4-.4 4.5"/>
+<path d="M9.5 20.8c-.4-2.5-.5-5-.5-7.8a3 3 0 0 1 6 0c0 3.2 0 5.5-.8 8"/><path d="M12 13c0 3 0 6-.4 8.5"/></svg>`,
+};
+
+function logo(name, color) {
+  if (MARKS[name]) return MARKS[name];
+  const file = name === 'app' ? path.join(assetsDir, 'icon.svg') : path.join(here, 'icons', `${name}.svg`);
+  const svg = fs.readFileSync(file, 'utf8');
+  const tinted = color ? svg.replace('<svg ', `<svg fill="${color}" `) : svg;
+  return `<img class="${name}" src="data:image/svg+xml;base64,${Buffer.from(tinted).toString('base64')}" alt="">`;
+}
+
+export function coverPage(lang, shots, height = 900) {
   const text = COVER[lang];
   const gesture = (direction, color, label) =>
-    `<li><span class="dot" style="background:${color}">${arrow(direction, 30)}</span>${esc(label)}</li>`;
-  return page(1600, 900, `
-body { background: ${COLORS.ink}; color: #fff; position: relative; }
-.copy { position: absolute; left: 100px; top: 0; bottom: 0; width: 740px; display: flex; flex-direction: column; justify-content: center; }
-.name { font-size: 30px; color: #b3a5f5; letter-spacing: -.01em; }
-h1 { margin-top: 26px; font-size: ${lang === 'ja' ? 66 : 82}px; line-height: 1.14; font-weight: 800; letter-spacing: ${lang === 'ja' ? '0' : '-.02em'}; }
+    `<li><span class="dot" style="background:${color}">${arrow(direction, 26)}</span>${esc(label)}</li>`;
+  const step = ([title, body], i) => `<li>
+    <div class="icons">${STEP_ICONS[i].map(([name, color, size = '']) => `<i class="${size}">${logo(name, color)}</i>`).join('')}</div>
+    <b>${esc(title)}</b><span>${esc(body)}</span></li>`;
+  // 共有画像（高さ 800）は、上下の余白を残せるように段を詰める
+  const compact = height < 900;
+  return page(1600, height, `
+body { word-break: auto-phrase; background: ${COLORS.ink}; color: #fff; display: flex; flex-direction: column; justify-content: center; }
+.top { position: relative; height: ${compact ? 490 : 510}px; flex: none; }
+.copy { position: absolute; left: 90px; top: 0; bottom: 0; width: 780px; display: flex; flex-direction: column; justify-content: center; }
+.brand { display: flex; align-items: center; gap: 12px; }
+.brand i { width: 46px; height: 46px; border-radius: 12px; background: #fff; display: grid; place-items: center; }
+.brand img { width: 32px; height: 32px; }
+.brand img.app { width: 46px; height: 46px; }
+.name { margin-left: 6px; font-size: 27px; color: #b3a5f5; letter-spacing: -.01em; }
+h1 { margin-top: 20px; font-size: ${lang === 'ja' ? 52 : 62}px; line-height: 1.17; font-weight: 800; letter-spacing: ${lang === 'ja' ? '0' : '-.02em'}; }
 h1 span { display: block; white-space: nowrap; }
 h1 span:last-child { color: #5fd3a2; }
-.sub { margin-top: 30px; max-width: 640px; font-size: 27px; line-height: 1.5; color: #c6c2d3; }
-ul { margin-top: 44px; display: flex; gap: 38px; list-style: none; font-size: 30px; font-weight: 700; }
-li { display: flex; align-items: center; gap: 14px; }
-.dot { width: 54px; height: 54px; border-radius: 50%; display: grid; place-items: center; color: #fff; }
-.phone { position: absolute; width: 338px; box-shadow: 0 30px 60px rgba(0, 0, 0, .5); }
-.phone.back { left: 858px; top: 160px; }
-.phone.front { left: 1190px; top: 52px; width: 366px; }
+.sub { margin-top: 20px; max-width: ${lang === 'ja' ? 660 : 640}px; font-size: ${lang === 'ja' ? 21 : 23}px; line-height: 1.55; color: #c6c2d3; }
+.gestures { margin-top: 24px; display: flex; gap: 32px; list-style: none; font-size: 24px; font-weight: 700; }
+.gestures li { display: flex; align-items: center; gap: 12px; }
+.dot { width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; color: #fff; }
+.phone { position: absolute; padding: 8px; border-radius: 34px; box-shadow: 0 30px 60px rgba(0, 0, 0, .5); }
+.phone img { border-radius: 26px; }
+.phone.back { left: 980px; top: 50px; width: 236px; }
+.phone.front { left: 1252px; top: 6px; width: 258px; }
+.setup { margin: ${compact ? 18 : 26}px 70px 0; }
+.setup h2 { font-size: 19px; font-weight: 700; color: #b3a5f5; margin: 0 0 14px 20px; }
+.setup ol { display: flex; gap: 34px; list-style: none; }
+.setup li { position: relative; flex: 1; height: 184px; border: 1px solid #353045; border-radius: 18px; background: #201d2a; padding: 20px 20px 0; }
+.setup li:not(:last-child)::after { content: ''; position: absolute; right: -23px; top: 84px; width: 11px; height: 11px; border-top: 3px solid #8b6cf0; border-right: 3px solid #8b6cf0; transform: rotate(45deg); }
+.icons { display: flex; align-items: flex-end; gap: 8px; }
+.icons i { width: 54px; height: 54px; border-radius: 13px; background: #fff; display: grid; place-items: center; overflow: hidden; }
+.icons img { width: 34px; height: 34px; }
+.icons img.app { width: 54px; height: 54px; }
+.icons i.small { width: 36px; height: 36px; border-radius: 9px; }
+.icons i.small img { width: 22px; height: 22px; }
+.icons em { font-style: normal; font-size: 13px; font-weight: 700; color: ${COLORS.text}; white-space: nowrap; }
+.setup b { display: block; margin-top: 16px; font-size: ${lang === 'ja' ? 19 : 21}px; white-space: nowrap; }
+.setup li > span { display: block; margin-top: 7px; font-size: ${lang === 'ja' ? 14 : 15}px; line-height: 1.5; color: #b0abc0; }
 `, `
-<div class="copy">
-  <p class="name mono">swipe-decision-cards-mcp</p>
-  <h1>${text.headline.map((line) => `<span>${esc(line)}</span>`).join('')}</h1>
-  <p class="sub">${esc(text.sub)}</p>
-  <ul>
-    ${gesture('left', COLORS.no, text.gestures[0])}
-    ${gesture('up', COLORS.other, text.gestures[1])}
-    ${gesture('right', COLORS.yes, text.gestures[2])}
-  </ul>
+<div class="top">
+  <div class="copy">
+    <div class="brand">${logo('app')}<i>${logo('modelcontextprotocol', '#111111')}</i><p class="name mono">swipe-decision-cards-mcp</p></div>
+    <h1>${text.headline.map((line) => `<span>${esc(line)}</span>`).join('')}</h1>
+    <p class="sub">${esc(text.sub)}</p>
+    <ul class="gestures">
+      ${gesture('left', COLORS.no, text.gestures[0])}
+      ${gesture('up', COLORS.other, text.gestures[1])}
+      ${gesture('right', COLORS.yes, text.gestures[2])}
+    </ul>
+  </div>
+  <div class="phone back"><img src="${shots.deck}"></div>
+  <div class="phone front"><img src="${shots.right}"></div>
 </div>
-<div class="phone back"><img src="${shots.deck}"></div>
-<div class="phone front"><img src="${shots.right}"></div>
+<div class="setup"><h2>${esc(text.setup)}</h2><ol>${text.steps.map(step).join('')}</ol></div>
 `, lang);
 }
 

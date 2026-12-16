@@ -1,4 +1,4 @@
-// 表紙・画面一覧・流れ図を書き出す。build.mjs から呼ぶ。
+// 表紙・共有画像・画面一覧・流れ図を書き出す。build.mjs から呼ぶ。
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -116,6 +116,8 @@ export async function buildStills(browser, dir) {
     const urls = Object.fromEntries(Object.entries(shots).map(([name, file]) => [name, pathToFileURL(file).href]));
     const suffix = lang === 'en' ? '' : `.${lang}`;
     await render(browser, coverPage(lang, urls), path.join(assetsDir, `cover${suffix}.jpg`), { width: 1600, height: 900, scale: 1, dir });
+    // GitHub の social preview は 1280×640。上下の余白を詰めて 2:1 にする
+    if (lang === 'en') await render(browser, coverPage(lang, urls, 800), path.join(assetsDir, 'social.jpg'), { width: 1600, height: 800, scale: 0.8, dir });
     await render(browser, screensPage(lang, urls), path.join(assetsDir, `screens${suffix}.png`), { width: 1200, scale: 2, dir });
     await render(browser, flowPage(lang, urls, facts), path.join(assetsDir, `flow${suffix}.png`), { width: 1200, scale: 2, dir });
   }

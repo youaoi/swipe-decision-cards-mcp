@@ -73,7 +73,7 @@ export default {
   'settings.test': '测试通知',
   'settings.send': '发送',
   'settings.testSent': '已发送测试通知',
-  'settings.noNtfy': '尚未设置通知目标（ntfy）',
+  'settings.noNtfy': '尚未设置通知目标',
   'settings.fixedRuleTitle': '固定规则（所有项目通用）',
   'settings.fixedRule': 'AI 提问时要让预测的回答为 Yes',
   'project.paused': '已暂停',

@@ -1,4 +1,4 @@
-// ntfy への通知（開くリンクのみ）。urgent は即時、normal は一定間隔でまとめて、low は送らない。
+// ntfy・Slack・Discord への通知（開くリンクのみ）。urgent は即時、normal は一定間隔でまとめて、low は送らない。
 import { fail } from './errors.mjs';
 import { translator } from './web/i18n.js';
 
@@ -7,6 +7,43 @@ export function encodeRfc2047Header(value) {
   const clean = String(value || '').replace(/[\r\n]+/g, ' ').trim();
   if (/^[\x20-\x7e]*$/.test(clean)) return clean;
   return `=?UTF-8?B?${Buffer.from(clean, 'utf8').toString('base64')}?=`;
+}
+
+const DISCORD_LIMIT = 2000;
+
+// カードの文は AI が書くので、Slack のメンションやリンク記法、Discord の偽装リンクにならないようにする
+const slackText = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const discordText = (s) => String(s).replace(/\]\(/g, ']​(');
+
+const jsonRequest = (body) => ({ headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+
+// 送る形式は通知先の URL で決める。Slack と Discord は専用の形、?format=json は汎用の JSON、ほかは ntfy
+export function notifyRequest(target, { title, message, url }) {
+  const { hostname, searchParams } = new URL(target);
+  // 本文に URL がある場合は、二重に付けない
+  const link = url && !message.includes(url) ? `\n${url}` : '';
+  if (hostname === 'hooks.slack.com') {
+    return jsonRequest({ text: `*${slackText(title)}*\n${slackText(message)}${link}` });
+  }
+  if (/(^|\.)discord(app)?\.com$/.test(hostname)) {
+    let head = `**${discordText(title)}**\n${discordText(message)}`;
+    // 上限を超えると送れないので、本文を切ってリンクは残す
+    const room = DISCORD_LIMIT - link.length;
+    if (head.length > room) head = `${head.slice(0, room - 1).replace(/[\uD800-\uDBFF]$/, '')}…`;
+    return jsonRequest({ content: head + link, allowed_mentions: { parse: [] } });
+  }
+  if (searchParams.get('format') === 'json') {
+    const text = `${title}\n${message}${link}`;
+    return jsonRequest({ title, message, url, text, content: text });
+  }
+  return {
+    headers: {
+      'content-type': 'text/plain; charset=utf-8',
+      Title: encodeRfc2047Header(title),
+      ...(url ? { Click: url } : {}),
+    },
+    body: message,
+  };
 }
 
 const DAY = 24 * 60;
@@ -38,18 +75,13 @@ export function quietUntil({ quiet_start: start, quiet_end: end }, from = new Da
 export function createNotifier({ store, ntfyUrl, webUrl, fetchImpl = fetch, now = () => Date.now(), log = console.error }) {
   const t = (key, params) => translator(store.language())(key, params);
 
-  async function send({ title, message, url }) {
+  async function send(notification) {
     const res = await fetchImpl(ntfyUrl, {
       method: 'POST',
-      headers: {
-        'content-type': 'text/plain; charset=utf-8',
-        Title: encodeRfc2047Header(title),
-        ...(url ? { Click: url } : {}),
-      },
-      body: message,
+      ...notifyRequest(ntfyUrl, notification),
       signal: AbortSignal.timeout(10_000),
     });
-    if (!res.ok) throw new Error(`ntfy HTTP ${res.status}`);
+    if (!res.ok) throw new Error(`notification HTTP ${res.status}`);
   }
 
   // 一時停止中や、その種類の通知がオフのプロジェクトは知らせない
