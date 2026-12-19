@@ -21,6 +21,11 @@ const STATIC = {
   ...Object.fromEntries(Object.keys(LANGUAGES).map((code) =>
     [`/locales/${code}.js`, [`locales/${code}.js`, 'text/javascript; charset=utf-8']])),
   '/styles.css': ['styles.css', 'text/css; charset=utf-8'],
+  '/icon.svg': ['icon.svg', 'image/svg+xml'],
+  '/apple-touch-icon.png': ['apple-touch-icon.png', 'image/png'],
+  '/icon-192.png': ['icon-192.png', 'image/png'],
+  '/icon-512.png': ['icon-512.png', 'image/png'],
+  '/icon-maskable-512.png': ['icon-maskable-512.png', 'image/png'],
 };
 
 const SECURITY_HEADERS = {
@@ -36,7 +41,7 @@ const PROJECT_FIELDS = [
   'name', 'emoji', 'color', 'paused', 'notify_normal', 'notify_urgent', 'digest_minutes', 'digest_offset',
   'position', 'allow_swipe_high_risk', 'card_guidelines', 'reasons',
 ];
-const SETTING_FIELDS = ['quiet_start', 'quiet_end', 'language'];
+const SETTING_FIELDS = ['quiet_start', 'quiet_end', 'language', 'project_order'];
 
 function only(body, allowed) {
   const unknown = Object.keys(body).filter((key) => !allowed.includes(key));

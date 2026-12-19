@@ -59,6 +59,9 @@ const PROJECT_COLUMNS = {
   digest_offset: 'INTEGER NOT NULL DEFAULT 0',
   position: 'INTEGER NOT NULL DEFAULT 0',
 };
+// 画面上部のプロジェクト一覧の並び順。recent = 最近カードが追加されたプロジェクトが先頭
+const PROJECT_ORDERS = ['recent', 'manual', 'name'];
+const DEFAULT_PROJECT_ORDER = 'recent';
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 const MAX_PENDING_UPLOADS = 20;
@@ -276,7 +279,12 @@ export function createStore({ dataDir, undoSeconds = 5, allowHighRiskSwipe = fal
 
   function getSettings() {
     const saved = Object.fromEntries(system.prepare('SELECT key, value FROM settings').all().map((r) => [r.key, r.value]));
-    return { quiet_start: saved.quiet_start ?? '', quiet_end: saved.quiet_end ?? '', language: saved.language ?? '' };
+    return {
+      quiet_start: saved.quiet_start ?? '',
+      quiet_end: saved.quiet_end ?? '',
+      language: saved.language ?? '',
+      project_order: saved.project_order ?? DEFAULT_PROJECT_ORDER,
+    };
   }
 
   function updateSettings(input, { dryRun = false } = {}) {
@@ -295,6 +303,10 @@ export function createStore({ dataDir, undoSeconds = 5, allowHighRiskSwipe = fal
         fail('error.language', { allowed: Object.keys(LANGUAGES).join(' / ') });
       }
       next.language = input.language;
+    }
+    if (input.project_order !== undefined) {
+      if (!PROJECT_ORDERS.includes(input.project_order)) fail('error.projectOrder', { allowed: PROJECT_ORDERS.join(' / ') });
+      next.project_order = input.project_order;
     }
     if (dryRun) return { current: getSettings(), next };
     const before = language();

@@ -485,6 +485,19 @@ function queue() {
     || a.created_at.localeCompare(b.created_at));
 }
 
+// 画面上部の並び順。設定の一覧は常に手動の並び順のまま
+function orderedProjects() {
+  const order = state.settings.project_order;
+  if (order === 'manual') return state.projects;
+  if (order === 'name') return [...state.projects].sort((a, b) => a.name.localeCompare(b.name, state.lang));
+  const latest = new Map();
+  for (const c of state.cards) {
+    if (!latest.has(c.project) || c.created_at > latest.get(c.project)) latest.set(c.project, c.created_at);
+  }
+  // カードのないプロジェクトは最後に、手動の並び順で置く
+  return [...state.projects].sort((a, b) => (latest.get(b.slug) ?? '').localeCompare(latest.get(a.slug) ?? ''));
+}
+
 function projectFilters() {
   const open = activeCards().filter((c) => c.status === 'open');
   const item = (slug, label, count, color) => h('button', {
@@ -500,7 +513,7 @@ function projectFilters() {
   }, `${label} ${count}`);
   return h('div', { class: 'filters' },
     item(null, t('filter.all'), open.length),
-    state.projects.filter((p) => !p.paused).map((p) => item(p.slug, `${p.emoji} ${p.name}`, open.filter((c) => c.project === p.slug).length, p.color)),
+    orderedProjects().filter((p) => !p.paused).map((p) => item(p.slug, `${p.emoji} ${p.name}`, open.filter((c) => c.project === p.slug).length, p.color)),
   );
 }
 
@@ -716,13 +729,15 @@ function timeField(key, label, value, onsave) {
 const group = (title, ...content) => h('div', { class: 'group' }, h('h3', {}, title), content);
 
 function globalSettings() {
-  const { quiet_start: start, quiet_end: end, language } = state.settings;
+  const { quiet_start: start, quiet_end: end, language, project_order: order } = state.settings;
   const save = (patch) => saveSettings('/api/settings', patch);
   return h('div', { class: 'box' },
     group(t('settings.global'),
       choose('language', t('settings.language'), language,
         [['', t('settings.languageDefault', { name: LANGUAGES[state.server.default_language ?? state.lang] })], ...Object.entries(LANGUAGES)],
         (v) => save({ language: v })),
+      choose('project_order', t('settings.projectOrder'), order,
+        ['recent', 'manual', 'name'].map((v) => [v, t(`settings.order.${v}`)]), (v) => save({ project_order: v })),
       toggle('quiet', t('settings.quiet'), Boolean(start), (on) => save(on ? { quiet_start: '23:00', quiet_end: '07:00' } : { quiet_start: '', quiet_end: '' }),
         { note: t('settings.quietNote') }),
       start && [

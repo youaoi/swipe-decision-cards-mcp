@@ -212,7 +212,7 @@ As soon as you start swiping, the card is covered by a color with the label of t
 Change these on the Settings screen, or ask your agent to do it over MCP.
 
 - Per project: pause, order, name, icon, color, normal and urgent notifications, digest interval and minute of the hour, swipe approval of high-risk cards, writing guidelines, reason choices
-- Global: language, quiet hours, test notification
+- Global: language, project order (latest card first, manual, by name), quiet hours, test notification
 
 Swipe approval of high-risk cards cannot be changed without the `--allow-high-risk-swipe` startup option. With `--auth on` or `strict`, safety settings changed over MCP wait for your approval ([Log in with a passkey](#log-in-with-a-passkey)).
 

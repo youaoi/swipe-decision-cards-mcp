@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- The web UI has an icon: a favicon, an icon for "Add to Home Screen" (apple-touch-icon) and the web app manifest icons.
+- The projects at the top of the web UI are sorted by when a card was last added to them, newest first. Settings → "Project order" also offers manual (the order set in each project) and by name. The list in Settings stays in the manual order.
 ## 0.9.1
 
 - Publishing a GitHub release now also publishes to npm (Trusted Publishing). No functional changes.

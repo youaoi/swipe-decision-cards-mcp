@@ -317,6 +317,27 @@ test('画面からの設定変更は、許可した項目と同じオリジン�
   assert.equal((await call('get_settings')).settings.quiet_end, '07:00');
   assert.equal((await call('update_settings', { quiet_start: '', quiet_end: '' })).settings.quiet_start, '');
   assert.equal((await post('/api/notifications/test', {})).status, 400, '通知先がない');
+
+  assert.equal((await (await fetch(`${webBase}/api/state`)).json()).settings.project_order, 'recent', '既定は最近カードが追加された順');
+  assert.equal((await post('/api/settings', { project_order: 'oldest' })).status, 400);
+  assert.equal((await post('/api/settings', { project_order: 'manual' })).status, 200);
+  assert.equal((await call('get_settings')).settings.project_order, 'manual');
+});
+
+test('アイコンとホーム画面用の設定を配る', async (t) => {
+  const { webBase } = await setup(t);
+  const html = await (await fetch(`${webBase}/`)).text();
+  assert.match(html, /rel="icon"[^>]+href="\/icon\.svg"/);
+  assert.match(html, /rel="apple-touch-icon"[^>]+href="\/apple-touch-icon\.png"/);
+  const manifest = await (await fetch(`${webBase}/manifest.webmanifest`)).json();
+  assert.ok(manifest.icons.length >= 3);
+  for (const { src, type } of manifest.icons) {
+    const res = await fetch(`${webBase}${src}`);
+    assert.equal(res.status, 200, src);
+    assert.equal(res.headers.get('content-type'), type);
+    assert.equal((await res.arrayBuffer()).byteLength > 100, true);
+  }
+  assert.equal((await fetch(`${webBase}/icon.svg`)).headers.get('content-type'), 'image/svg+xml');
 });
 
 test('まとめ通知の分と、通知しない時間帯', () => {
