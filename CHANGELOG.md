@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.3
 
 - The empty deck has a refresh button. After a press it stays disabled for 5 seconds, so repeated taps do not reload again.
 
