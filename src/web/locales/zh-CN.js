@@ -51,6 +51,8 @@ export default {
   openDetails: '打开详情',
   empty: '没有待回答的卡片',
   loading: '加载中…',
+  refresh: '刷新',
+  refreshing: '刷新中…',
   heldCount: ({ count }) => `有 ${count} 张搁置（见列表）`,
 
   'filter.asker': '提问者',

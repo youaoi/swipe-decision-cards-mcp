@@ -165,6 +165,7 @@ nav svg { width: 20px; height: 20px; stroke-width: 2; }
 .rows small { display: block; font-size: 11px; color: var(--muted); }
 .dot { flex: none; display: grid; place-items: center; width: 40px; height: 40px; border: 2px solid var(--accent); border-radius: 50%; background: var(--accent-tint); }
 .empty { margin: auto; padding: 24px; text-align: center; color: var(--muted); }
+.empty .refresh { margin: 16px auto 0; }
 .stack .empty { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: center; }
 .settings { gap: 12px; padding: 0 16px 16px; }
 .settings > * { flex: none; }

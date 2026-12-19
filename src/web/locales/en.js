@@ -51,6 +51,8 @@ export default {
   openDetails: 'Open details',
   empty: 'No cards are waiting',
   loading: 'Loading…',
+  refresh: 'Refresh',
+  refreshing: 'Refreshing…',
   heldCount: ({ count }) => `${count} on hold (see List)`,
 
   'filter.asker': 'Asker',

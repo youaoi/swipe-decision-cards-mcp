@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- The empty deck has a refresh button. After a press it stays disabled for 5 seconds, so repeated taps do not reload again.
+
 ## 0.9.2
 
 - The web UI has an icon: a favicon, an icon for "Add to Home Screen" (apple-touch-icon) and the web app manifest icons.

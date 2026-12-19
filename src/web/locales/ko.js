@@ -51,6 +51,8 @@ export default {
   openDetails: '상세 열기',
   empty: '답변을 기다리는 카드가 없습니다',
   loading: '불러오는 중…',
+  refresh: '새로고침',
+  refreshing: '새로고침 중…',
   heldCount: ({ count }) => `보류 ${count}건 (목록)`,
 
   'filter.asker': '질문자',

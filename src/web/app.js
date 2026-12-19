@@ -31,6 +31,7 @@ const state = {
   choice: new Map(),
   pending: new Set(),
   clipped: new Set(),
+  refreshing: false,
   undo: [],
   dragging: false,
   sheet: null,
@@ -92,6 +93,7 @@ const ICONS = {
   alert: 'M12 3 2 20h20zM12 10v4M12 17h.01',
   clip: 'M21 11.5 12.5 20a5 5 0 0 1-7-7L14 4.5a3.5 3.5 0 0 1 5 5L10.5 18a2 2 0 0 1-3-3L15 7.5',
   file: 'M14 3H6v18h12V7zM14 3v4h4',
+  refresh: 'M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7',
   info: 'M12 11v6M12 7h.01M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20',
 };
 
@@ -231,6 +233,20 @@ async function refresh() {
   } catch (error) {
     if (!state.login) notify(t('loadFailed', { message: error.message }));
   }
+}
+
+// 回答待ちがないときの更新ボタン。押した後は一定時間、押せなくする（連打でサーバーに負荷をかけない）
+const REFRESH_COOLDOWN_MS = 5000;
+async function manualRefresh() {
+  if (state.refreshing) return;
+  state.refreshing = true;
+  render();
+  const started = Date.now();
+  await refresh();
+  setTimeout(() => {
+    state.refreshing = false;
+    render();
+  }, Math.max(0, REFRESH_COOLDOWN_MS - (Date.now() - started)));
 }
 
 function replaceCard(card) {
@@ -618,7 +634,9 @@ function deckView() {
       list.length > 1 && h('div', { class: 'card under', 'aria-hidden': 'true' }),
       card ? cardFace(card, page) : h('div', { class: 'empty' },
         h('p', {}, t(state.loaded ? 'empty' : 'loading')),
-        held > 0 && h('p', {}, t('heldCount', { count: held })))),
+        held > 0 && h('p', {}, t('heldCount', { count: held })),
+        state.loaded && h('button', { class: 'button refresh', 'data-key': 'refresh', disabled: state.refreshing, onclick: manualRefresh },
+          icon('refresh', 'inline'), t(state.refreshing ? 'refreshing' : 'refresh')))),
     h('div', { class: 'actions deck-actions' },
       roundButton('undo', 'undo', t('undo'), () => undo(), { 'data-undo': true, disabled: !latestUndo() }),
       roundButton('reject', 'cross', card?.no_label ?? t('decision.reject'), () => act(card, 'reject', 'button'), { disabled: !card }),
@@ -1064,7 +1082,7 @@ function renderKey() {
   }
   return JSON.stringify([
     common, state.view, state.lang, state.project, state.asker, state.complexity, state.listTab, state.page, [...state.choice],
-    [...state.pending], state.loaded, state.projects, state.cards.map((c) => [c.id, c.rev, c.status, c.verdict?.response_id]),
+    [...state.pending], state.loaded, state.refreshing, state.projects, state.cards.map((c) => [c.id, c.rev, c.status, c.verdict?.response_id]),
   ]);
 }
 

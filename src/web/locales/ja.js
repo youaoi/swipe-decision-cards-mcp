@@ -52,6 +52,8 @@ export default {
   openDetails: '詳細を開く',
   empty: '回答待ちのカードはありません',
   loading: '読み込み中…',
+  refresh: '更新',
+  refreshing: '更新中…',
   heldCount: ({ count }) => `保留が ${count} 件あります（一覧）`,
 
   'filter.asker': '質問者',
