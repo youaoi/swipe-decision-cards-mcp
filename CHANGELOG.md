@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.10.1
+
+- Fixed the refresh icon's arrowhead alignment and added a spinning icon and smooth width transition while refreshing.
+- Clarified the list view heading as "Card list" across all 4 languages (the bottom tab stays short).
+- Added smooth animations across the web UI: under-card lift while swiping, project panel expand/collapse in Settings, subtle press feedback and color transitions on buttons and filters, and directional slide when paging card attachments (respecting `prefers-reduced-motion`).
+
 ## 0.10.0
 
 - Web Push: a device that added the web UI to the Home Screen can receive notifications directly, independent of `CARDS_NTFY_URL`. Each device chooses how to receive `normal` cards (one by one, in a digest, or not at all); `urgent` cards always arrive. Only the title is sent.
