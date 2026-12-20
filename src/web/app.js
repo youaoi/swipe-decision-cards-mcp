@@ -32,6 +32,7 @@ const state = {
   pending: new Set(),
   clipped: new Set(),
   refreshing: false,
+  refreshStarted: 0,
   push: [], // サーバーに登録されている購読（id・端末名・通常カードの受け方）
   pushId: null, // この端末の購読の id
   undo: [],
@@ -241,16 +242,37 @@ async function refresh() {
 
 // 回答待ちがないときの更新ボタン。押した後は一定時間、押せなくする（連打でサーバーに負荷をかけない）
 const REFRESH_COOLDOWN_MS = 5000;
+const SPIN_MS = 850;
+
+// 更新ボタンの状態を DOM 作り直しなしで差し替え、幅の変化とアイコン回転を滑らかに保つ
+function syncRefreshButton(animate = false) {
+  const button = document.querySelector('[data-key="refresh"]');
+  if (!button) return;
+  const before = animate && !reducedMotion() ? button.offsetWidth : 0;
+  button.disabled = state.refreshing;
+  button.classList.toggle('spinning', state.refreshing);
+  const svg = button.querySelector('svg');
+  if (svg) svg.style.animationDelay = state.refreshing ? `${-((Date.now() - state.refreshStarted) % SPIN_MS)}ms` : '';
+  const label = button.querySelector('span');
+  if (label) label.textContent = t(state.refreshing ? 'refreshing' : 'refresh');
+  if (!before) return;
+  const after = button.offsetWidth;
+  if (before === after) return;
+  button.getAnimations().forEach((a) => a.cancel());
+  button.animate([{ width: `${before}px` }, { width: `${after}px` }], { duration: 220, easing: EASE });
+}
+
 async function manualRefresh() {
   if (state.refreshing) return;
   state.refreshing = true;
-  render();
-  const started = Date.now();
+  state.refreshStarted = Date.now();
+  syncRefreshButton(true);
   await refresh();
   setTimeout(() => {
     state.refreshing = false;
-    render();
-  }, Math.max(0, REFRESH_COOLDOWN_MS - (Date.now() - started)));
+    state.refreshStarted = 0;
+    syncRefreshButton(true);
+  }, Math.max(0, REFRESH_COOLDOWN_MS - (Date.now() - state.refreshStarted)));
 }
 
 // ---- アプリのバッジとプッシュ通知 ----
@@ -759,8 +781,16 @@ function deckView() {
       card ? cardFace(card, page) : h('div', { class: 'empty' },
         h('p', {}, t(state.loaded ? 'empty' : 'loading')),
         held > 0 && h('p', {}, t('heldCount', { count: held })),
-        state.loaded && h('button', { class: 'button refresh', 'data-key': 'refresh', disabled: state.refreshing, onclick: manualRefresh },
-          icon('refresh', 'inline'), t(state.refreshing ? 'refreshing' : 'refresh')))),
+        state.loaded && (() => {
+          const svg = icon('refresh', 'inline');
+          if (state.refreshing) svg.style.animationDelay = `${-((Date.now() - state.refreshStarted) % SPIN_MS)}ms`;
+          return h('button', {
+            class: `button refresh${state.refreshing ? ' spinning' : ''}`,
+            'data-key': 'refresh',
+            disabled: state.refreshing,
+            onclick: manualRefresh,
+          }, svg, h('span', {}, t(state.refreshing ? 'refreshing' : 'refresh')));
+        })())),
     h('div', { class: 'actions deck-actions' },
       roundButton('undo', 'undo', t('undo'), () => undo(), { 'data-undo': true, disabled: !latestUndo() }),
       roundButton('reject', 'cross', card?.no_label ?? t('decision.reject'), () => act(card, 'reject', 'button'), { disabled: !card }),
@@ -969,47 +999,84 @@ function projectPanel(p, index) {
     onchange: () => { custom.blur(); if (custom.value.trim()) set({ emoji: custom.value }); else custom.value = p.emoji; },
   });
   custom.value = p.emoji;
-  return h('details', {
-    class: 'project', accent: p.color, open: state.open.has(p.slug),
-    ontoggle: (event) => { event.target.open ? state.open.add(p.slug) : state.open.delete(p.slug); },
-  },
-  h('summary', { 'data-key': `${p.slug}.summary` },
+  const body = h('div', { class: 'project-body' },
+    group(t('project.visibility'),
+      toggle(`${p.slug}.paused`, t('project.pause'), p.paused, (on) => set({ paused: on }), { note: t('project.pauseNote') }),
+      h('div', { class: 'field row' },
+        h('span', {}, t('project.order')),
+        h('span', { class: 'buttons' },
+          h('button', { class: 'button', 'data-key': `${p.slug}.up`, disabled: index === 0, onclick: () => set({ position: index }) }, icon('up', 'inline'), t('project.up')),
+          h('button', { class: 'button', 'data-key': `${p.slug}.down`, disabled: index === state.projects.length - 1, onclick: () => set({ position: index + 2 }) }, icon('down', 'inline'), t('project.down'))))),
+    group(t('project.look'),
+      h('label', { class: 'field' }, h('span', {}, t('project.name')), name),
+      h('div', { class: 'field' }, h('span', {}, t('project.icon')),
+        h('div', { class: 'swatches' }, EMOJIS.map((e) => h('button', {
+          class: 'emoji', 'data-key': `${p.slug}.emoji.${e}`, 'aria-pressed': String(e === p.emoji), 'aria-label': t('project.iconOption', { emoji: e }), onclick: () => set({ emoji: e }),
+        }, e)))),
+      h('label', { class: 'field row' }, h('span', {}, t('project.iconCustom')), custom),
+      h('div', { class: 'field' }, h('span', {}, t('project.color')),
+        h('div', { class: 'swatches' }, colors.map((c) => h('button', {
+          class: 'color', accent: c, 'data-key': `${p.slug}.color.${c}`, 'aria-pressed': String(c === p.color), 'aria-label': t('project.colorOption', { color: c }), onclick: () => set({ color: c }),
+        }))))),
+    group(t('project.notifications'),
+      toggle(`${p.slug}.normal`, t('project.notifyNormal'), p.notify_normal, (on) => set({ notify_normal: on })),
+      toggle(`${p.slug}.urgent`, t('project.notifyUrgent'), p.notify_urgent, (on) => set({ notify_urgent: on })),
+      choose(`${p.slug}.interval`, t('project.interval'), p.digest_minutes,
+        [...new Set([...INTERVALS, p.digest_minutes])].sort((x, y) => x - y).map((m) => [m, intervalText(m)]), (v) => set({ digest_minutes: v })),
+      choose(`${p.slug}.offset`, t('project.offset'), p.digest_offset, offsets.map((m) => [m, t('project.minute', { n: m })]), (v) => set({ digest_offset: v })),
+      h('small', {}, t('project.times', { times }))),
+    group(t('project.safety'),
+      toggle(`${p.slug}.risk`, t('project.risk'), p.allow_swipe_high_risk, (on) => set({ allow_swipe_high_risk: on }), {
+        disabled: !state.server.high_risk_swipe_available,
+        note: t(state.server.high_risk_swipe_available ? 'project.riskOff' : 'project.riskUnavailable'),
+      })),
+    instructionForm(p));
+  const summary = h('summary', { 'data-key': `${p.slug}.summary` },
     h('span', { class: 'swatch' }),
     h('span', { class: 'title' }, `${p.emoji} ${p.name}`),
     p.paused && h('span', { class: 'chip warn' }, t('project.paused')),
     !p.paused && !(p.notify_normal && p.notify_urgent) && h('span', { class: 'chip' }, t(!p.notify_normal && !p.notify_urgent ? 'project.muted' : 'project.partlyMuted')),
-    icon('down', 'chevron')),
-  group(t('project.visibility'),
-    toggle(`${p.slug}.paused`, t('project.pause'), p.paused, (on) => set({ paused: on }), { note: t('project.pauseNote') }),
-    h('div', { class: 'field row' },
-      h('span', {}, t('project.order')),
-      h('span', { class: 'buttons' },
-        h('button', { class: 'button', 'data-key': `${p.slug}.up`, disabled: index === 0, onclick: () => set({ position: index }) }, icon('up', 'inline'), t('project.up')),
-        h('button', { class: 'button', 'data-key': `${p.slug}.down`, disabled: index === state.projects.length - 1, onclick: () => set({ position: index + 2 }) }, icon('down', 'inline'), t('project.down'))))),
-  group(t('project.look'),
-    h('label', { class: 'field' }, h('span', {}, t('project.name')), name),
-    h('div', { class: 'field' }, h('span', {}, t('project.icon')),
-      h('div', { class: 'swatches' }, EMOJIS.map((e) => h('button', {
-        class: 'emoji', 'data-key': `${p.slug}.emoji.${e}`, 'aria-pressed': String(e === p.emoji), 'aria-label': t('project.iconOption', { emoji: e }), onclick: () => set({ emoji: e }),
-      }, e)))),
-    h('label', { class: 'field row' }, h('span', {}, t('project.iconCustom')), custom),
-    h('div', { class: 'field' }, h('span', {}, t('project.color')),
-      h('div', { class: 'swatches' }, colors.map((c) => h('button', {
-        class: 'color', accent: c, 'data-key': `${p.slug}.color.${c}`, 'aria-pressed': String(c === p.color), 'aria-label': t('project.colorOption', { color: c }), onclick: () => set({ color: c }),
-      }))))),
-  group(t('project.notifications'),
-    toggle(`${p.slug}.normal`, t('project.notifyNormal'), p.notify_normal, (on) => set({ notify_normal: on })),
-    toggle(`${p.slug}.urgent`, t('project.notifyUrgent'), p.notify_urgent, (on) => set({ notify_urgent: on })),
-    choose(`${p.slug}.interval`, t('project.interval'), p.digest_minutes,
-      [...new Set([...INTERVALS, p.digest_minutes])].sort((x, y) => x - y).map((m) => [m, intervalText(m)]), (v) => set({ digest_minutes: v })),
-    choose(`${p.slug}.offset`, t('project.offset'), p.digest_offset, offsets.map((m) => [m, t('project.minute', { n: m })]), (v) => set({ digest_offset: v })),
-    h('small', {}, t('project.times', { times }))),
-  group(t('project.safety'),
-    toggle(`${p.slug}.risk`, t('project.risk'), p.allow_swipe_high_risk, (on) => set({ allow_swipe_high_risk: on }), {
-      disabled: !state.server.high_risk_swipe_available,
-      note: t(state.server.high_risk_swipe_available ? 'project.riskOff' : 'project.riskUnavailable'),
-    })),
-  instructionForm(p));
+    icon('down', 'chevron'));
+  const details = h('details', { class: 'project', accent: p.color, open: state.open.has(p.slug) }, summary, body);
+  // プロジェクトの開閉を高さ＋フェードで滑らかに動かす
+  let anim = null;
+  summary.addEventListener('click', (event) => {
+    event.preventDefault();
+    const opening = !details.open || details.classList.contains('closing');
+    anim?.cancel();
+    details.classList.remove('closing');
+    if (reducedMotion()) {
+      details.open = opening;
+      opening ? state.open.add(p.slug) : state.open.delete(p.slug);
+      return;
+    }
+    if (opening) {
+      details.open = true;
+      state.open.add(p.slug);
+      const target = body.scrollHeight;
+      body.style.overflow = 'hidden';
+      anim = body.animate([{ height: '0px', opacity: 0 }, { height: `${target}px`, opacity: 1 }], { duration: 240, easing: EASE });
+      anim.onfinish = () => { body.style.overflow = ''; anim = null; };
+      anim.oncancel = () => { body.style.overflow = ''; };
+    } else {
+      const start = body.scrollHeight;
+      details.classList.add('closing');
+      state.open.delete(p.slug);
+      body.style.overflow = 'hidden';
+      anim = body.animate([{ height: `${start}px`, opacity: 1 }, { height: '0px', opacity: 0 }], { duration: 200, easing: EASE });
+      anim.onfinish = () => {
+        details.open = false;
+        details.classList.remove('closing');
+        body.style.overflow = '';
+        anim = null;
+      };
+      anim.oncancel = () => {
+        details.classList.remove('closing');
+        body.style.overflow = '';
+      };
+    }
+  });
+  return details;
 }
 
 async function deviceAction(url, confirm, after, body = {}) {
@@ -1207,11 +1274,11 @@ function renderKey() {
   }
   return JSON.stringify([
     common, state.view, state.lang, state.project, state.asker, state.complexity, state.listTab, state.page, [...state.choice],
-    [...state.pending], state.loaded, state.refreshing, state.projects, state.cards.map((c) => [c.id, c.rev, c.status, c.verdict?.response_id]),
+    [...state.pending], state.loaded, state.projects, state.cards.map((c) => [c.id, c.rev, c.status, c.verdict?.response_id]),
   ]);
 }
 
-let shown = { view: null, topId: null };
+let shown = { view: null, topId: null, page: 0 };
 
 // 設定画面は、入力中と押している間は作り直さない（入力やタップが失われるため）
 const editing = () => state.view === 'settings' && shown.view === 'settings'
@@ -1250,11 +1317,15 @@ function render() {
   if (hint && state.clipped.has(state.topId)) hint.textContent = t('stamp.lockedHint');
   renderNav();
   // 切り替わったときだけ動かす（選択肢の操作や定期読み込みでは動かさない）
+  const currentPage = state.topId && state.page.id === state.topId ? state.page.n : 0;
   if (shown.view && shown.view !== state.view) enter(main, { opacity: 0, transform: 'translateY(8px)' }, 180);
   else if (state.view === 'deck' && shown.topId && shown.topId !== state.topId) {
-    enter(main.querySelector('.card.top'), { opacity: .4, transform: 'translateY(8px) scale(.97)' });
+    enter(main.querySelector('.card.top'), { opacity: .85, transform: 'translateY(4px) scale(.985)' }, 160);
+  } else if (state.view === 'deck' && shown.topId && shown.topId === state.topId && shown.page !== currentPage) {
+    const dir = currentPage > shown.page ? 1 : -1;
+    enter(main.querySelector('.card.top .card-body'), { opacity: .25, transform: `translateX(${dir * 16}px)` }, 180);
   }
-  shown = { view: state.view, topId: state.topId };
+  shown = { view: state.view, topId: state.topId, page: currentPage };
 }
 
 // ---- 詳細シート ----
@@ -1285,24 +1356,39 @@ function answerPanel(card, sheet) {
   const send = h('button', { class: 'send' });
 
   const panel = h('div', { class: 'panel' }, decisions, reasons, note, send);
+  // ボタンを毎回作り直さず属性だけ変えることで、色の変化を滑らかにする
+  const choiceButtons = [['reject', 'cross'], ['other', 'up'], ['approve', 'check']].map(([key, iconName]) => {
+    const item = roundButton(key, iconName, t(`decision.${key}`), () => {
+      if (sheet.decision === key) return;
+      sheet.decision = key;
+      sheet.reason = null;
+      update();
+    });
+    return { key, item, button: item.querySelector('button') };
+  });
+  decisions.append(...choiceButtons.map((c) => c.item));
+  let shownDecision = null;
   const update = () => {
     panel.dataset.decision = sheet.decision; // 理由と送信ボタンを、選んでいる回答の色にする
-    decisions.replaceChildren(...[['reject', 'cross'], ['other', 'up'], ['approve', 'check']].map(([key, iconName]) =>
-      roundButton(`${key} ${sheet.decision === key ? 'selected' : ''}`, iconName, t(`decision.${key}`), () => {
-        sheet.decision = key;
-        sheet.reason = null;
-        update();
-      }, { 'aria-pressed': String(sheet.decision === key) })));
-    const candidates = [...project.reasons[sheet.decision], ...card.extra_reasons[sheet.decision]];
-    reasons.replaceChildren(...candidates.map((reason) => h('button', {
-      class: 'option',
-      role: 'radio',
-      'aria-checked': String(sheet.reason === reason),
-      onclick: () => {
-        sheet.reason = sheet.reason === reason ? null : reason;
-        update();
-      },
-    }, reason)));
+    for (const { key, item, button } of choiceButtons) {
+      const on = sheet.decision === key;
+      item.classList.toggle('selected', on);
+      button.setAttribute('aria-pressed', String(on));
+    }
+    if (shownDecision !== sheet.decision) {
+      shownDecision = sheet.decision;
+      const candidates = [...project.reasons[sheet.decision], ...card.extra_reasons[sheet.decision]];
+      reasons.replaceChildren(...candidates.map((reason) => h('button', {
+        class: 'option',
+        role: 'radio',
+        'aria-checked': String(sheet.reason === reason),
+        onclick: () => {
+          sheet.reason = sheet.reason === reason ? null : reason;
+          for (const el of reasons.children) el.setAttribute('aria-checked', String(el.textContent === sheet.reason));
+          updateSend();
+        },
+      }, reason)));
+    }
     updateSend();
   };
   const updateSend = () => {

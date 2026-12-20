@@ -19,10 +19,17 @@ function paintStamp(stamp, ratio) {
   stamp.style.setProperty('--p', String(Math.min(ratio, 1)));
 }
 
+// 背面に控えている次カードを、スワイプの進み具合に合わせてせり上げる
+function liftUnder(card, ratio) {
+  const under = card.parentElement?.querySelector('.card.under');
+  if (under) under.style.setProperty('--p', String(Math.max(0, Math.min(ratio, 1))));
+}
+
 export function settle(card) {
   card.classList.remove('dragging', 'playing', 'armed-right', 'armed-left', 'armed-up');
   card.style.transform = '';
   shiftStamp(card, 0, 0);
+  liftUnder(card, 0);
   for (const stamp of card.querySelectorAll('.stamp')) paintStamp(stamp, 0);
 }
 
@@ -40,6 +47,7 @@ export async function playSwipe(card, direction, { lead = false } = {}) {
     await wait(280);
   }
   if (direction !== 'up') {
+    liftUnder(card, 1);
     card.style.transform = '';
     card.classList.add(`out-${direction}`);
     await wait(220);
@@ -85,6 +93,7 @@ export function attachSwipe(card, { stamps, onSwipe, onTap, onDragChange }) {
     paintStamp(stamps.right, !up && dx > 0 ? dx / limitX : 0);
     paintStamp(stamps.left, !up && dx < 0 ? -dx / limitX : 0);
     paintStamp(stamps.up, up ? -dy / limitY : 0);
+    liftUnder(card, up ? 0 : Math.abs(dx) / limitX);
     shiftStamp(card, up ? 0 : dx, up ? dy : 0);
     card.classList.toggle('armed-right', !up && dx >= limitX);
     card.classList.toggle('armed-left', !up && dx <= -limitX);
