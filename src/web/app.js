@@ -32,6 +32,8 @@ const state = {
   pending: new Set(),
   clipped: new Set(),
   refreshing: false,
+  push: [], // サーバーに登録されている購読（id・端末名・通常カードの受け方）
+  pushId: null, // この端末の購読の id
   undo: [],
   dragging: false,
   sheet: null,
@@ -214,6 +216,7 @@ async function refresh() {
     state.projects = data.projects;
     state.cards = data.cards;
     state.settings = data.settings;
+    state.push = data.push ?? [];
     state.server = data.server;
     state.requests = data.requests ?? [];
     // 新しい端末が登録されたら、追加の手順は閉じる
@@ -229,6 +232,7 @@ async function refresh() {
     // 開いている詳細シートも、新しい言語で作り直す
     if (switched && state.sheet?.cardId) openSheet(state.sheet.cardId, state.sheet.decision, state.sheet.note);
     if (state.sheet?.requests && state.sheet.requests !== requestKey()) openRequests();
+    updateBadge();
     render();
   } catch (error) {
     if (!state.login) notify(t('loadFailed', { message: error.message }));
@@ -249,8 +253,127 @@ async function manualRefresh() {
   }, Math.max(0, REFRESH_COOLDOWN_MS - (Date.now() - started)));
 }
 
+// ---- アプリのバッジとプッシュ通知 ----
+
+// ホーム画面のアイコンに、回答待ちの枚数を出す
+function updateBadge() {
+  if (!('setAppBadge' in navigator)) return;
+  const count = activeCards().filter((c) => c.status === 'open').length;
+  (count > 0 ? navigator.setAppBadge(count) : navigator.clearAppBadge()).catch(() => {});
+}
+
+const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+const standalone = () => navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+const isApple = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
+async function sha256Hex(text) {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+const urlBase64ToBytes = (value) => {
+  const raw = atob(value.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(value.length / 4) * 4, '='));
+  return Uint8Array.from(raw, (c) => c.charCodeAt(0));
+};
+
+async function syncPushState() {
+  try {
+    const subscription = await (await navigator.serviceWorker.ready).pushManager.getSubscription();
+    state.pushId = subscription ? await sha256Hex(subscription.endpoint) : null;
+  } catch {
+    state.pushId = null;
+  }
+  render();
+}
+
+let pushBusy = false;
+
+async function enablePush() {
+  if (pushBusy) return;
+  pushBusy = true;
+  try {
+    try {
+      if (await Notification.requestPermission() !== 'granted') {
+        notify(t('push.denied'));
+        return;
+      }
+      await navigator.serviceWorker.register('/sw.js');
+      const registration = await navigator.serviceWorker.ready;
+      const subscribe = () => registration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToBytes(state.server.push_public_key),
+      });
+      let subscription;
+      try {
+        subscription = await subscribe();
+      } catch (error) {
+        // リセットなどでサーバーの鍵が替わったときは、古い購読を外して取り直す
+        if (error.name !== 'InvalidStateError') throw error;
+        await (await registration.pushManager.getSubscription())?.unsubscribe();
+        subscription = await subscribe();
+      }
+      await api('/api/push/subscribe', { subscription: subscription.toJSON(), normal_mode: 'digest' });
+      notify(t('push.enabled'));
+    } catch (error) {
+      notify(t('push.failed', { message: error.message }));
+    }
+    await syncPushState();
+    await refresh();
+  } finally {
+    pushBusy = false;
+  }
+}
+
+async function disablePush() {
+  if (pushBusy) return;
+  pushBusy = true;
+  try {
+    try {
+      const subscription = await (await navigator.serviceWorker.ready).pushManager.getSubscription();
+      if (state.pushId) await api('/api/push/unsubscribe', { id: state.pushId });
+      await subscription?.unsubscribe();
+    } catch (error) {
+      notify(error.message);
+    }
+    await syncPushState();
+    await refresh();
+  } finally {
+    pushBusy = false;
+  }
+}
+
+async function pushRequest(url, body, done) {
+  try {
+    await api(url, body);
+    if (done) notify(done);
+  } catch (error) {
+    notify(error.message);
+  }
+  return refresh();
+}
+
+function pushSettings() {
+  const mine = state.push.find((p) => p.id === state.pushId);
+  const body = [];
+  if (!pushSupported() || (isApple() && !standalone())) {
+    body.push(h('small', {}, t(pushSupported() ? 'push.needHome' : 'push.unsupported')));
+  } else if (!mine) {
+    body.push(h('div', { class: 'field' }, h('button', { class: 'button wide', 'data-key': 'push-enable', onclick: enablePush }, t('push.enable'))));
+  } else {
+    body.push(
+      choose('push-mode', t('push.mode'), mine.normal_mode, ['each', 'digest', 'off'].map((v) => [v, t(`push.mode.${v}`)]),
+        (v) => pushRequest('/api/push/settings', { id: mine.id, normal_mode: v })),
+      h('div', { class: 'field' }, h('div', { class: 'row' },
+        h('button', { class: 'button', 'data-key': 'push-test', onclick: () => pushRequest('/api/push/test', { id: mine.id }, t('push.testSent')) }, t('push.test')),
+        h('button', { class: 'button', 'data-key': 'push-disable', onclick: disablePush }, t('push.disable')))),
+    );
+  }
+  return group(t('settings.push'), body, h('small', {}, t('push.note')));
+}
+
 function replaceCard(card) {
   state.cards = state.cards.map((c) => (c.id === card.id ? { ...card, attachments: c.attachments } : c));
+  updateBadge();
 }
 
 // ---- ログイン ----
@@ -268,7 +391,7 @@ function requireLogin({ registered, language }) {
     return;
   }
   localStorage.removeItem(TOKEN);
-  Object.assign(state, { loaded: false, cards: [], projects: [], requests: [], devices: [], notices: [], nonce: null, code: null, rendered: '' });
+  Object.assign(state, { loaded: false, cards: [], projects: [], push: [], requests: [], devices: [], notices: [], nonce: null, code: null, rendered: '' });
   closeSheet();
   render();
   void prepareLogin();
@@ -294,6 +417,7 @@ async function signedIn(token) {
 async function logIn() {
   try {
     if (!loginOptions) await prepareLogin();
+    if (!loginOptions) throw new Error(t('auth.retry'));
     const { challenge } = loginOptions;
     loginOptions = null;
     const response = await getPasskey(challenge);
@@ -1046,6 +1170,7 @@ function settingsView() {
   return [
     h('p', { class: 'hint' }, t('settings.hint')),
     state.server.auth !== 'off' && deviceSettings(),
+    h('div', { class: 'box' }, pushSettings()),
     globalSettings(),
     h('div', { class: 'box' }, h('small', {}, t('settings.fixedRuleTitle')), h('p', {}, t('settings.fixedRule'))),
     state.projects.map(projectPanel),
@@ -1078,7 +1203,7 @@ function fitCard(body) {
 function renderKey() {
   const common = [state.login, state.linkedCode, state.notices.map((n) => n.id), state.requests.map((r) => r.id)];
   if (state.view === 'settings') {
-    return JSON.stringify([common, state.view, state.loaded, state.lang, state.projects, state.settings, state.server, state.devices, state.code, codeActive()]);
+    return JSON.stringify([common, state.view, state.loaded, state.lang, state.projects, state.settings, state.server, state.devices, state.code, codeActive(), state.push, state.pushId]);
   }
   return JSON.stringify([
     common, state.view, state.lang, state.project, state.asker, state.complexity, state.listTab, state.page, [...state.choice],
@@ -1345,6 +1470,42 @@ setInterval(() => { if (!document.hidden) refresh(); }, 15_000);
 window.addEventListener('resize', () => { if (state.view === 'deck' && !state.login) { state.rendered = ''; render(); } });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
 setLanguage(matchLanguage(navigator.language) ?? 'en');
+if ('serviceWorker' in navigator) {
+  // サーバーの更新で新しいサービスワーカーに替わったら、画面を読み込み直す（古い画面と新しいファイルが混ざらないように）。
+  // 操作中は待って、落ち着いたときに読み込み直す
+  const hadController = Boolean(navigator.serviceWorker.controller);
+  let updated = false;
+  const busy = () => state.sheet || state.dragging || state.pressing || state.login
+    || state.drafts.size || state.undo.length || codeActive() || editing();
+  const applyUpdate = () => {
+    if (updated && !busy()) location.reload();
+  };
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController) return;
+    updated = true;
+    applyUpdate();
+  });
+  setInterval(applyUpdate, 5000);
+  // 通知をタップしたとき、開いている画面でそのカードを開く
+  navigator.serviceWorker.addEventListener('message', async (event) => {
+    if (event.data?.type !== 'open') return;
+    const hash = event.data.hash || '';
+    if (!hash) {
+      state.view = 'deck';
+      state.project = null;
+      closeSheet();
+      if (location.hash) history.replaceState(null, '', location.pathname + location.search);
+      await refresh();
+      render();
+    } else if (location.hash === hash) {
+      await refresh();
+      openLinkedCard();
+    } else {
+      location.hash = hash;
+    }
+  });
+  navigator.serviceWorker.register('/sw.js').then(syncPushState).catch(() => {});
+}
 takeLinkedCode();
 render();
 refresh();

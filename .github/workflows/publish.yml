@@ -20,7 +20,7 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
-      - run: npm ci
+      - run: npm ci --ignore-scripts
       - run: npm test
 
   # Kept apart from the tests so that no dependency code runs with the OIDC permission.

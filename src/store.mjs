@@ -30,7 +30,11 @@ CREATE TABLE IF NOT EXISTS uploads(
   mime TEXT NOT NULL, kind TEXT NOT NULL, size INTEGER, expires_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS outbox(
   id INTEGER PRIMARY KEY, card_id TEXT NOT NULL, rev INTEGER NOT NULL,
-  due_at INTEGER NOT NULL, sent_at INTEGER, error TEXT, attempts INTEGER NOT NULL DEFAULT 0);
+  due_at INTEGER NOT NULL, sent_at INTEGER, error TEXT, attempts INTEGER NOT NULL DEFAULT 0,
+  channel TEXT NOT NULL DEFAULT 'ntfy');
+CREATE TABLE IF NOT EXISTS push_subscriptions(
+  id TEXT PRIMARY KEY, endpoint TEXT NOT NULL, p256dh TEXT NOT NULL, auth TEXT NOT NULL,
+  credential_id TEXT NOT NULL, name TEXT NOT NULL, normal_mode TEXT NOT NULL DEFAULT 'digest', created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS notices(
   id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, params TEXT NOT NULL, at TEXT NOT NULL,
   due_at INTEGER NOT NULL, sent_at INTEGER, error TEXT, attempts INTEGER NOT NULL DEFAULT 0);
@@ -49,7 +53,14 @@ CREATE TABLE IF NOT EXISTS messages(
 CREATE TABLE IF NOT EXISTS attachments(
   id TEXT PRIMARY KEY, card_id TEXT NOT NULL, name TEXT NOT NULL, mime TEXT NOT NULL,
   kind TEXT NOT NULL, size INTEGER NOT NULL, caption TEXT NOT NULL, position INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS responses_card ON responses(card_id);
+CREATE INDEX IF NOT EXISTS messages_card ON messages(card_id);
+CREATE INDEX IF NOT EXISTS attachments_card ON attachments(card_id);
 `;
+
+// Web Push の通常カードの受け方。each = 1枚ずつ、digest = まとめて、off = 受けない
+export const PUSH_MODES = ['each', 'digest', 'off'];
+const MAX_PUSH_SUBSCRIPTIONS = 20;
 
 // 0.4.0 で足した列。古いデータには起動時に追加する
 const PROJECT_COLUMNS = {
@@ -211,6 +222,11 @@ export function createStore({ dataDir, undoSeconds = 5, allowHighRiskSwipe = fal
   if (system.prepare('PRAGMA table_info(projects)').all().some((c) => c.name === 'digest_hours')) {
     system.exec('ALTER TABLE projects DROP COLUMN digest_hours; ALTER TABLE projects ADD COLUMN digest_minutes INTEGER NOT NULL DEFAULT 30');
   }
+  // 0.10.0 で、通知の待ち行列に送り先（ntfy か Web Push の購読）を足した
+  if (!system.prepare('PRAGMA table_info(outbox)').all().some((c) => c.name === 'channel')) {
+    system.exec("ALTER TABLE outbox ADD COLUMN channel TEXT NOT NULL DEFAULT 'ntfy'");
+  }
+  system.exec('CREATE INDEX IF NOT EXISTS outbox_pending ON outbox(channel, sent_at, due_at); CREATE INDEX IF NOT EXISTS notices_pending ON notices(sent_at, due_at)');
   const columns = system.prepare('PRAGMA table_info(projects)').all().map((c) => c.name);
   for (const [name, type] of Object.entries(PROJECT_COLUMNS)) {
     if (columns.includes(name)) continue;
@@ -635,12 +651,17 @@ export function createStore({ dataDir, undoSeconds = 5, allowHighRiskSwipe = fal
 
   // ---- 通知の待ち行列 ----
 
-  const enqueue = (cardId, rev, dueAt) =>
-    system.prepare('INSERT INTO outbox(card_id, rev, due_at) VALUES(?,?,?)').run(cardId, rev, dueAt);
+  // 同じカード・版・送り先の未送信分が既にあれば、重ねて入れない
+  function enqueue(cardId, rev, dueAt, channel = 'ntfy') {
+    const queued = system.prepare('SELECT 1 FROM outbox WHERE card_id = ? AND rev = ? AND channel = ? AND sent_at IS NULL')
+      .get(cardId, rev, channel);
+    if (queued) return;
+    system.prepare('INSERT INTO outbox(card_id, rev, due_at, channel) VALUES(?,?,?,?)').run(cardId, rev, dueAt, channel);
+  }
   const pendingNotifications = () => system.prepare('SELECT * FROM outbox WHERE sent_at IS NULL').all();
   const postpone = (id, dueAt) => system.prepare('UPDATE outbox SET due_at = ? WHERE id = ?').run(dueAt, id);
-  const dueNotifications = () =>
-    system.prepare('SELECT * FROM outbox WHERE sent_at IS NULL AND due_at <= ? ORDER BY id').all(now());
+  const dueNotifications = (channel = 'ntfy') =>
+    system.prepare('SELECT * FROM outbox WHERE sent_at IS NULL AND due_at <= ? AND channel = ? ORDER BY id').all(now(), channel);
   const markNotified = (id, error = null) =>
     system.prepare('UPDATE outbox SET sent_at = ?, error = ? WHERE id = ?').run(now(), error, id);
 
@@ -650,6 +671,53 @@ export function createStore({ dataDir, undoSeconds = 5, allowHighRiskSwipe = fal
     if (attempts >= 4) return markNotified(id, error);
     return system.prepare('UPDATE outbox SET attempts = ?, due_at = ?, error = ? WHERE id = ?')
       .run(attempts + 1, now() + 60_000 * 2 ** attempts, error, id);
+  }
+
+  // ---- Web Push ----
+
+  // 鍵や秘密は、初回に作って settings に保存する
+  function secret(key, make) {
+    const saved = system.prepare('SELECT value FROM settings WHERE key = ?').get(key)?.value;
+    if (saved) return saved;
+    const value = make();
+    system.prepare('INSERT OR IGNORE INTO settings(key, value) VALUES(?,?)').run(key, value);
+    return system.prepare('SELECT value FROM settings WHERE key = ?').get(key).value;
+  }
+
+  const listPushSubscriptions = () => system.prepare('SELECT * FROM push_subscriptions ORDER BY created_at').all();
+  const getPushSubscription = (id) => system.prepare('SELECT * FROM push_subscriptions WHERE id = ?').get(String(id ?? ''));
+
+  function savePushSubscription({ endpoint, p256dh, auth, credentialId, name, normalMode }) {
+    if (!PUSH_MODES.includes(normalMode)) fail('error.pushMode', { allowed: PUSH_MODES.join(' / ') });
+    const id = crypto.createHash('sha256').update(endpoint).digest('hex');
+    const existing = getPushSubscription(id);
+    if (!existing && listPushSubscriptions().length >= MAX_PUSH_SUBSCRIPTIONS) fail('error.pushTooMany', {}, 409);
+    system.prepare(`INSERT INTO push_subscriptions(id, endpoint, p256dh, auth, credential_id, name, normal_mode, created_at)
+      VALUES(?,?,?,?,?,?,?,?)
+      ON CONFLICT(id) DO UPDATE SET p256dh=excluded.p256dh, auth=excluded.auth, credential_id=excluded.credential_id,
+        name=excluded.name, normal_mode=excluded.normal_mode`)
+      .run(id, endpoint, p256dh, auth, credentialId, name, normalMode, new Date(now()).toISOString());
+    return getPushSubscription(id);
+  }
+
+  function setPushMode(id, mode) {
+    if (!PUSH_MODES.includes(mode)) fail('error.pushMode', { allowed: PUSH_MODES.join(' / ') });
+    if (!getPushSubscription(id)) fail('error.pushNotFound', {}, 404);
+    system.prepare('UPDATE push_subscriptions SET normal_mode = ? WHERE id = ?').run(mode, id);
+    return getPushSubscription(id);
+  }
+
+  function deletePushSubscription(id) {
+    system.prepare('DELETE FROM outbox WHERE channel = ?').run(`push:${id}`);
+    system.prepare('DELETE FROM push_subscriptions WHERE id = ?').run(String(id ?? ''));
+  }
+
+  // 端末（パスキー）を消したら、その端末の購読も消す。credentialId を省くと全部
+  function deletePushSubscriptions(credentialId) {
+    const rows = credentialId === undefined
+      ? listPushSubscriptions()
+      : system.prepare('SELECT id FROM push_subscriptions WHERE credential_id = ?').all(credentialId);
+    for (const row of rows) deletePushSubscription(row.id);
   }
 
   // ---- お知らせ（認証の操作と、設定の変更リクエスト） ----
@@ -684,6 +752,14 @@ export function createStore({ dataDir, undoSeconds = 5, allowHighRiskSwipe = fal
     }
   }
 
+  // 送信が終わって 30 日を過ぎた通知とお知らせの履歴を消す
+  const HISTORY_TTL = 30 * 24 * 3600_000;
+  function sweepHistory() {
+    const cutoff = now() - HISTORY_TTL;
+    system.prepare('DELETE FROM outbox WHERE sent_at IS NOT NULL AND sent_at < ?').run(cutoff);
+    system.prepare('DELETE FROM notices WHERE sent_at IS NOT NULL AND sent_at < ?').run(cutoff);
+  }
+
   function close() {
     for (const db of projectDbs.values()) db.close();
     system.close();
@@ -695,6 +771,8 @@ export function createStore({ dataDir, undoSeconds = 5, allowHighRiskSwipe = fal
     createUpload, claimUpload, finishUpload, attachmentFile,
     getCard, listCards, createCard, updateCard, replyCard,
     answer, undo,
-    enqueue, dueNotifications, markNotified, retryNotification, sweepUploads, close,
+    enqueue, dueNotifications, markNotified, retryNotification, sweepUploads, sweepHistory, close,
+    secret, listPushSubscriptions, getPushSubscription, savePushSubscription, setPushMode,
+    deletePushSubscription, deletePushSubscriptions,
   };
 }

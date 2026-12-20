@@ -290,7 +290,7 @@ test('時刻指定だった 0.1.0 のデータを引き継ぐ', (t) => {
 });
 
 test('画面からの設定変更は、許可した項目と同じオリジンだけ', async (t) => {
-  const { call, post, webBase } = await setup(t);
+  const { app, call, post, webBase } = await setup(t);
   await call('update_project', { project: 'game' });
   await call('update_project', { project: 'site' });
   const url = '/api/projects/game';
@@ -307,7 +307,7 @@ test('画面からの設定変更は、許可した項目と同じオリジン�
   assert.deepEqual([changed.body.project.paused, changed.body.project.notify_urgent, changed.body.project.digest_offset], [true, false, 15]);
   const state = await (await fetch(`${webBase}/api/state`)).json();
   assert.deepEqual(state.projects.map((p) => p.slug), ['site', 'game']);
-  assert.deepEqual(state.server, { notify_configured: false, high_risk_swipe_available: false, default_language: 'ja', auth: 'off' });
+  assert.deepEqual(state.server, { notify_configured: false, high_risk_swipe_available: false, default_language: 'ja', auth: 'off', push_public_key: app.push.publicKey });
   assert.equal(state.projects[1].guidelines_rev, 1, '表示や通知の変更では版を上げない');
   assert.match((await call('create_card', card())).notice, /一時停止/);
 
@@ -663,4 +663,71 @@ test('::1 を別のプログラムが使っていたら起動しない', { skip:
   fs.writeFileSync(apiKeyFile, 'test-key\n');
   const options = { dataDir: path.join(dir, 'data'), apiKeyFile, mcpPort: 0, webPort: squatter.address().port };
   await assert.rejects(startApp(options), /\[::1\]/);
+});
+
+test('Web Push：購読の登録・変更・解除と、通知のボタンからの回答', async (t) => {
+  const { app, call, post, webBase } = await setup(t);
+  const endpoint = 'https://fcm.googleapis.com/fcm/send/abc';
+  const subscription = { endpoint, keys: { p256dh: 'p256dh_key', auth: 'auth_key' } };
+  const state = async () => (await fetch(`${webBase}/api/state`)).json();
+
+  assert.equal((await post('/api/push/subscribe', { subscription: { ...subscription, endpoint: 'http://fcm.googleapis.com/x' } })).status, 400, 'https だけ');
+  assert.equal((await post('/api/push/subscribe', { subscription: { ...subscription, endpoint: 'https://internal.example/x' } })).status, 400, '知らない送り先は不可');
+  for (const bad of [
+    'https://storage.googleapis.com/x', 'https://fcm.googleapis.com:8443/x', 'https://fcm.googleapis.com.evil.example/x',
+    'https://127.0.0.1/x', 'https://user:pass@fcm.googleapis.com/x', 'https://push.apple.com.evil.example/x',
+  ]) {
+    assert.equal((await post('/api/push/subscribe', { subscription: { ...subscription, endpoint: bad } })).status, 400, bad);
+  }
+  for (const apple of ['https://web.push.apple.com/x', 'https://sg2p.push.apple.com/x']) {
+    const res = await post('/api/push/subscribe', { subscription: { ...subscription, endpoint: apple }, normal_mode: 'digest' });
+    assert.equal(res.status, 200, apple);
+    assert.equal((await post('/api/push/unsubscribe', { id: res.body.id })).status, 200);
+  }
+  assert.equal((await post('/api/push/subscribe', { subscription: { ...subscription, keys: { p256dh: 'a b', auth: 'x' } } })).status, 400);
+  assert.equal((await post('/api/push/subscribe', { subscription, normal_mode: 'sometimes' })).status, 400);
+  const saved = await post('/api/push/subscribe', { subscription, normal_mode: 'each' });
+  assert.equal(saved.status, 200);
+  assert.deepEqual((await state()).push, [{ id: saved.body.id, name: 'Browser', normal_mode: 'each' }]);
+  assert.equal((await post('/api/push/settings', { id: saved.body.id, normal_mode: 'off' })).status, 200);
+  assert.equal((await state()).push[0].normal_mode, 'off');
+  assert.equal((await post('/api/push/settings', { id: saved.body.id, normal_mode: 'x' })).status, 400);
+  assert.equal((await post('/api/push/test', { id: 'unknown' })).status, 404);
+
+  // ボタンからの回答は、ログインなしでもトークンがあれば通る。ほかの操作と同じく独自ヘッダーは要る
+  await call('update_project', { project: 'game' });
+  const created = await call('create_card', card());
+  const second = await call('create_card', card({ title: '2枚目' }));
+  const act = (token, decision, headers) => post('/api/push/act', { token, decision }, headers);
+  assert.equal((await act('bad', 'approve')).status, 403);
+  assert.equal((await act(app.push.actionToken(created.card_id, created.rev, saved.body.id), 'approve', {})).status, 403, '独自ヘッダーなし');
+  assert.equal((await act(app.push.actionToken(created.card_id, created.rev + 1, saved.body.id), 'approve')).status, 409, '版が違う');
+  assert.equal((await act(app.push.actionToken(created.card_id, created.rev, saved.body.id), 'other')).status, 400);
+  const done = await act(app.push.actionToken(created.card_id, created.rev, saved.body.id), 'approve');
+  assert.equal(done.status, 200);
+  assert.equal(done.body.badge, 1, '回答待ちの残りの枚数を返す');
+  assert.equal((await call('get_card', { card_id: created.card_id })).verdict.via, 'push');
+  assert.equal((await act(app.push.actionToken(created.card_id, created.rev, saved.body.id), 'reject')).status, 409, '回答済みには使えない');
+  assert.equal((await act(app.push.actionToken(second.card_id, second.rev, saved.body.id), 'reject')).body.badge, 0);
+
+  const high = await call('create_card', card({ risk: 'high' }));
+  assert.equal((await act(app.push.actionToken(high.card_id, high.rev, saved.body.id), 'approve')).status, 409, '重要カードは不可');
+
+  const late = await call('create_card', card());
+  const lateToken = app.push.actionToken(late.card_id, late.rev, saved.body.id);
+  assert.equal((await post('/api/push/unsubscribe', { id: saved.body.id })).status, 200);
+  assert.deepEqual((await state()).push, []);
+  assert.equal((await act(lateToken, 'approve')).status, 403, '端末を外したら、届いていたトークンも使えない');
+});
+
+test('サービスワーカーと、通知に使う画面のファイルを配る', async (t) => {
+  const { webBase } = await setup(t);
+  const sw = await fetch(`${webBase}/sw.js`);
+  assert.equal(sw.status, 200);
+  assert.match(sw.headers.get('content-type'), /javascript/);
+  const source = await sw.text();
+  assert.match(source, /addEventListener\('push'/);
+  assert.doesNotMatch(source, /__VERSION__|__ASSETS__/, '版と一覧は差し込み済み');
+  assert.match(source, /"\/app\.js"/);
+  assert.doesNotMatch(source, /"\/sw\.js"|manifest/, 'サービスワーカー自身と、言語で変わるマニフェストは保存しない');
 });

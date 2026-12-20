@@ -7,6 +7,7 @@ import { AUTH_MODES, createAuth } from './auth.mjs';
 import { createChanges } from './changes.mjs';
 import { createMcpHttpServer, readKeys } from './mcp.mjs';
 import { createNotifier } from './notify.mjs';
+import { createPush } from './push.mjs';
 import { createStore } from './store.mjs';
 import { matchLanguage } from './web/i18n.js';
 import { createWebHttpServer } from './web.mjs';
@@ -95,19 +96,21 @@ export async function startApp(options) {
   });
   const auth = config.auth === 'off' ? null : createAuth({ store });
   const changes = auth ? createChanges({ store }) : null;
-  const notifier = createNotifier({ store, ntfyUrl: config.ntfyUrl, webUrl });
+  const push = createPush({ store });
+  const notifier = createNotifier({ store, ntfyUrl: config.ntfyUrl, webUrl, push });
   const serverInfo = {
     notify_configured: Boolean(config.ntfyUrl),
     high_risk_swipe_available: allowHighRiskSwipe,
     default_language: lang,
     auth: config.auth,
+    get push_public_key() { return push.publicKey; },
   };
   const mcp = createMcpHttpServer({
     store, notifier, changes, serverInfo, apiKeyFile: config.apiKeyFile, webUrl,
     publicMcpUrl: config.publicMcpUrl?.replace(/\/+$/, ''), version,
     needsDevice: () => Boolean(auth) && auth.count() === 0,
   });
-  const web = createWebHttpServer({ store, notifier, auth, changes, strict, webUrl, serverInfo });
+  const web = createWebHttpServer({ store, notifier, push, auth, changes, strict, webUrl, serverInfo });
   let mcpPort;
   let webPort;
   let web6;
@@ -124,6 +127,7 @@ export async function startApp(options) {
   const timer = setInterval(() => {
     try {
       store.sweepUploads();
+      store.sweepHistory();
     } catch (error) {
       console.error(`[swipe-decision-cards] cleanup failed: ${error.message}`);
     }
@@ -133,6 +137,7 @@ export async function startApp(options) {
 
   return {
     store,
+    push,
     mcpPort,
     webPort,
     async close() {

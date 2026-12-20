@@ -1,5 +1,6 @@
 // ntfy・Slack・Discord への通知（開くリンクのみ）。urgent は即時、normal は一定間隔でまとめて、low は送らない。
 import { fail } from './errors.mjs';
+import { canAct } from './push.mjs';
 import { translator } from './web/i18n.js';
 
 // ヘッダーに ASCII 以外を入れるときは RFC 2047（Base64）で表す
@@ -10,6 +11,7 @@ export function encodeRfc2047Header(value) {
 }
 
 const DISCORD_LIMIT = 2000;
+const PUSH_BODY_BYTES = 2500;
 
 // カードの文は AI が書くので、Slack のメンションやリンク記法、Discord の偽装リンクにならないようにする
 const slackText = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -72,7 +74,7 @@ export function quietUntil({ quiet_start: start, quiet_end: end }, from = new Da
   return at.getTime();
 }
 
-export function createNotifier({ store, ntfyUrl, webUrl, fetchImpl = fetch, now = () => Date.now(), log = console.error }) {
+export function createNotifier({ store, ntfyUrl, webUrl, push, fetchImpl = fetch, now = () => Date.now(), log = console.error }) {
   const t = (key, params) => translator(store.language())(key, params);
 
   async function send(notification) {
@@ -88,26 +90,52 @@ export function createNotifier({ store, ntfyUrl, webUrl, fetchImpl = fetch, now 
   const muted = (project, urgency) =>
     project.paused || !(urgency === 'urgent' ? project.notify_urgent : project.notify_normal);
   const digestTime = (project) => nextDigestTime(project.digest_minutes, new Date(now()), project.digest_offset);
+  const subscriptions = () => (push ? store.listPushSubscriptions() : []);
+  const pushChannel = (sub) => `push:${sub.id}`;
 
   function schedule(card) {
-    if (!ntfyUrl || card.urgency === 'low') return;
+    if (card.urgency === 'low') return;
     const project = store.getProject(card.project);
     if (muted(project, card.urgency)) return;
-    store.enqueue(card.id, card.rev, card.urgency === 'urgent' ? now() : digestTime(project));
-    if (card.urgency === 'urgent') void flush();
+    const urgent = card.urgency === 'urgent';
+    let immediate = false;
+    // 送り先ごとに待ち行列へ入れる。ntfy と Web Push は互いに独立している
+    if (ntfyUrl) {
+      store.enqueue(card.id, card.rev, urgent ? now() : digestTime(project));
+      immediate ||= urgent;
+    }
+    for (const sub of subscriptions()) {
+      if (urgent || sub.normal_mode === 'each') {
+        store.enqueue(card.id, card.rev, now(), pushChannel(sub));
+        immediate = true;
+      } else if (sub.normal_mode === 'digest') {
+        store.enqueue(card.id, card.rev, digestTime(project), pushChannel(sub));
+      }
+    }
+    if (immediate) void flush();
   }
 
   // まとめ通知の時刻を計算し直す。slug があれば、そのプロジェクトの間隔か「毎時何分」が変わった場合。
-  // なければ時間帯の変更で、今の予定より遅くしない
+  // なければ時間帯の変更で、今の予定より遅くしない（1枚ずつ受ける端末の分はすぐ見直す）
   function reschedule(slug) {
+    const modes = new Map(subscriptions().map((sub) => [pushChannel(sub), sub.normal_mode]));
+    let immediate = false;
     for (const item of store.pendingNotifications()) {
       const card = store.getCard(item.card_id);
       // 急ぎ、再送中、送る時刻を過ぎて次の処理を待つ分は動かさない
       if (card.urgency === 'urgent' || item.attempts || item.due_at <= now()) continue;
+      if (modes.get(item.channel) === 'each') {
+        if (!slug) {
+          store.postpone(item.id, now());
+          immediate = true;
+        }
+        continue;
+      }
       if (slug && card.project !== slug) continue;
       const next = digestTime(store.getProject(card.project));
       store.postpone(item.id, slug ? next : Math.min(item.due_at, next));
     }
+    if (immediate) void flush();
   }
 
   let lastTest = -TEST_COOLDOWN;
@@ -119,6 +147,28 @@ export function createNotifier({ store, ntfyUrl, webUrl, fetchImpl = fetch, now 
       await send({ title: t('notify.testTitle'), message: t('notify.testBody'), url: webUrl ? `${webUrl}/` : '' });
     } catch (error) {
       log(`[swipe-decision-cards] test notification failed: ${error.message}`);
+      fail('error.notifyFailed', {}, 502);
+    }
+    return { sent: true };
+  }
+
+  // 回答待ちの枚数（アプリのバッジ）。一時停止中のプロジェクトは数えない
+  const openCount = () => {
+    const paused = new Set(store.listProjects().filter((p) => p.paused).map((p) => p.slug));
+    return store.listCards({ status: 'open' }, 'human').filter((c) => !paused.has(c.project)).length;
+  };
+
+  let lastPushTest = -TEST_COOLDOWN;
+  async function testPush(id) {
+    const sub = store.getPushSubscription(id);
+    if (!push || !sub) fail('error.pushNotFound', {}, 404);
+    if (now() - lastPushTest < TEST_COOLDOWN) fail('error.testCooldown', {}, 429);
+    lastPushTest = now();
+    try {
+      await push.send(sub, { title: t('notify.testTitle'), body: t('notify.testBody'), url: '/', badge: openCount() });
+    } catch (error) {
+      if (error.gone) store.deletePushSubscription(sub.id);
+      log(`[swipe-decision-cards] test push failed: ${error.message}`);
       fail('error.notifyFailed', {}, 502);
     }
     return { sent: true };
@@ -152,65 +202,159 @@ export function createNotifier({ store, ntfyUrl, webUrl, fetchImpl = fetch, now 
     }
   }
 
+  // 送る時刻が来た分を集める。回答済みや、止めている分は捨て、通知しない時間帯の分は先送りする
+  function collect(channel, mode) {
+    const pending = [];
+    for (const item of store.dueNotifications(channel)) {
+      const card = store.getCard(item.card_id);
+      // 回答済み・更新済みのカードは知らせない
+      if (card.status !== 'open' || card.rev !== item.rev) {
+        store.markNotified(item.id);
+        continue;
+      }
+      const project = store.getProject(card.project);
+      const urgent = card.urgency === 'urgent';
+      const until = urgent ? null : quietUntil(store.getSettings(), new Date(now()));
+      if (muted(project, card.urgency) || (!urgent && mode === 'off')) store.markNotified(item.id);
+      else if (until) store.postpone(item.id, until);
+      else pending.push({ item, card, project });
+    }
+    return pending;
+  }
+
+  // 急ぎは1枚ずつ。通常は、個別に受けるなら1枚ずつ、そうでなければ1通にまとめる
+  function batchesOf(pending, mode) {
+    const urgent = pending.filter((p) => p.card.urgency === 'urgent');
+    const rest = pending.filter((p) => p.card.urgency !== 'urgent');
+    const single = mode === 'each' ? rest.map((p) => [p]) : [];
+    const digest = mode === 'each' || !rest.length ? [] : [rest];
+    return [...urgent.map((p) => [p]), ...single, ...digest];
+  }
+
+  async function flushNtfy() {
+    await sendNotices();
+    for (const batch of batchesOf(collect('ntfy', 'digest'), 'digest')) {
+      const [first] = batch;
+      const single = batch.length === 1;
+      try {
+        await send({
+          title: single
+            ? `${first.project.emoji} ${first.project.name}: ${first.card.title}`
+            : t('notify.digestTitle', { count: batch.length }),
+          message: single
+            ? first.card.question
+            : batch.map((p) => `${p.project.emoji} ${p.card.title}`).join('\n'),
+          url: webUrl ? `${webUrl}/${single ? `#card=${first.card.id}` : ''}` : '',
+        });
+        for (const p of batch) store.markNotified(p.item.id);
+      } catch (error) {
+        log(`[swipe-decision-cards] notification failed: ${error.message}`);
+        for (const p of batch) store.retryNotification(p.item.id, error.message);
+      }
+    }
+  }
+
+  // Web Push は 4KB の上限があるので、まとめの本文を上限内に収める
+  function pushDigestBody(batch) {
+    const lines = [];
+    let bytes = 0;
+    for (let i = 0; i < batch.length; i += 1) {
+      const line = `${batch[i].project.emoji} ${batch[i].card.title}`;
+      const next = bytes + (lines.length ? 1 : 0) + Buffer.byteLength(line, 'utf8');
+      if (lines.length && next > PUSH_BODY_BYTES) {
+        lines.push(`… (+${batch.length - i})`);
+        break;
+      }
+      lines.push(line);
+      bytes = next;
+    }
+    return lines.join('\n');
+  }
+
+  // Web Push は件名だけを送る。質問文は載せない
+  function pushPayload(batch, sub) {
+    const mode = sub.normal_mode;
+    const [first] = batch;
+    const single = batch.length === 1;
+    const badge = openCount();
+    if (!single) {
+      return {
+        title: t('notify.digestTitle', { count: batch.length }),
+        body: pushDigestBody(batch),
+        url: '/', tag: 'digest', badge,
+      };
+    }
+    const { card, project } = first;
+    const payload = { title: `${project.emoji} ${project.name}`, body: card.title, url: `/#card=${card.id}`, tag: card.id, badge };
+    // 操作ボタンは、1枚ずつ受ける通常カードだけに付ける
+    if (mode === 'each' && canAct(card)) {
+      payload.token = push.actionToken(card.id, card.rev, sub.id);
+      payload.messages = { approve: t('push.approved'), reject: t('push.rejected'), failed: t('push.actionFailed') };
+      payload.actions = [{ action: 'approve', title: card.yes_label }, { action: 'reject', title: card.no_label }];
+    }
+    return payload;
+  }
+
+  async function flushPush(sub) {
+    for (const batch of batchesOf(collect(pushChannel(sub), sub.normal_mode), sub.normal_mode)) {
+      try {
+        await push.send(sub, pushPayload(batch, sub), { urgent: batch.some((p) => p.card.urgency === 'urgent') });
+        for (const p of batch) store.markNotified(p.item.id);
+      } catch (error) {
+        // 端末側で購読が消えていたら、この購読を消して終わる
+        if (error.gone) {
+          store.deletePushSubscription(sub.id);
+          return;
+        }
+        log(`[swipe-decision-cards] push failed: ${error.message}`);
+        for (const p of batch) store.retryNotification(p.item.id, error.message);
+      }
+    }
+  }
+
   let running = false;
   let again = false;
+  // 呼び出し側は結果を待たない（void flush()）ので、例外は必ずここで受ける
   async function flush() {
-    if (!ntfyUrl) return;
+    try {
+      await runFlush();
+    } catch (error) {
+      log(`[swipe-decision-cards] notification job failed: ${error.message}`);
+    }
+  }
+
+  async function runFlush() {
+    if (!ntfyUrl && !subscriptions().length) return;
     if (running) {
       again = true;
       return;
     }
     running = true;
     try {
-      await sendNotices();
-      const due = store.dueNotifications();
-      const pending = [];
-      for (const item of due) {
-        const card = store.getCard(item.card_id);
-        // 回答済み・更新済みのカードは知らせない
-        if (card.status !== 'open' || card.rev !== item.rev) {
-          store.markNotified(item.id);
-          continue;
-        }
-        const project = store.getProject(card.project);
-        const until = card.urgency === 'urgent' ? null : quietUntil(store.getSettings(), new Date(now()));
-        if (muted(project, card.urgency)) store.markNotified(item.id);
-        else if (until) store.postpone(item.id, until);
-        else pending.push({ item, card, project });
+      // 送り先ごとに分けて処理し、1つが失敗しても他の送り先は送る
+      if (ntfyUrl) await flushNtfy().catch((error) => log(`[swipe-decision-cards] notification job failed: ${error.message}`));
+      for (const sub of subscriptions()) {
+        await flushPush(sub).catch((error) => log(`[swipe-decision-cards] push job failed: ${error.message}`));
       }
-      const urgent = pending.filter((p) => p.card.urgency === 'urgent');
-      const digest = pending.filter((p) => p.card.urgency !== 'urgent');
-      const batches = urgent.map((p) => [p]).concat(digest.length ? [digest] : []);
-      for (const batch of batches) {
-        const [first] = batch;
-        const single = batch.length === 1;
-        try {
-          await send({
-            title: single
-              ? `${first.project.emoji} ${first.project.name}: ${first.card.title}`
-              : t('notify.digestTitle', { count: batch.length }),
-            message: single
-              ? first.card.question
-              : batch.map((p) => `${p.project.emoji} ${p.card.title}`).join('\n'),
-            url: webUrl ? `${webUrl}/${single ? `#card=${first.card.id}` : ''}` : '',
-          });
-          for (const p of batch) store.markNotified(p.item.id);
-        } catch (error) {
-          log(`[swipe-decision-cards] notification failed: ${error.message}`);
-          for (const p of batch) store.retryNotification(p.item.id, error.message);
-        }
-      }
-    } catch (error) {
-      // 定期処理から呼ぶので、例外でプロセスを落とさない
-      log(`[swipe-decision-cards] notification job failed: ${error.message}`);
     } finally {
       running = false;
     }
     if (again) {
       again = false;
-      await flush();
+      await runFlush();
     }
   }
 
-  return { schedule, reschedule, flush, test };
+  // 受け方を変えた端末の、送信待ちの予定を合わせる（1枚ずつなら、まとめの時刻を待たずにすぐ送る）
+  function pushModeChanged(id) {
+    const channel = `push:${id}`;
+    if (store.getPushSubscription(id)?.normal_mode === 'each') {
+      for (const item of store.pendingNotifications()) {
+        if (item.channel === channel && !item.attempts && item.due_at > now()) store.postpone(item.id, now());
+      }
+    }
+    void flush();
+  }
+
+  return { schedule, reschedule, flush, test, testPush, openCount, pushModeChanged };
 }

@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Web Push: a device that added the web UI to the Home Screen can receive notifications directly, independent of `CARDS_NTFY_URL`. Each device chooses how to receive `normal` cards (one by one, in a digest, or not at all); `urgent` cards always arrive. Only the title is sent.
+- Notification buttons (approve / reject) on cards received one by one, on browsers that support them (not iPhone). Not for high-risk or choice cards.
+- The app badge shows the number of waiting cards.
+- The web UI files are cached by a service worker, per version, so the app opens faster. `/api/*` is never cached.
+- New dependency: `web-push`. The outbox gets a `channel` column (added automatically).
+
 ## 0.9.3
 
 - The empty deck has a refresh button. After a press it stays disabled for 5 seconds, so repeated taps do not reload again.

@@ -255,6 +255,7 @@ export function createAuth({ store, now = () => Date.now(), log = console.error 
     if (count() === 1) fail('error.lastDevice', {}, 409);
     db.prepare('DELETE FROM auth_sessions WHERE credential_id = ?').run(row.id);
     db.prepare('DELETE FROM auth_credentials WHERE id = ?').run(row.id);
+    store.deletePushSubscriptions(row.id);
     store.addNotice('auth.removed', { name: row.name });
   }
 
@@ -268,6 +269,8 @@ export function createAuth({ store, now = () => Date.now(), log = console.error 
     const removed = count();
     db.exec('DELETE FROM auth_sessions; DELETE FROM auth_codes; DELETE FROM auth_credentials');
     db.prepare("DELETE FROM auth_meta WHERE key = 'file_key'").run();
+    db.prepare("DELETE FROM settings WHERE key IN ('push_action_key', 'vapid')").run();
+    store.deletePushSubscriptions();
     Object.values(challenges).forEach((map) => map.clear());
     store.addNotice('auth.reset');
     return removed;

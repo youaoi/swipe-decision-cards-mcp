@@ -348,6 +348,39 @@ test('端末の追加と削除、ログアウト、リセット。カードと�
   assert.ok(now.notices.some((n) => n.kind === 'auth.reset'), '最初の端末にはリセットも見せる');
 });
 
+test('端末の削除はその端末の Push 購読だけを消し、リセットは全部の購読と鍵を作り直す', async (t) => {
+  const { app, auth, call, post, state, register, setToken, token, dataDir } = await setup(t);
+  const sub = (name) => ({ endpoint: `https://fcm.googleapis.com/fcm/send/${name}`, keys: { p256dh: 'p256', auth: 'auth' } });
+
+  await register();
+  const firstToken = token();
+  const sub1 = (await post('/api/push/subscribe', { subscription: sub('first'), normal_mode: 'each' })).body;
+
+  const { code } = (await post('/api/auth/code')).body;
+  await register(authenticator(), code);
+  const sub2 = (await post('/api/push/subscribe', { subscription: sub('second'), normal_mode: 'each' })).body;
+
+  setToken(firstToken);
+  const secondDevice = (await state()).devices.find((d) => !d.current).id;
+  assert.equal((await post(`/api/auth/devices/${secondDevice}/remove`)).status, 200);
+  assert.deepEqual((await state()).push.map((p) => p.id), [sub1.id], '消した端末の購読だけ外れる');
+  assert.equal(app.store.getPushSubscription(sub2.id), undefined);
+
+  const oldPublicKey = app.push.publicKey;
+  const oldActionToken = app.push.actionToken('c_abc123', 1, sub1.id);
+  assert.ok(app.push.verifyAction(oldActionToken));
+
+  const reset = spawnSync(process.execPath, [cli, 'auth', 'reset', '--data-dir', dataDir, '--lang', 'ja'], { encoding: 'utf8' });
+  assert.equal(reset.status, 0, reset.stderr);
+  assert.equal(app.store.listPushSubscriptions().length, 0, 'リセットで全部の購読を消す');
+  assert.equal(app.push.verifyAction(oldActionToken), null, '操作トークンの鍵も作り直す');
+  assert.notEqual(app.push.publicKey, oldPublicKey, 'VAPID の鍵も作り直す');
+  assert.equal((await call('get_settings')).server.push_public_key, app.push.publicKey, 'MCP の応答も新しい鍵を返す');
+
+  await register(authenticator(), auth.issueCode().code);
+  assert.equal((await state()).server.push_public_key, app.push.publicKey, 'Web の応答も新しい鍵を返す');
+});
+
 test('認証のお知らせと変更リクエストは、通知の停止中でも送る', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cards-notice-'));
   const store = createStore({ dataDir: dir, lang: 'ja' });

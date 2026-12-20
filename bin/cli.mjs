@@ -134,8 +134,11 @@ const authMode = values.auth ?? env.CARDS_AUTH ?? defaults.auth;
 const webAddress = (authMode !== 'off' && (values['web-url'] ?? env.CARDS_WEB_URL)) || `http://localhost:${app.webPort}/`;
 console.error(`[swipe-decision-cards] MCP http://127.0.0.1:${app.mcpPort}/mcp  Web ${webAddress}  auth: ${authMode}`);
 
+let closing = false;
 for (const signal of ['SIGINT', 'SIGTERM']) {
-  process.on(signal, async () => {
+  process.once(signal, async () => {
+    if (closing) return;
+    closing = true;
     await app.close();
     process.exit(0);
   });

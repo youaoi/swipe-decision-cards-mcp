@@ -187,7 +187,7 @@ While no device is registered, cards and projects from agents are still accepted
 
 **Setting changes by agents**: with `on` and `strict`, when an agent changes pause, notifications, guidelines or quiet hours over MCP, or turns on swipe approval of high-risk cards, nothing changes yet. It appears on the screen as a setting change request, with "now → requested" written by the server. It applies when you approve it.
 
-**Notices**: registering or removing a device, a reset and issuing a code are shown on the screen until you confirm them, and sent as notifications. These and change requests are sent even when notifications are off, a project is paused, or it is quiet hours.
+**Notices**: registering or removing a device, a reset and issuing a code are shown on the screen until you confirm them, and sent via `CARDS_NTFY_URL`. These and change requests are sent even when notifications are off, a project is paused, or it is quiet hours.
 
 ---
 
@@ -248,6 +248,19 @@ Paused projects, and projects with that kind of notification turned off, are not
 
 The notification body contains the question, so it reaches the service you choose. A webhook URL is a secret. On a public ntfy server, use a topic name nobody can guess.
 
+### Push notifications (this device)
+
+A device where you added the web UI to the Home Screen can receive notifications directly, without ntfy. Open Settings → "Push notifications (this device)" and allow notifications. On iPhone (iOS 16.4 or later) it works only for the web UI opened from the Home Screen.
+
+- It is **independent of `CARDS_NTFY_URL`**: you can use one, the other, or both. The settings are per device.
+- `urgent` cards always arrive. For `normal` cards each device chooses **one by one**, **in a digest** (same schedule as above) or **do not receive**. Paused projects, per-project notification settings and quiet hours apply as they do for ntfy.
+- The icon shows the number of waiting cards (the app badge). On iPhone it is updated when a notification arrives and while the app is open.
+- Only the card **title** is sent, through the push service of the browser vendor (Apple, Google, Mozilla or Microsoft), end-to-end encrypted. The question is not included.
+- A normal card received one by one gets **approve / reject buttons** in the notification, on browsers that support them (Chrome on Android and computers). iPhone does not show them: tap the notification to open the card. High-risk cards and choice cards never get buttons. The buttons carry a token for that card and revision, valid for 24 hours, so a card can only be answered once from the notification (you can still open the card in the app to change your answer).
+- Security notices (device registration or removal, resets, registration codes) and setting change requests are shown in the app and sent via `CARDS_NTFY_URL`, not via push notifications.
+- Removing a device in Settings also removes its push subscription.
+- The web UI keeps its files (scripts, styles, icons) in the browser, so it opens quickly. They are replaced when the server's files change.
+
 ---
 
 ## Configuration
@@ -298,10 +311,11 @@ What it does do:
 - Card text and attachments are treated as untrusted input. The UI never renders them as HTML, and only images and videos are shown inline.
 - Requests from other web pages (CSRF, DNS rebinding) are refused.
 - Upload URLs work once.
+- The only web API that works without login is `/api/push/act`, used by the notification buttons. It accepts a signed token for one card and revision (24 hours), only for normal-risk yes/no cards, and each card can be answered once. Push subscriptions are accepted only for the push services of Apple, Google, Mozilla and Microsoft.
 
 ## Not yet
 
-Answer buttons inside notifications, returning results to an agent's session (webhooks), Telegram.
+Answer buttons inside notifications on iPhone (it only shows the tap), returning results to an agent's session (webhooks), Telegram.
 
 ## Development
 

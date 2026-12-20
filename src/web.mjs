@@ -1,12 +1,15 @@
 // 回答画面の待受口（Tailscale 内だけに公開する）
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { pipeline } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { encode } from 'uqr';
+import { deviceName } from './auth.mjs';
 import { PROJECT_SAFETY } from './changes.mjs';
 import { UserError, fail } from './errors.mjs';
+import { canAct } from './push.mjs';
 import { registerUrl } from './setup-qr.mjs';
 import { LANGUAGES, translator } from './web/i18n.js';
 
@@ -21,6 +24,7 @@ const STATIC = {
   ...Object.fromEntries(Object.keys(LANGUAGES).map((code) =>
     [`/locales/${code}.js`, [`locales/${code}.js`, 'text/javascript; charset=utf-8']])),
   '/styles.css': ['styles.css', 'text/css; charset=utf-8'],
+  '/sw.js': ['sw.js', 'text/javascript; charset=utf-8'],
   '/icon.svg': ['icon.svg', 'image/svg+xml'],
   '/apple-touch-icon.png': ['apple-touch-icon.png', 'image/png'],
   '/icon-192.png': ['icon-192.png', 'image/png'],
@@ -41,6 +45,9 @@ const PROJECT_FIELDS = [
   'name', 'emoji', 'color', 'paused', 'notify_normal', 'notify_urgent', 'digest_minutes', 'digest_offset',
   'position', 'allow_swipe_high_risk', 'card_guidelines', 'reasons',
 ];
+// Web Push の送り先として受け付ける Push サービス（サーバーが送る先なので、任意の URL は許さない）
+const PUSH_HOSTS = ['fcm.googleapis.com', 'updates.push.services.mozilla.com'];
+const PUSH_HOST_SUFFIXES = ['.push.apple.com', '.notify.windows.com'];
 const SETTING_FIELDS = ['quiet_start', 'quiet_end', 'language', 'project_order'];
 
 function only(body, allowed) {
@@ -107,7 +114,7 @@ function serveAttachment(req, res, file) {
   return pipeline(fs.createReadStream(file.filePath, { start, end }), res, () => {});
 }
 
-export function createWebHttpServer({ store, notifier, auth, changes, strict, webUrl, serverInfo, log = console.error }) {
+export function createWebHttpServer({ store, notifier, push, auth, changes, strict, webUrl, serverInfo, log = console.error }) {
   const publicHost = webUrl ? new URL(webUrl).host : null;
 
   // 別のサイトや DNS rebinding から回答されないようにする
@@ -120,6 +127,19 @@ export function createWebHttpServer({ store, notifier, auth, changes, strict, we
       const origin = req.headers.origin;
       if (origin && URL.parse(origin)?.host !== host) fail('Forbidden', {}, 403);
     }
+  }
+
+  // サービスワーカーには、静的ファイルの一覧と、その中身から決めた版を差し込む（変わるとキャッシュが入れ替わる）
+  function serveWorker(res) {
+    const assets = Object.keys(STATIC).filter((p) => p !== '/sw.js');
+    const hash = crypto.createHash('sha256');
+    for (const p of [...assets, '/sw.js']) hash.update(fs.readFileSync(path.join(webDir, STATIC[p][0])));
+    const source = fs.readFileSync(path.join(webDir, 'sw.js'), 'utf8')
+      .replace('__VERSION__', hash.digest('hex').slice(0, 16))
+      .replace('__ASSETS__', JSON.stringify(assets));
+    res.writeHead(200, { ...SECURITY_HEADERS, 'content-type': 'text/javascript; charset=utf-8' });
+    res.end(source);
+    return true;
   }
 
   // パスキーを結びつけるホスト。リクエストの値は使わず、起動時の設定から決める
@@ -144,6 +164,7 @@ export function createWebHttpServer({ store, notifier, auth, changes, strict, we
       cards,
       settings: store.getSettings(),
       server: serverInfo,
+      push: store.listPushSubscriptions().map(({ id, name, normal_mode: mode }) => ({ id, name, normal_mode: mode })),
       language: store.language(),
     };
     if (!auth) return base;
@@ -174,7 +195,12 @@ export function createWebHttpServer({ store, notifier, auth, changes, strict, we
     }
     if (pathname === '/api/auth/login') return sendJson(res, 200, { token: await auth.login(await readJson(req), rp) });
     if (pathname === '/api/auth/register/options') {
-      return sendJson(res, 200, await auth.registerOptions((await readJson(req)).code, rp));
+      try {
+        return sendJson(res, 200, await auth.registerOptions((await readJson(req)).code, rp));
+      } catch (error) {
+        void notifier.flush();
+        throw error;
+      }
     }
     if (pathname === '/api/auth/register') {
       const token = await auth.register(await readJson(req), rp, req.headers['user-agent']);
@@ -182,6 +208,36 @@ export function createWebHttpServer({ store, notifier, auth, changes, strict, we
       return sendJson(res, 200, { token });
     }
     return null;
+  }
+
+  // 通知のボタンからの回答。ログインなしで呼べるので、カードと版に結びついたトークンだけで認める
+  async function pushAct(req, res) {
+    const { token, decision } = await readJson(req);
+    const verified = push.verifyAction(token);
+    if (!verified || !store.getPushSubscription(verified.subscriptionId)) fail('error.pushToken', {}, 403);
+    if (decision !== 'approve' && decision !== 'reject') fail('error.decision');
+    const card = store.getCard(verified.cardId, 'human');
+    // 回答済み・更新済み・重要・選択式のカードには使えない
+    if (card.status !== 'open' || card.rev !== verified.rev || !canAct(card)) fail('error.pushToken', {}, 409);
+    store.answer(card.id, { rev: card.rev, decision, method: 'button' }, 'push');
+    return sendJson(res, 200, { title: card.title, decision, badge: notifier.openCount() });
+  }
+
+  function pushSubscription(body, current, req) {
+    const { endpoint, keys } = body.subscription ?? {};
+    const url = typeof endpoint === 'string' && endpoint.length <= 2048 ? URL.parse(endpoint) : null;
+    const hosts = url && !url.port && !url.username && !url.password
+      && (PUSH_HOSTS.includes(url.hostname) || PUSH_HOST_SUFFIXES.some((s) => url.hostname.length > s.length && url.hostname.endsWith(s)));
+    const key = (v) => typeof v === 'string' && /^[A-Za-z0-9_-]{1,200}$/.test(v);
+    if (url?.protocol !== 'https:' || !hosts || !key(keys?.p256dh) || !key(keys?.auth)) fail('error.pushSubscription');
+    return store.savePushSubscription({
+      endpoint,
+      p256dh: keys.p256dh,
+      auth: keys.auth,
+      credentialId: current?.credentialId ?? '',
+      name: deviceName(req.headers['user-agent']),
+      normalMode: body.normal_mode ?? 'digest',
+    });
   }
 
   async function post(req, res, pathname, current, server) {
@@ -214,6 +270,22 @@ export function createWebHttpServer({ store, notifier, auth, changes, strict, we
       notifier.reschedule();
       return sendJson(res, 200, { settings });
     }
+    if (pathname === '/api/push/subscribe') {
+      const body = await readJson(req);
+      const sub = pushSubscription(body, current, req);
+      return sendJson(res, 200, { id: sub.id, normal_mode: sub.normal_mode });
+    }
+    if (pathname === '/api/push/settings') {
+      const { id, normal_mode: mode } = await readJson(req);
+      const saved = store.setPushMode(id, mode);
+      notifier.pushModeChanged(id);
+      return sendJson(res, 200, { id, normal_mode: saved.normal_mode });
+    }
+    if (pathname === '/api/push/unsubscribe') {
+      store.deletePushSubscription((await readJson(req)).id);
+      return sendJson(res, 200, {});
+    }
+    if (pathname === '/api/push/test') return sendJson(res, 200, await notifier.testPush((await readJson(req)).id));
     if (pathname === '/api/notifications/test') {
       await readJson(req);
       return sendJson(res, 200, await notifier.test());
@@ -300,6 +372,7 @@ export function createWebHttpServer({ store, notifier, auth, changes, strict, we
         if (auth && !auth.checkFile(pathname, url.searchParams)) fail('Forbidden', {}, 403);
         return serveAttachment(req, res, store.attachmentFile(file[1], file[2]));
       }
+      if (pathname === '/sw.js') return serveWorker(res);
       const asset = STATIC[pathname];
       if (asset) {
         const [name, type] = asset;
@@ -309,6 +382,7 @@ export function createWebHttpServer({ store, notifier, auth, changes, strict, we
     }
 
     if (req.method === 'POST') {
+      if (pathname === '/api/push/act') return pushAct(req, res).then(() => undefined);
       if (auth && await publicAuth(req, res, pathname, server) !== null) return undefined;
       const current = auth?.session(req.headers.authorization);
       if (auth && !current) return loginRequired(res);
