@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.10.0
 
 - Web Push: a device that added the web UI to the Home Screen can receive notifications directly, independent of `CARDS_NTFY_URL`. Each device chooses how to receive `normal` cards (one by one, in a digest, or not at all); `urgent` cards always arrive. Only the title is sent.
 - Notification buttons (approve / reject) on cards received one by one, on browsers that support them (not iPhone). Not for high-risk or choice cards.
