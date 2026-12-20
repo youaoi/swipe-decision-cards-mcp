@@ -5,7 +5,7 @@ export default {
   'nav.deck': 'カード',
   'nav.list': '一覧',
   'nav.settings': '設定',
-  'title.list': '一覧',
+  'title.list': 'カード一覧',
   'title.settings': 'プロジェクト設定',
 
   'urgency.urgent': '緊急',

@@ -4,7 +4,7 @@ export default {
   'nav.deck': 'Cards',
   'nav.list': 'List',
   'nav.settings': 'Settings',
-  'title.list': 'List',
+  'title.list': 'Card list',
   'title.settings': 'Settings',
 
   'urgency.urgent': 'Urgent',

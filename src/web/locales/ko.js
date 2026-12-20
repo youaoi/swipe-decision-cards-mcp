@@ -4,7 +4,7 @@ export default {
   'nav.deck': '카드',
   'nav.list': '목록',
   'nav.settings': '설정',
-  'title.list': '목록',
+  'title.list': '카드 목록',
   'title.settings': '프로젝트 설정',
 
   'urgency.urgent': '긴급',

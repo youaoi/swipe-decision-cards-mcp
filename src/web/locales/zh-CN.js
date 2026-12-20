@@ -4,7 +4,7 @@ export default {
   'nav.deck': '卡片',
   'nav.list': '列表',
   'nav.settings': '设置',
-  'title.list': '列表',
+  'title.list': '卡片列表',
   'title.settings': '项目设置',
 
   'urgency.urgent': '紧急',
