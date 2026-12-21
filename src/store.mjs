@@ -92,13 +92,22 @@ const nowIso = () => new Date().toISOString();
 const randomId = (bytes = 8) => crypto.randomBytes(bytes).toString('hex');
 const length = (value) => [...value].length;
 
-function text(value, name, max, { required = false } = {}) {
+// AI や呼び出し元の JSON エスケープ崩れで、実改行の代わりにリテラルの \n（\r\n や \\n を含む）が送られることがある。
+// 実改行を含まない場合だけリテラル改行を実改行へ戻す（バッククォート内やドライブレター直後は触らない）
+export function normalizeNewlines(value) {
+  if (typeof value !== 'string') return value;
+  const normalized = value.replace(/\r\n?/g, '\n');
+  if (normalized.includes('\n')) return normalized;
+  return normalized.replace(/(?<![A-Za-z]:)(?<!`)\\+(?:r\\+n|n)(?!`)/g, '\n');
+}
+
+function text(value, name, max, { required = false, multiline = false } = {}) {
   if (value === undefined || value === null || value === '') {
     if (required) fail('error.required', { name });
     return '';
   }
   if (typeof value !== 'string') fail('error.string', { name });
-  const trimmed = value.trim();
+  const trimmed = (multiline ? normalizeNewlines(value) : value).trim();
   if (required && !trimmed) fail('error.required', { name });
   if (length(trimmed) > max) fail('error.tooLong', { name, max, length: length(trimmed) });
   return trimmed;
@@ -162,8 +171,8 @@ function cardData(input, current, t, changed) {
     source: text(input.source, 'source', limits.shortText),
     tag: text(input.tag, 'tag', limits.shortText),
     title: text(input.title, 'title', limit('title', 'title'), { required: true }),
-    question: text(input.question, 'question', limit('question', 'question'), { required: true }),
-    supplement: text(input.supplement, 'supplement', limits.supplement),
+    question: text(input.question, 'question', limit('question', 'question'), { required: true, multiline: true }),
+    supplement: text(input.supplement, 'supplement', limits.supplement, { multiline: true }),
     kind,
     yes_label: text(input.yes_label, 'yes_label', limit('yes_label', 'label'), { required: true }),
     no_label: text(input.no_label, 'no_label', limit('no_label', 'label'), { required: kind === 'yesno' }) || t('card.reselect'),
@@ -369,7 +378,7 @@ export function createStore({ dataDir, undoSeconds = 5, allowHighRiskSwipe = fal
       next.color = input.color.toLowerCase();
     }
     if (input.card_guidelines !== undefined) {
-      next.card_guidelines = text(input.card_guidelines, 'card_guidelines', limits.guidelines, { required: true });
+      next.card_guidelines = text(input.card_guidelines, 'card_guidelines', limits.guidelines, { required: true, multiline: true });
     }
     next.reasons = normalizeReasons(input.reasons, base.reasons);
     if (input.digest_minutes !== undefined) next.digest_minutes = integer(input.digest_minutes, 'digest_minutes', 5, 1440);
@@ -528,11 +537,14 @@ export function createStore({ dataDir, undoSeconds = 5, allowHighRiskSwipe = fal
       status,
       closed_reason: row.closed ?? undefined,
       ...data,
+      question: normalizeNewlines(data.question),
+      supplement: normalizeNewlines(data.supplement),
       created_at: row.created_at,
       updated_at: row.updated_at,
       verdict: verdict ?? null,
       history: responses,
-      messages: db.prepare('SELECT author, text, created_at FROM messages WHERE card_id = ? ORDER BY id').all(row.id),
+      messages: db.prepare('SELECT author, text, created_at FROM messages WHERE card_id = ? ORDER BY id').all(row.id)
+        .map((m) => ({ ...m, text: normalizeNewlines(m.text) })),
       attachments: db.prepare('SELECT id, name, mime, kind, size, caption FROM attachments WHERE card_id = ? ORDER BY position').all(row.id),
     };
   }
@@ -593,7 +605,7 @@ export function createStore({ dataDir, undoSeconds = 5, allowHighRiskSwipe = fal
   function replyCard({ card_id, text: body, reopen: reopenInput }) {
     const reopen = bool(reopenInput, 'reopen', true);
     const { db } = locate(card_id);
-    const message = text(body, 'text', MAX_LIMITS.note, { required: true });
+    const message = text(body, 'text', MAX_LIMITS.note, { required: true, multiline: true });
     db.prepare('INSERT INTO messages(card_id, author, text, created_at) VALUES(?,?,?,?)')
       .run(card_id, 'agent', message, nowIso());
     if (reopen) {

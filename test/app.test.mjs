@@ -14,7 +14,7 @@ import { startApp, startLanguage } from '../src/app.mjs';
 import { baseUrlFrom } from '../src/mcp.mjs';
 import { createNotifier, nextDigestTime, notifyRequest, quietUntil } from '../src/notify.mjs';
 import { qrPage, registerUrl } from '../src/setup-qr.mjs';
-import { createStore } from '../src/store.mjs';
+import { createStore, normalizeNewlines } from '../src/store.mjs';
 import { LANGUAGES, LOCALES, matchLanguage } from '../src/web/i18n.js';
 
 async function setup(t, options = {}) {
@@ -730,4 +730,36 @@ test('サービスワーカーと、通知に使う画面のファイルを配�
   assert.doesNotMatch(source, /__VERSION__|__ASSETS__/, '版と一覧は差し込み済み');
   assert.match(source, /"\/app\.js"/);
   assert.doesNotMatch(source, /"\/sw\.js"|manifest/, 'サービスワーカー自身と、言語で変わるマニフェストは保存しない');
+});
+
+test('二重エスケープされた \\n を改行として扱い、保存済みのカードでも反映する', async (t) => {
+  assert.equal(normalizeNewlines('1行目\\n2行目\\r\\n3行目'), '1行目\n2行目\n3行目');
+  assert.equal(normalizeNewlines('A\\\\nB'), 'A\nB');
+  assert.equal(normalizeNewlines('すでに\n改行あり \\n そのまま'), 'すでに\n改行あり \\n そのまま');
+  assert.equal(normalizeNewlines('パス C:\\notes\\file.txt'), 'パス C:\\notes\\file.txt');
+  assert.equal(normalizeNewlines('改行は `\\n` で書く'), '改行は `\\n` で書く');
+
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cards-nl-'));
+  t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
+  const { call } = await setup(t, { dataDir });
+  await call('update_project', { project: 'game' });
+  const created = await call('create_card', card({
+    question: '・項目1\\n・項目2\\nよいですか？',
+    supplement: '【見出し】\\n・補足A\\n・補足B',
+  }));
+  const loaded = await call('get_card', { card_id: created.card_id });
+  assert.equal(loaded.question, '・項目1\n・項目2\nよいですか？');
+  assert.equal(loaded.supplement, '【見出し】\n・補足A\n・補足B');
+
+  await call('reply_card', { card_id: created.card_id, text: '返信1\\n返信2' });
+  const replied = await call('get_card', { card_id: created.card_id });
+  assert.equal(replied.messages[0].text, '返信1\n返信2');
+
+  // 既存の保存データにリテラル \n が残っていても読み出し時に改行される
+  const db = new DatabaseSync(path.join(dataDir, 'projects', 'game.sqlite'));
+  const raw = JSON.parse(db.prepare('SELECT data FROM cards WHERE id = ?').get(created.card_id).data);
+  raw.supplement = '古い見出し\\n・古い項目';
+  db.prepare('UPDATE cards SET data = ? WHERE id = ?').run(JSON.stringify(raw), created.card_id);
+  db.close();
+  assert.equal((await call('get_card', { card_id: created.card_id })).supplement, '古い見出し\n・古い項目');
 });

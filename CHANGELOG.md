@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Added Light / Dark / Automatic appearance mode setting in Settings.
+- Normalized double-escaped literal `\n` sequences into real newlines when saving and reading cards and replies.
 
 ## 0.10.1
 

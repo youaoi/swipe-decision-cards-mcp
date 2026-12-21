@@ -36,8 +36,8 @@ function toolsFor(lang, guarded) {
     source: str('Whose report or request this is based on'),
     tag: str('Topic'),
     title: str(`Title (up to ${limits.title} characters)`),
-    question: str(`Question (up to ${limits.question} characters). Bullet points are fine. Word it so that Yes is the expected answer`),
-    supplement: str('Extra context, shown in the details sheet'),
+    question: str(`Question (up to ${limits.question} characters). Bullet points are fine; use actual newline characters (JSON \\n, not double-escaped \\\\n) for line breaks. Word it so that Yes is the expected answer`),
+    supplement: str('Extra context, shown in the details sheet. Use actual newline characters (JSON \\n, not double-escaped \\\\n) for line breaks'),
     kind: str('yesno (default) or choice', { enum: ['yesno', 'choice'] }),
     yes_label: str(`What happens on Yes (right swipe), up to ${limits.label} characters`),
     no_label: str(`What happens on No (left swipe), up to ${limits.label} characters. Required for yesno`),
@@ -148,7 +148,7 @@ function toolsFor(lang, guarded) {
     {
       name: 'reply_card',
       description: 'Reply to a send-back. By default the card goes back to unanswered.',
-      inputSchema: object({ card_id: str('Card ID'), text: str('Reply'), reopen: { type: 'boolean' } }, ['card_id', 'text']),
+      inputSchema: object({ card_id: str('Card ID'), text: str('Reply (use actual newline characters for line breaks)'), reopen: { type: 'boolean' } }, ['card_id', 'text']),
     },
   ];
 }
