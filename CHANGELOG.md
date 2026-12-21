@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.11.1
+
+- Clarified MCP instructions, tool descriptions (`kind`, `question`, `create_upload`, `get_card`), and fixed rules across all 4 languages so agents clearly distinguish `yesno`, `choice`, and `compare` cards, pass comparison images via `options[].upload_id` / `references[].upload_id`, group related cards with `tag`, and read `verdict.selected` / `selected_labels` / `selected_meta`.
+- Updated all 4 README files (`README.md`, `README.ja.md`, `README.ko.md`, `README.zh-CN.md`): concept, agent instruction templates, MCP tools table (clarifying the single `/mcp` endpoint), and push notification button exclusions for compare cards.
+
 ## 0.11.0
 
 - Added **Comparison Decision Cards** (`kind: "compare"`, one question per card) for side-by-side image comparisons and text/proposal comparisons.
