@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Added Light / Dark / Automatic appearance mode setting in Settings.
+
 ## 0.10.1
 
 - Fixed the refresh icon's arrowhead alignment and added a spinning icon and smooth width transition while refreshing.

@@ -56,7 +56,57 @@ const state = {
 };
 
 const TOKEN = 'cards.session';
+const THEME = 'cards.theme';
+const THEMES = ['auto', 'light', 'dark'];
 const strict = () => state.server.auth === 'strict';
+
+const darkMedia = matchMedia('(prefers-color-scheme: dark)');
+const loadTheme = () => {
+  try {
+    const saved = localStorage.getItem(THEME);
+    return THEMES.includes(saved) ? saved : 'auto';
+  } catch {
+    return 'auto';
+  }
+};
+state.theme = loadTheme();
+const effectiveTheme = () => (state.theme === 'auto' ? (darkMedia.matches ? 'dark' : 'light') : state.theme);
+
+let themeTimer;
+function applyTheme(animate = false) {
+  const root = document.documentElement;
+  if (animate && !reducedMotion()) {
+    root.classList.add('theme-switching');
+    clearTimeout(themeTimer);
+    themeTimer = setTimeout(() => root.classList.remove('theme-switching'), 260);
+  }
+  if (state.theme === 'auto') root.removeAttribute('data-theme');
+  else root.dataset.theme = state.theme;
+  document.querySelector('meta[name="color-scheme"]')?.setAttribute('content', state.theme === 'auto' ? 'light dark' : state.theme);
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', effectiveTheme() === 'dark' ? '#111418' : '#f0f2f4');
+}
+
+// 設定画面の見た目だけをその場で更新し、スイッチとチェックのアニメを途切れさせない
+function syncAppearanceUi() {
+  const active = effectiveTheme();
+  for (const mode of ['light', 'dark']) {
+    document.querySelector(`[data-key="theme-${mode}"]`)?.setAttribute('aria-checked', String(active === mode));
+  }
+  document.querySelector('[data-key="theme-auto"]')?.setAttribute('aria-checked', String(state.theme === 'auto'));
+}
+
+function setTheme(mode) {
+  if (!THEMES.includes(mode) || state.theme === mode) return;
+  state.theme = mode;
+  try {
+    localStorage.setItem(THEME, mode);
+  } catch {
+    // プライベートモード等で保存できなくても表示は切り替える
+  }
+  applyTheme(true);
+  syncAppearanceUi();
+}
+applyTheme();
 
 const DECISIONS = ['approve', 'reject', 'other'];
 const RANK = { urgent: 0, normal: 1, low: 2 };
@@ -1233,11 +1283,47 @@ function openRequests() {
   return undefined;
 }
 
+function themePreview(mode) {
+  return h('div', { class: `theme-preview ${mode}`, 'aria-hidden': 'true' },
+    h('div', { class: 'tp-bar' }),
+    h('div', { class: 'tp-card' },
+      h('span', { class: 'tp-pill' }),
+      h('span', { class: 'tp-line long' }),
+      h('span', { class: 'tp-line short' }),
+      h('span', { class: 'tp-box' })),
+    h('div', { class: 'tp-dots' },
+      h('span', { class: 'tp-dot no' }),
+      h('span', { class: 'tp-dot other' }),
+      h('span', { class: 'tp-dot yes' })));
+}
+
+function appearanceSettings() {
+  const active = effectiveTheme();
+  const option = (mode) => h('button', {
+    class: 'theme-option',
+    role: 'radio',
+    'data-key': `theme-${mode}`,
+    'aria-checked': String(active === mode),
+    onclick: () => setTheme(mode),
+  },
+  themePreview(mode),
+  h('span', {}, t(`theme.${mode}`)),
+  h('span', { class: 'theme-radio', 'aria-hidden': 'true' }, icon('check')));
+  return h('div', { class: 'box' },
+    group(t('settings.appearance'),
+      h('div', { class: 'theme-cards', role: 'radiogroup', 'aria-label': t('settings.appearance') },
+        option('light'),
+        option('dark')),
+      h('div', { class: 'theme-auto' },
+        toggle('theme-auto', t('theme.auto'), state.theme === 'auto', () => setTheme(state.theme === 'auto' ? effectiveTheme() : 'auto')))));
+}
+
 function settingsView() {
   return [
     h('p', { class: 'hint' }, t('settings.hint')),
     state.server.auth !== 'off' && deviceSettings(),
     h('div', { class: 'box' }, pushSettings()),
+    appearanceSettings(),
     globalSettings(),
     h('div', { class: 'box' }, h('small', {}, t('settings.fixedRuleTitle')), h('p', {}, t('settings.fixedRule'))),
     state.projects.map(projectPanel),
@@ -1555,6 +1641,11 @@ setInterval(tickUndo, 250);
 setInterval(() => { if (!document.hidden) refresh(); }, 15_000);
 window.addEventListener('resize', () => { if (state.view === 'deck' && !state.login) { state.rendered = ''; render(); } });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+darkMedia.addEventListener('change', () => {
+  if (state.theme !== 'auto') return;
+  applyTheme(true);
+  syncAppearanceUi();
+});
 setLanguage(matchLanguage(navigator.language) ?? 'en');
 if ('serviceWorker' in navigator) {
   // サーバーの更新で新しいサービスワーカーに替わったら、画面を読み込み直す（古い画面と新しいファイルが混ざらないように）。

@@ -16,7 +16,7 @@
 }
 
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme='light']) {
     --bg: #111418;
     --surface: #181b20;
     --sunken: #21262e;
@@ -25,6 +25,25 @@
     --text2: #b9c0ca;
     --muted: #8b939f;
   }
+}
+
+:root[data-theme='light'] { color-scheme: light; }
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --bg: #111418;
+  --surface: #181b20;
+  --sunken: #21262e;
+  --border: #3a414c;
+  --text: #eef0f3;
+  --text2: #b9c0ca;
+  --muted: #8b939f;
+}
+
+/* 外観モード切替時だけ背景と文字色を滑らかに馴染ませる */
+:root.theme-switching, :root.theme-switching body, :root.theme-switching .box,
+:root.theme-switching .project, :root.theme-switching nav, :root.theme-switching .button,
+:root.theme-switching .field input, :root.theme-switching .field select, :root.theme-switching .field textarea {
+  transition: background-color .22s ease, color .22s ease, border-color .22s ease;
 }
 
 /* 差し色を文字に使うときは、文字色を混ぜて読める濃さにする */
@@ -329,6 +348,46 @@ main.login > :last-child { margin-bottom: auto; }
   .actions { --big: 44px; --small: 36px; padding-block: 4px; }
   nav button { padding-block: 4px; }
 }
+
+/* ---- 外観モード（ライト・ダーク・自動） ---- */
+.theme-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 140px)); justify-content: center; gap: 20px; padding: 6px 0 10px; }
+.theme-option { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 4px; border-radius: 12px; color: var(--text); font-size: 13px; font-weight: 700; transition: transform .12s cubic-bezier(.2, .8, .2, 1); }
+.theme-option:active { transform: scale(.96); }
+.theme-preview {
+  width: 66px; height: 112px; padding: 6px 5px 7px; border-radius: 14px; border: 1.5px solid var(--border);
+  display: flex; flex-direction: column; gap: 5px; box-shadow: 0 3px 10px rgb(0 0 0 / .12);
+  transition: border-color .18s ease, box-shadow .18s ease;
+}
+.theme-option[aria-checked='true'] .theme-preview { border-color: var(--other); box-shadow: 0 0 0 2px color-mix(in srgb, var(--other) 28%, transparent); }
+.theme-preview.light { background: #f0f2f4; }
+.theme-preview.dark { background: #111418; }
+.tp-bar { width: 22px; height: 4px; margin: 0 auto; border-radius: 99px; background: rgb(128 136 148 / .45); }
+.tp-card { flex: 1; padding: 6px 5px; border-radius: 8px; display: flex; flex-direction: column; gap: 4px; }
+.theme-preview.light .tp-card { background: #ffffff; border: 1px solid #d4d8de; }
+.theme-preview.dark .tp-card { background: #181b20; border: 1px solid #3a414c; }
+.tp-pill { width: 22px; height: 5px; border-radius: 99px; background: #6d4ad9; }
+.tp-line { height: 4px; border-radius: 99px; }
+.tp-line.long { width: 88%; }
+.tp-line.short { width: 62%; }
+.theme-preview.light .tp-line { background: #d4d8de; }
+.theme-preview.dark .tp-line { background: #3a414c; }
+.tp-box { margin-top: auto; height: 14px; border-radius: 5px; }
+.theme-preview.light .tp-box { background: #ece8fa; }
+.theme-preview.dark .tp-box { background: #262138; }
+.tp-dots { display: flex; justify-content: center; gap: 6px; padding-top: 1px; }
+.tp-dot { width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid currentColor; }
+.tp-dot.no { color: var(--no); }
+.tp-dot.other { width: 8px; height: 8px; margin-top: 1px; color: var(--other); }
+.tp-dot.yes { color: var(--yes); }
+.theme-radio {
+  display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%;
+  border: 1.5px solid var(--border); background: transparent; color: #fff;
+  transition: background-color .18s ease, border-color .18s ease, transform .18s cubic-bezier(.2, .8, .2, 1);
+}
+.theme-radio svg { width: 13px; height: 13px; stroke-width: 3; opacity: 0; transform: scale(.5); transition: opacity .16s ease, transform .18s cubic-bezier(.2, .8, .2, 1); }
+.theme-option[aria-checked='true'] .theme-radio { border-color: var(--other); background: var(--other); }
+.theme-option[aria-checked='true'] .theme-radio svg { opacity: 1; transform: scale(1); }
+.theme-auto { padding-top: 10px; border-top: 1px solid var(--border); }
 
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; animation: none !important; }
