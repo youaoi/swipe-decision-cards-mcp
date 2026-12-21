@@ -36,9 +36,9 @@ function toolsFor(lang, guarded) {
     source: str('Whose report or request this is based on'),
     tag: str('Topic'),
     title: str(`Title (up to ${limits.title} characters)`),
-    question: str(`Question (up to ${limits.question} characters). Bullet points are fine; use actual newline characters (JSON \\n, not double-escaped \\\\n) for line breaks. Word it so that Yes is the expected answer`),
+    question: str(`Question (up to ${limits.question} characters). Bullet points are fine; use actual newline characters (JSON \\n, not double-escaped \\\\n) for line breaks. For yesno, word it so that Yes is the expected answer`),
     supplement: str('Extra context, shown in the details sheet. Use actual newline characters (JSON \\n, not double-escaped \\\\n) for line breaks'),
-    kind: str('yesno (default), choice, or compare (side-by-side image/text comparison; one question per card)', { enum: ['yesno', 'choice', 'compare'] }),
+    kind: str('yesno (default: approve/reject one proposal), choice (2-6 short options with a predicted pick), or compare (side-by-side image/text/proposal comparison; one question per card, reuse tag across related cards)', { enum: ['yesno', 'choice', 'compare'] }),
     yes_label: str(`What happens on Yes (right swipe), up to ${limits.label} characters`),
     no_label: str(`What happens on No (left swipe), up to ${limits.label} characters. Required for yesno`),
     yes_reason: str(`Why you expect the user to answer Yes (up to ${limits.yesReason} characters). Optional for compare`),
@@ -135,7 +135,7 @@ function toolsFor(lang, guarded) {
     },
     {
       name: 'create_upload',
-      description: 'Make a one-time URL to attach an image, video or file. Send it with the returned curl, then pass upload_id in attachments of create_card.',
+      description: 'Make a one-time URL to attach an image, video or file. Send it with the returned curl, then pass upload_id in attachments of create_card — or in options[].upload_id / references[].upload_id for kind "compare" (attached automatically, up to 12).',
       inputSchema: object({ project: str('Project'), filename: str('File name with extension') }, ['project', 'filename']),
     },
     {
@@ -150,7 +150,7 @@ function toolsFor(lang, guarded) {
     },
     {
       name: 'get_card',
-      description: 'Read a card and its answer. status open means unanswered. verdict is the answer. An id starting with r_ is a setting change request (status pending, approved, rejected, stale or replaced).',
+      description: 'Read a card and its answer. status open means unanswered. verdict is the answer (for choice/compare, check verdict.selected, plus selected_labels and selected_meta for compare). An id starting with r_ is a setting change request (status pending, approved, rejected, stale or replaced).',
       inputSchema: object({ card_id: str('Card ID') }, ['card_id']),
     },
     {
@@ -332,7 +332,7 @@ export function createMcpHttpServer({ store, notifier, changes, serverInfo, apiK
       { name: 'swipe-decision-cards', version },
       {
         capabilities: { tools: {} },
-        instructions: `When you need a decision from the user, make a decision card instead of waiting in chat. Read the guidelines with get_project first. Keep working on other things while you wait. Use kind "compare" (one question per card) when the user needs to compare images, text diffs, or multiple proposals side by side.\n${englishRules(store.language())}`,
+        instructions: `When you need a decision from the user, make a decision card instead of waiting in chat. Read the guidelines with get_project first. Keep working on other things while you wait. Choose kind by decision shape: "yesno" (default) to approve/reject one proposal, "choice" for 2-6 short options, or "compare" (one question per card; give related cards the same tag to group them) when the user needs to compare images, text diffs, or multiple detailed proposals side by side.\n${englishRules(store.language())}`,
       },
     );
     server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: toolsFor(store.language(), Boolean(changes)) }));

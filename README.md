@@ -35,7 +35,7 @@ The language is chosen in this order: the setting on the Settings screen → `--
 
 1. **"Yes" is always the expected answer.** Agents predict what you will say and phrase the question so that *Yes* is that prediction, so most cards take one swipe.
 2. **One card, one decision, readable at a glance.** Title 30 characters, question 160, reason 60 in Japanese and Chinese (1.5× in Korean, 2× in English). Longer context goes into the details sheet.
-3. **Anything that is not a simple yes or no has a place.** Approve with conditions, reject with a reason, send it back ("the premise is wrong"), or put it on hold.
+3. **Anything that is not a simple yes or no has a place.** Approve with conditions, reject with a reason, send it back ("the premise is wrong"), put it on hold, or compare images, text diffs, and multiple proposals side by side (`kind: "compare"`).
 4. **Projects are told apart by color.** Each project has its own color, writing guidelines and reason choices.
 5. **Risky features are off by default.**
 
@@ -87,6 +87,7 @@ The server already tells agents how to write cards. *When* to use them is up to 
 When you need my decision, make a card in the project `my-app` instead of stopping to wait in chat.
 
 - Make a card for: choosing an approach, confirming the spec, before publishing, deleting or spending money
+- Use `kind: "compare"` (one question per card; reuse the same `tag` across related cards) when comparing images, text diffs, or multiple detailed proposals side by side
 - Do not make one for: things you can find out yourself, small decisions that are easy to undo
 - If we are talking and I will answer right away, just ask in chat
 - If these tools are not available, ask in chat. Never skip the approval
@@ -105,6 +106,7 @@ Check with `list_cards` between tasks and when you start again, not in a tight l
 
 - Rejected (`approved: false`): do not do it. If you went ahead provisionally, undo it
 - With conditions (`has_conditions`): read them with `get_card` and follow them
+- Selection/compare (`choice` / `compare`): read `verdict.selected` (plus `selected_labels` and `selected_meta` for `compare`)
 - Sent back (`returned`): answer with `reply_card`
 - On hold (`hold`): do not go ahead
 - Once you have acted on an answer, close the card (`close_reason` of `update_card`)
@@ -120,6 +122,7 @@ When you need my decision, make a decision card instead of stopping to wait in c
 Use the repository (or folder) name as the card project: lowercase letters, digits and hyphens, up to 40 characters. If it does not exist yet, create it with `update_project`. Act only on cards of that project.
 
 - Make a card for: choosing an approach, confirming the spec, before publishing, deleting or spending money
+- Use `kind: "compare"` (one question per card; reuse the same `tag` across related cards) when comparing images, text diffs, or multiple detailed proposals side by side
 - Do not make one for: things you can find out yourself, small decisions that are easy to undo
 - If we are talking and I will answer right away, just ask in chat
 - If these tools are not available, ask in chat. Never skip the approval
@@ -139,6 +142,7 @@ Check this project with `list_cards` between tasks and when you start again, not
 
 - Rejected (`approved: false`): do not do it. If you went ahead provisionally, undo it
 - With conditions (`has_conditions`): read them with `get_card` and follow them
+- Selection/compare (`choice` / `compare`): read `verdict.selected` (plus `selected_labels` and `selected_meta` for `compare`)
 - Sent back (`returned`): answer with `reply_card`
 - On hold (`hold`): do not go ahead
 - Once you have acted on an answer, close the card (`close_reason` of `update_card`)
@@ -219,14 +223,16 @@ Swipe approval of high-risk cards cannot be changed without the `--allow-high-ri
 
 ## MCP tools
 
+All card kinds (`yesno`, `choice`, `compare`) share the **single `/mcp` endpoint** and the same `create_card` / `create_upload` tools.
+
 | Tool | What it does |
 | --- | --- |
 | `get_project` | Read a project's writing guidelines and their revision (`guidelines_rev`), with the card language, fixed rules and length limits, or list projects |
 | `update_project` | Create or change a project: name, color, icon, order, pause, notifications, guidelines, reason choices |
 | `get_settings` / `update_settings` | Read all settings / change global settings (language, quiet hours) |
-| `create_upload` | Get a one-time upload URL (10 minutes). Images 20 MB, videos 95 MB, other files 50 MB |
-| `create_card` | Create a card. Refused if `guidelines_rev` is out of date, so agents read the guidelines first |
-| `get_card` / `list_cards` | Read answers. `get_card` also reads the status of a setting change request |
+| `create_upload` | Get a one-time upload URL (10 minutes). Images 20 MB, videos 95 MB, other files 50 MB. Pass `upload_id` in `attachments`, or in `options[].upload_id` / `references[].upload_id` for `kind: "compare"` (up to 12 files) |
+| `create_card` | Create a card (`kind`: `"yesno"`, `"choice"`, or `"compare"`). Refused if `guidelines_rev` is out of date, so agents read the guidelines first |
+| `get_card` / `list_cards` | Read answers (`verdict.selected`, plus `selected_labels` and `selected_meta` for `compare`). `get_card` also reads the status of a setting change request |
 | `update_card` | Edit a card (its `rev` goes up and earlier answers no longer apply) or close it |
 | `reply_card` | Answer a returned card |
 
@@ -257,7 +263,7 @@ A device where you added the web UI to the Home Screen can receive notifications
 - `urgent` cards always arrive. For `normal` cards each device chooses **one by one**, **in a digest** (same schedule as above) or **do not receive**. Paused projects, per-project notification settings and quiet hours apply as they do for ntfy.
 - The icon shows the number of waiting cards (the app badge). On iPhone it is updated when a notification arrives and while the app is open.
 - Only the card **title** is sent, through the push service of the browser vendor (Apple, Google, Mozilla or Microsoft), end-to-end encrypted. The question is not included.
-- A normal card received one by one gets **approve / reject buttons** in the notification, on browsers that support them (Chrome on Android and computers). iPhone does not show them: tap the notification to open the card. High-risk cards and choice cards never get buttons. The buttons carry a token for that card and revision, valid for 24 hours, so a card can only be answered once from the notification (you can still open the card in the app to change your answer).
+- A normal card received one by one gets **approve / reject buttons** in the notification, on browsers that support them (Chrome on Android and computers). iPhone does not show them: tap the notification to open the card. High-risk, choice, and compare cards never get buttons. The buttons carry a token for that card and revision, valid for 24 hours, so a card can only be answered once from the notification (you can still open the card in the app to change your answer).
 - Security notices (device registration or removal, resets, registration codes) and setting change requests are shown in the app and sent via `CARDS_NTFY_URL`, not via push notifications.
 - Removing a device in Settings also removes its push subscription.
 - The web UI keeps its files (scripts, styles, icons) in the browser, so it opens quickly. They are replaced when the server's files change.

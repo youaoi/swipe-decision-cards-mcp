@@ -35,7 +35,7 @@
 
 1. **“Yes” 永远是预测的回答。** AI 先预测你会怎么回答，让 *Yes* 对应该预测来提问，多数卡片一次滑动即可完成。
 2. **一张卡片一个决定，一眼能读完。** 中文和日文的标题 30 字、问题 160 字、理由 60 字（韩语为 1.5 倍，英语为 2 倍）。长说明放在详情页。
-3. **不是简单的是或否，也有去处。** 附条件批准、写明理由否决、退回（“前提不对”）、搁置。
+3. **不是简单的是或否，也有去处。** 附条件批准、写明理由否决、退回（“前提不对”）、搁置，以及并排对比图片、文本差异或多个方案的对比决策卡片（`kind: "compare"`）。
 4. **用颜色区分项目。** 每个项目有自己的颜色、写作方针和理由选项。
 5. **降低安全性的功能默认关闭。**
 
@@ -87,6 +87,7 @@ claude mcp add --transport http swipe-decision-cards http://127.0.0.1:8792/mcp \
 需要我做决定时，不要在对话里停下来等待，而是在项目 `my-app` 中创建卡片。
 
 - 需要建卡：选择方案、确认需求、发布、删除或付费之前的批准
+- 使用 `kind: "compare"`：对比图片、文本差异或多个方案（每卡一问，相关卡片使用相同 `tag` 分组）
 - 不需要建卡：自己查一下就能知道的事、很容易撤销的小决定
 - 正在对话、我能马上回答的确认，直接在对话里问
 - 这些工具不可用时，在对话里询问。不得省略批准
@@ -105,6 +106,7 @@ claude mcp add --transport http swipe-decision-cards http://127.0.0.1:8792/mcp \
 
 - 被拒绝（`approved: false`）：不要执行。如果已先行推进，撤销改动
 - 带条件（`has_conditions`）：用 `get_card` 读取条件并遵守
+- 选择/对比（`choice` / `compare`）：读取 `verdict.selected`（`compare` 同时查看 `selected_labels` 和 `selected_meta`）
 - 退回（`returned`）：用 `reply_card` 回复
 - 搁置（`hold`）：不要推进
 - 按回答处理完后，关闭卡片（`update_card` 的 `close_reason`）
@@ -120,6 +122,7 @@ claude mcp add --transport http swipe-decision-cards http://127.0.0.1:8792/mcp \
 卡片的项目名使用仓库（或文件夹）名称：小写字母、数字和连字符，最多 40 个字符。如果还没有，用 `update_project` 创建。只处理该项目的卡片。
 
 - 需要建卡：选择方案、确认需求、发布、删除或付费之前的批准
+- 使用 `kind: "compare"`：对比图片、文本差异或多个方案（每卡一问，相关卡片使用相同 `tag` 分组）
 - 不需要建卡：自己查一下就能知道的事、很容易撤销的小决定
 - 正在对话、我能马上回答的确认，直接在对话里问
 - 这些工具不可用时，在对话里询问。不得省略批准
@@ -139,6 +142,7 @@ claude mcp add --transport http swipe-decision-cards http://127.0.0.1:8792/mcp \
 
 - 被拒绝（`approved: false`）：不要执行。如果已先行推进，撤销改动
 - 带条件（`has_conditions`）：用 `get_card` 读取条件并遵守
+- 选择/对比（`choice` / `compare`）：读取 `verdict.selected`（`compare` 同时查看 `selected_labels` 和 `selected_meta`）
 - 退回（`returned`）：用 `reply_card` 回复
 - 搁置（`hold`）：不要推进
 - 按回答处理完后，关闭卡片（`update_card` 的 `close_reason`）
@@ -219,14 +223,16 @@ npx -y swipe-decision-cards-mcp auth code    # 如果启动时指定了 --data-d
 
 ## MCP 工具
 
+`yesno`、`choice`、`compare` 均共用**同一个 `/mcp` 端点**以及 `create_card` / `create_upload` 工具。
+
 | 工具 | 作用 |
 | --- | --- |
 | `get_project` | 读取项目的创建方针和版本号（`guidelines_rev`）、卡片语言、固定规则和字数上限；不带参数时返回项目列表 |
 | `update_project` | 创建或修改项目：名称、颜色、图标、排序、暂停、通知、创建方针、理由选项 |
 | `get_settings` / `update_settings` | 读取全部设置／修改全局设置（语言、免打扰时段） |
-| `create_upload` | 获取一次性上传 URL（10 分钟）。图片 20 MB，视频 95 MB，其他文件 50 MB |
-| `create_card` | 创建卡片。`guidelines_rev` 过期时会拒绝，因此 AI 会先读方针 |
-| `get_card` / `list_cards` | 读取回答。`get_card` 也可读取设置变更请求的状态 |
+| `create_upload` | 获取一次性上传 URL（10 分钟）。图片 20 MB，视频 95 MB，其他文件 50 MB。`upload_id` 可传入 `attachments`，或 `kind: "compare"` 的 `options[].upload_id` / `references[].upload_id`（最多 12 个） |
+| `create_card` | 创建卡片（`kind`: `"yesno"`、`"choice"` 或 `"compare"`）。`guidelines_rev` 过期时会拒绝，因此 AI 会先读方针 |
+| `get_card` / `list_cards` | 读取回答（`choice` / `compare` 返回 `verdict.selected`，`compare` 同时返回 `selected_labels` 和 `selected_meta`）。`get_card` 也可读取设置变更请求的状态 |
 | `update_card` | 修改卡片（`rev` 递增，之前的回答失效）或关闭 |
 | `reply_card` | 回复被退回的卡片 |
 
@@ -257,7 +263,7 @@ npx -y swipe-decision-cards-mcp auth code    # 如果启动时指定了 --data-d
 - `urgent` 一定会送达。`normal` 可按设备选择**逐张**、**汇总**（间隔同上）或**不接收**。暂停、各项目的通知设置和免打扰时段的效果与 ntfy 相同。
 - 图标角标显示待回答卡片的数量。在 iPhone 上，会在通知送达时以及应用打开期间更新。
 - 只发送**标题**，并以加密状态经过浏览器厂商（Apple、Google、Mozilla、Microsoft）的推送服务。不包含问题内容。
-- 逐张接收的普通卡片，在支持的浏览器（Android 和电脑上的 Chrome）中，通知里会带有**批准/拒绝按钮**。iPhone 不会显示，请点按通知打开卡片。高风险卡片和选择题卡片不带按钮。按钮内含只对该卡片和该版本有效、24 小时内可用的令牌，从通知只能回答一次（在应用中打开卡片仍可修改回答）。
+- 逐张接收的普通卡片，在支持的浏览器（Android 和电脑上的 Chrome）中，通知里会带有**批准/拒绝按钮**。iPhone 不会显示，请点按通知打开卡片。高风险卡片、选择题卡片和对比卡片不带按钮。按钮内含只对该卡片和该版本有效、24 小时内可用的令牌，从通知只能回答一次（在应用中打开卡片仍可修改回答）。
 - 安全提醒（注册或删除设备、重置、签发注册码）和设置变更请求会在应用中显示并通过 `CARDS_NTFY_URL` 发送（不通过推送通知发送）。
 - 在设置中删除设备时，该设备的订阅也会一并删除。
 - 回答界面的文件（脚本、样式、图标）会保存在浏览器中，因此打开很快。服务器端的文件变化后会自动替换。
