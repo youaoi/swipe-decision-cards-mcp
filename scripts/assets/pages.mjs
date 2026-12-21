@@ -35,8 +35,8 @@ const arrow = (direction, size = 24) => `<svg class="arrow" width="${size}" heig
 
 const COVER = {
   en: {
-    headline: ['Agents queue', 'their questions.', 'You swipe.'],
-    sub: 'An MCP server with a small web app. Your agents keep working, and you answer from your phone when you have a minute.',
+    headline: ["Don't stop the AI.", 'Swipe to decide', 'in spare moments.'],
+    sub: 'An MCP server with a small web app. Agents queue decisions as cards, and you answer from your phone when you have a minute.',
     gestures: ['Reject', 'Details', 'Approve', 'Compare'],
     setup: 'Recommended setup',
     steps: [
@@ -48,8 +48,8 @@ const COVER = {
     ],
   },
   ja: {
-    headline: ['AI は判断を', 'カードに溜める。', '人はスワイプで答える。'],
-    sub: 'MCP サーバーと小さな Web アプリ。AI は作業を止めずに進め、人は空いた時間にスマートフォンで答えます。',
+    headline: ['AIを止めないで', '〜判断は親指で スキマ時間に〜'],
+    sub: 'MCP サーバーと小さな Web アプリ。AI は判断事項をカードに溜め、人は空いた時間にスマートフォンで答えます。',
     gestures: ['否認', '詳細', '承認', '比較'],
     setup: 'おすすめの構成',
     steps: [
@@ -105,9 +105,9 @@ body { word-break: auto-phrase; background: ${COLORS.ink}; color: #fff; display:
 .brand img { width: 32px; height: 32px; }
 .brand img.app { width: 46px; height: 46px; }
 .name { margin-left: 6px; font-size: 27px; color: #b3a5f5; letter-spacing: -.01em; }
-h1 { margin-top: 20px; font-size: ${lang === 'ja' ? 52 : 62}px; line-height: 1.17; font-weight: 800; letter-spacing: ${lang === 'ja' ? '0' : '-.02em'}; }
+h1 { margin-top: 20px; font-size: ${lang === 'ja' ? 76 : 60}px; line-height: 1.17; font-weight: 800; letter-spacing: ${lang === 'ja' ? '-.01em' : '-.02em'}; }
 h1 span { display: block; white-space: nowrap; }
-h1 span:last-child { color: #5fd3a2; }
+h1 span:last-child { color: #5fd3a2; ${lang === 'ja' ? 'margin-top: 12px; font-size: 40px; line-height: 1.3; letter-spacing: -.01em;' : ''} }
 .sub { margin-top: 20px; max-width: 630px; font-size: ${lang === 'ja' ? 21 : 23}px; line-height: 1.55; color: #c6c2d3; }
 .gestures { margin-top: 24px; display: flex; gap: 24px; list-style: none; font-size: 22px; font-weight: 700; }
 .gestures li { display: flex; align-items: center; gap: 10px; white-space: nowrap; }
