@@ -46,7 +46,7 @@ The language is chosen in this order: the setting on the Settings screen → `--
 - Node.js 24 or later
 - To answer from a phone, a private way to reach your machine, such as [Tailscale](https://tailscale.com/)
 
-Runtime dependencies are `@modelcontextprotocol/sdk` and `@simplewebauthn/server` (passkeys). Data is stored in SQLite (one file per project) with `node:sqlite`.
+Runtime dependencies are `@modelcontextprotocol/sdk`, `@simplewebauthn/server` (passkeys), `uqr` (QR codes) and `web-push` (Web Push). Data is stored in SQLite (one file per project) with `node:sqlite`.
 
 ## Quick start
 
@@ -232,7 +232,7 @@ All card kinds (`yesno`, `choice`, `compare`) share the **single `/mcp` endpoint
 | `get_settings` / `update_settings` | Read all settings / change global settings (language, quiet hours) |
 | `create_upload` | Get a one-time upload URL (10 minutes). Images 20 MB, videos 95 MB, other files 50 MB. Pass `upload_id` in `attachments`, or in `options[].upload_id` / `references[].upload_id` for `kind: "compare"` (up to 12 files) |
 | `create_card` | Create a card (`kind`: `"yesno"`, `"choice"`, or `"compare"`). Refused if `guidelines_rev` is out of date, so agents read the guidelines first |
-| `get_card` / `list_cards` | Read answers (`verdict.selected`, plus `selected_labels` and `selected_meta` for `compare`). `get_card` also reads the status of a setting change request |
+| `get_card` / `list_cards` | Read answers (`verdict.selected`, plus `selected_labels` and `selected_meta` for `compare`, and `verdict.by` when answered from Slack). `get_card` also reads the status of a setting change request |
 | `update_card` | Edit a card (its `rev` goes up and earlier answers no longer apply) or close it |
 | `reply_card` | Answer a returned card |
 

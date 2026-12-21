@@ -46,7 +46,7 @@
 - Node.js 24 或更高版本
 - 若要在手机上回答，需要一种只有你的设备能访问这台电脑的方式，例如 [Tailscale](https://tailscale.com/)
 
-运行时依赖为 `@modelcontextprotocol/sdk` 和 `@simplewebauthn/server`（通行密钥）。数据用 `node:sqlite` 保存在 SQLite 中（每个项目一个文件）。
+运行时依赖为 `@modelcontextprotocol/sdk`、`@simplewebauthn/server`（通行密钥）、`uqr`（二维码）和 `web-push`（Web Push）。数据用 `node:sqlite` 保存在 SQLite 中（每个项目一个文件）。
 
 ## 快速开始
 
@@ -232,7 +232,7 @@ npx -y swipe-decision-cards-mcp auth code    # 如果启动时指定了 --data-d
 | `get_settings` / `update_settings` | 读取全部设置／修改全局设置（语言、免打扰时段） |
 | `create_upload` | 获取一次性上传 URL（10 分钟）。图片 20 MB，视频 95 MB，其他文件 50 MB。`upload_id` 可传入 `attachments`，或 `kind: "compare"` 的 `options[].upload_id` / `references[].upload_id`（最多 12 个） |
 | `create_card` | 创建卡片（`kind`: `"yesno"`、`"choice"` 或 `"compare"`）。`guidelines_rev` 过期时会拒绝，因此 AI 会先读方针 |
-| `get_card` / `list_cards` | 读取回答（`choice` / `compare` 返回 `verdict.selected`，`compare` 同时返回 `selected_labels` 和 `selected_meta`）。`get_card` 也可读取设置变更请求的状态 |
+| `get_card` / `list_cards` | 读取回答（`choice` / `compare` 返回 `verdict.selected`，`compare` 同时返回 `selected_labels` 和 `selected_meta`，从 Slack 回答时还会返回回答人 `verdict.by`）。`get_card` 也可读取设置变更请求的状态 |
 | `update_card` | 修改卡片（`rev` 递增，之前的回答失效）或关闭 |
 | `reply_card` | 回复被退回的卡片 |
 

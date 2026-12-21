@@ -46,7 +46,7 @@ MCP サーバーと小さな Web アプリです。AI エージェントは判�
 - Node.js 24 以上
 - スマートフォンから回答する場合は、[Tailscale](https://tailscale.com/) など、自分の端末だけでサーバーのコンピューターに届く手段
 
-依存は `@modelcontextprotocol/sdk` と `@simplewebauthn/server`（パスキー）です。保存には `node:sqlite` を使います（プロジェクトごとに1ファイル）。
+依存は `@modelcontextprotocol/sdk`、`@simplewebauthn/server`（パスキー）、`uqr`（QR コード）、`web-push`（プッシュ通知）です。保存には `node:sqlite` を使います（プロジェクトごとに1ファイル）。
 
 ## 起動
 
@@ -232,7 +232,7 @@ npx -y swipe-decision-cards-mcp auth code    # --data-dir を指定して起動�
 | `get_settings` / `update_settings` | 設定の一覧を読む／全体の設定（言語、通知しない時間帯）を変える |
 | `create_upload` | 添付用の使い捨て URL（10分間有効）。画像20MB、動画95MB、その他50MBまで。`upload_id` は `attachments`、または `kind: "compare"` の `options[].upload_id` / `references[].upload_id` に渡す（最大12件） |
 | `create_card` | カードを作る（`kind`: `"yesno"` / `"choice"` / `"compare"`）。`guidelines_rev` が古いと拒否するので、AI は方針を読んでから作る |
-| `get_card` / `list_cards` | 回答を読む（`choice` / `compare` は `verdict.selected`、`compare` は `selected_labels` / `selected_meta` も返す）。`get_card` は設定の変更リクエストの状態も返す |
+| `get_card` / `list_cards` | 回答を読む（`choice` / `compare` は `verdict.selected`、`compare` は `selected_labels` / `selected_meta`、Slack 回答時は回答者 `verdict.by` も返す）。`get_card` は設定の変更リクエストの状態も返す |
 | `update_card` | 直す（`rev` が上がり、前の回答は無効）／終了にする |
 | `reply_card` | 差し戻されたカードに返事をする |
 

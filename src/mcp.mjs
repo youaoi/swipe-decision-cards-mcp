@@ -150,7 +150,7 @@ function toolsFor(lang, guarded) {
     },
     {
       name: 'get_card',
-      description: 'Read a card and its answer. status open means unanswered. verdict is the answer (for choice/compare, check verdict.selected, plus selected_labels and selected_meta for compare). An id starting with r_ is a setting change request (status pending, approved, rejected, stale or replaced).',
+      description: 'Read a card and its answer. status open means unanswered. verdict is the answer (for choice/compare, check verdict.selected, plus selected_labels and selected_meta for compare; when answered from Slack, verdict.by holds the responder { id, name }). An id starting with r_ is a setting change request (status pending, approved, rejected, stale or replaced).',
       inputSchema: object({ card_id: str('Card ID') }, ['card_id']),
     },
     {

@@ -46,7 +46,7 @@ MCP 서버와 작은 웹 앱입니다. AI 에이전트는 판단이 필요하면
 - Node.js 24 이상
 - 스마트폰에서 답하려면 [Tailscale](https://tailscale.com/)처럼 본인의 기기만 이 컴퓨터에 접속할 수 있는 수단
 
-실행에 필요한 의존성은 `@modelcontextprotocol/sdk`와 `@simplewebauthn/server`(패스키)입니다. 데이터는 `node:sqlite`로 SQLite에 저장합니다 (프로젝트마다 파일 하나).
+실행에 필요한 의존성은 `@modelcontextprotocol/sdk`, `@simplewebauthn/server`(패스키), `uqr`(QR 코드), `web-push`(웹 푸시)입니다. 데이터는 `node:sqlite`로 SQLite에 저장합니다 (프로젝트마다 파일 하나).
 
 ## 시작하기
 
@@ -232,7 +232,7 @@ npx -y swipe-decision-cards-mcp auth code    # --data-dir을 지정해 시작했
 | `get_settings` / `update_settings` | 모든 설정 읽기 / 전체 설정(언어, 알림 끄는 시간대) 변경 |
 | `create_upload` | 일회용 업로드 URL(10분). 이미지 20MB, 동영상 95MB, 기타 50MB. `upload_id`는 `attachments` 또는 `kind: "compare"`의 `options[].upload_id` / `references[].upload_id`에 전달(최대 12개) |
 | `create_card` | 카드 만들기(`kind`: `"yesno"`, `"choice"`, `"compare"`). `guidelines_rev`가 오래되면 거절하므로 AI는 먼저 방침을 읽습니다 |
-| `get_card` / `list_cards` | 답 읽기(`choice` / `compare`는 `verdict.selected`, `compare`는 `selected_labels` / `selected_meta` 포함). `get_card`는 설정 변경 요청의 상태도 읽습니다 |
+| `get_card` / `list_cards` | 답 읽기(`choice` / `compare`는 `verdict.selected`, `compare`는 `selected_labels` / `selected_meta`, Slack 답변 시 답변자 `verdict.by` 포함). `get_card`는 설정 변경 요청의 상태도 읽습니다 |
 | `update_card` | 카드 수정(`rev`가 올라가고 이전 답은 무효) 또는 종료 |
 | `reply_card` | 되돌아온 카드에 답장 |
 
