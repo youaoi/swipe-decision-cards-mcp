@@ -203,7 +203,8 @@ While no device is registered, cards and projects from agents are still accepted
 As soon as you start swiping, the card is covered by a color with the label of that choice (for example "Ship it" / "Wait"). Every gesture also has a button, which plays the same motion.
 
 - An answer is stored immediately and becomes final after 5 seconds. Agents cannot see it before that.
-- Cards with `risk: high`, and cards whose text does not fit on the screen, must be approved from the details sheet.
+- Cards with `risk: high`, cards with `kind: "compare"`, and cards whose text does not fit on the screen, must be approved from the details/comparison sheet.
+- `kind: "compare"` cards put images or text proposals side by side (one question per card) with optional reference baselines, equal-scale `focus_box` crops, a synchronized zoom/Before-After wipe modal, blind mode, criteria tables, and line diffs.
 - Approving with a reason or a note sets `has_conditions: true`.
 - "Other" sends the card back to the agent (`returned`), or holds it (`hold`).
 

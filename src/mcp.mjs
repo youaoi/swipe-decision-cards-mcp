@@ -38,10 +38,10 @@ function toolsFor(lang, guarded) {
     title: str(`Title (up to ${limits.title} characters)`),
     question: str(`Question (up to ${limits.question} characters). Bullet points are fine; use actual newline characters (JSON \\n, not double-escaped \\\\n) for line breaks. Word it so that Yes is the expected answer`),
     supplement: str('Extra context, shown in the details sheet. Use actual newline characters (JSON \\n, not double-escaped \\\\n) for line breaks'),
-    kind: str('yesno (default) or choice', { enum: ['yesno', 'choice'] }),
+    kind: str('yesno (default), choice, or compare (side-by-side image/text comparison; one question per card)', { enum: ['yesno', 'choice', 'compare'] }),
     yes_label: str(`What happens on Yes (right swipe), up to ${limits.label} characters`),
     no_label: str(`What happens on No (left swipe), up to ${limits.label} characters. Required for yesno`),
-    yes_reason: str(`Why you expect the user to answer Yes (up to ${limits.yesReason} characters)`),
+    yes_reason: str(`Why you expect the user to answer Yes (up to ${limits.yesReason} characters). Optional for compare`),
     urgency: str('urgent = notify now / normal = digest / low = no notification', { enum: ['urgent', 'normal', 'low'] }),
     complexity: { type: 'integer', enum: [1, 2, 3], description: '1 = quick 2 = read the supplement 3 = take time' },
     risk: str('high for anything irreversible such as delete, release or charge', { enum: ['normal', 'high'] }),
@@ -49,11 +49,38 @@ function toolsFor(lang, guarded) {
     due_at: str('Deadline (ISO 8601)'),
     options: {
       type: 'array',
-      description: 'Options for choice (2 to 6)',
-      items: object({ value: str('Identifier'), label: str('Label'), desc: str('Description') }, ['value', 'label']),
+      description: 'Options for choice or compare (2 to 6)',
+      items: object({
+        value: str('Identifier'),
+        label: str('Label'),
+        desc: str('Description'),
+        detail: str('Full text or proposal for compare (use actual newline characters)'),
+        badge: str('Short badge label (e.g. A, B, C), up to 4 characters (compare)'),
+        upload_id: str('upload_id from create_upload for this option image (compare)'),
+        meta: str('Metadata such as model name; hidden while blind is true and card is open (compare)'),
+        metrics: { type: 'object', description: 'Map of criterion label to short value (compare)', additionalProperties: { type: 'string' } },
+      }, ['value', 'label']),
     },
-    multi: { type: 'boolean', description: 'Whether several options can be picked (choice)' },
-    predicted: { type: 'array', items: { type: 'string' }, description: 'For choice: the values you expect the user to pick' },
+    multi: { type: 'boolean', description: 'Whether several options can be picked (choice or compare)' },
+    predicted: { type: 'array', items: { type: 'string' }, description: 'For choice (required) or compare (optional): the values you expect the user to pick' },
+    blind: { type: 'boolean', description: 'Hide meta and predicted until answered (compare)' },
+    criteria: { type: 'array', items: { type: 'string' }, description: 'Comparison criteria labels, up to 5 (compare)' },
+    references: {
+      type: 'array',
+      description: 'Up to 2 reference items (baseline image or text) for compare',
+      items: object({
+        label: str('Reference label'),
+        upload_id: str('upload_id from create_upload for reference image'),
+        text: str('Reference text for diff comparison (use actual newline characters)'),
+      }, ['label']),
+    },
+    focus_box: object({
+      x: { type: 'number', description: 'Left offset (0 to 1)' },
+      y: { type: 'number', description: 'Top offset (0 to 1)' },
+      w: { type: 'number', description: 'Width (0 to 1)' },
+      h: { type: 'number', description: 'Height (0 to 1)' },
+      label: str('Optional label for the cropped focus area'),
+    }, ['x', 'y', 'w', 'h']),
     extra_reasons: { ...reasonsSchema, description: 'Reason choices for this card only (3 in total at most)' },
   };
   const attachmentsSchema = {
@@ -119,7 +146,7 @@ function toolsFor(lang, guarded) {
         guidelines_rev: { type: 'integer', description: 'The revision read with get_project' },
         ...cardProperties,
         attachments: attachmentsSchema,
-      }, ['project', 'guidelines_rev', 'asker', 'title', 'question', 'yes_label', 'yes_reason']),
+      }, ['project', 'guidelines_rev', 'asker', 'title', 'question']),
     },
     {
       name: 'get_card',
@@ -305,7 +332,7 @@ export function createMcpHttpServer({ store, notifier, changes, serverInfo, apiK
       { name: 'swipe-decision-cards', version },
       {
         capabilities: { tools: {} },
-        instructions: `When you need a decision from the user, make a decision card instead of waiting in chat. Read the guidelines with get_project first. Keep working on other things while you wait.\n${englishRules(store.language())}`,
+        instructions: `When you need a decision from the user, make a decision card instead of waiting in chat. Read the guidelines with get_project first. Keep working on other things while you wait. Use kind "compare" (one question per card) when the user needs to compare images, text diffs, or multiple proposals side by side.\n${englishRules(store.language())}`,
       },
     );
     server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: toolsFor(store.language(), Boolean(changes)) }));

@@ -165,7 +165,7 @@ function normalizeReasons(value, fallback) {
 function cardData(input, current, t, changed) {
   const limit = (field, key) => (changed && !(field in changed) ? MAX_LIMITS : current)[key];
   const limits = current;
-  const kind = oneOf(input.kind, 'kind', ['yesno', 'choice'], 'yesno');
+  const kind = oneOf(input.kind, 'kind', ['yesno', 'choice', 'compare'], 'yesno');
   const data = {
     asker: text(input.asker, 'asker', limits.shortText, { required: true }),
     source: text(input.source, 'source', limits.shortText),
@@ -174,9 +174,9 @@ function cardData(input, current, t, changed) {
     question: text(input.question, 'question', limit('question', 'question'), { required: true, multiline: true }),
     supplement: text(input.supplement, 'supplement', limits.supplement, { multiline: true }),
     kind,
-    yes_label: text(input.yes_label, 'yes_label', limit('yes_label', 'label'), { required: true }),
+    yes_label: text(input.yes_label, 'yes_label', limit('yes_label', 'label'), { required: kind !== 'compare' }) || t('compare.choose'),
     no_label: text(input.no_label, 'no_label', limit('no_label', 'label'), { required: kind === 'yesno' }) || t('card.reselect'),
-    yes_reason: text(input.yes_reason, 'yes_reason', limit('yes_reason', 'yesReason'), { required: true }),
+    yes_reason: text(input.yes_reason, 'yes_reason', limit('yes_reason', 'yesReason'), { required: kind !== 'compare' }),
     urgency: oneOf(input.urgency, 'urgency', ['urgent', 'normal', 'low'], 'normal'),
     complexity: oneOf(input.complexity, 'complexity', [1, 2, 3], 1),
     risk: oneOf(input.risk, 'risk', ['normal', 'high'], 'normal'),
@@ -185,6 +185,10 @@ function cardData(input, current, t, changed) {
     options: [],
     multi: false,
     predicted: [],
+    blind: false,
+    criteria: [],
+    references: [],
+    focus_box: null,
     extra_reasons: { approve: [], reject: [], other: [] },
   };
   if (data.due_at && Number.isNaN(Date.parse(data.due_at))) fail('error.date');
@@ -204,6 +208,59 @@ function cardData(input, current, t, changed) {
     if (!data.predicted.length) fail('error.predictedRequired');
     if (data.predicted.some((v) => !values.includes(v))) fail('error.predictedUnknown');
     if (!data.multi && data.predicted.length > 1) fail('error.predictedSingle');
+  }
+
+  if (kind === 'compare') {
+    const options = input.options;
+    if (!Array.isArray(options) || options.length < 2 || options.length > 6) fail('error.options');
+    data.criteria = stringList(input.criteria, 'criteria', 5, limits.shortText);
+    data.options = options.map((o, i) => {
+      let metrics = {};
+      if (o?.metrics !== undefined && o?.metrics !== null) {
+        if (typeof o.metrics !== 'object' || Array.isArray(o.metrics)) fail('error.compareMetrics');
+        const entries = Object.entries(o.metrics);
+        if (entries.length > 0 && !data.criteria.length) fail('error.compareMetrics');
+        for (const [key, val] of entries) {
+          if (!data.criteria.includes(key)) fail('error.compareMetrics');
+          metrics[key] = text(val, 'options.metrics', limits.shortText);
+        }
+      }
+      return {
+        value: text(o?.value, 'options.value', limits.shortText, { required: true }),
+        label: text(o?.label, 'options.label', limits.shortText, { required: true }),
+        desc: text(o?.desc, 'options.desc', limit('options', 'yesReason')),
+        detail: text(o?.detail, 'options.detail', limits.supplement, { multiline: true }),
+        badge: text(o?.badge, 'options.badge', 4) || String.fromCharCode(65 + i),
+        attachment_id: text(o?.upload_id ?? o?.attachment_id, 'options.upload_id', 40),
+        meta: text(o?.meta, 'options.meta', limits.shortText),
+        metrics,
+      };
+    });
+    const values = data.options.map((o) => o.value);
+    if (new Set(values).size !== values.length) fail('error.optionValueDuplicate');
+    data.multi = bool(input.multi, 'multi');
+    data.predicted = stringList(input.predicted, 'predicted', 6, limits.shortText);
+    if (data.predicted.some((v) => !values.includes(v))) fail('error.predictedUnknown');
+    if (!data.multi && data.predicted.length > 1) fail('error.predictedSingle');
+    data.blind = bool(input.blind, 'blind');
+    if (input.references !== undefined && input.references !== null) {
+      if (!Array.isArray(input.references) || input.references.length > 2) fail('error.list', { name: 'references', max: 2 });
+      data.references = input.references.map((r) => ({
+        label: text(r?.label, 'references.label', limits.shortText, { required: true }),
+        attachment_id: text(r?.upload_id ?? r?.attachment_id, 'references.upload_id', 40),
+        text: text(r?.text, 'references.text', limits.supplement, { multiline: true }),
+      }));
+    }
+    if (input.focus_box !== undefined && input.focus_box !== null) {
+      const fb = input.focus_box;
+      if (typeof fb !== 'object' || Array.isArray(fb)) fail('error.focusBox');
+      const { x, y, w, h } = fb;
+      const ok = [x, y, w, h].every((n) => typeof n === 'number' && Number.isFinite(n))
+        && x >= 0 && x < 1 && y >= 0 && y < 1 && w > 0 && w <= 1 && h > 0 && h <= 1
+        && x + w <= 1.001 && y + h <= 1.001;
+      if (!ok) fail('error.focusBox');
+      data.focus_box = { x, y, w, h, label: text(fb.label, 'focus_box.label', limits.shortText) };
+    }
   }
 
   if (input.extra_reasons) {
@@ -451,13 +508,33 @@ export function createStore({ dataDir, undoSeconds = 5, allowHighRiskSwipe = fal
     system.prepare('UPDATE uploads SET size = ?, expires_at = ? WHERE id = ?').run(size, now() + 24 * 3600_000, id);
   }
 
-  function attach(slug, cardId, list) {
+  function collectAttachments(slug, cardId, inputAttachments, data) {
+    if (inputAttachments !== undefined && inputAttachments !== null && !Array.isArray(inputAttachments)) {
+      fail('error.attachments');
+    }
+    const list = inputAttachments ? [...inputAttachments] : [];
+    if (data.kind !== 'compare') return list.length ? list : undefined;
+    const existing = new Set(projectDb(slug).prepare('SELECT id FROM attachments WHERE card_id = ?').all(cardId).map((r) => r.id));
+    const seen = new Set(list.map((item) => String(item?.upload_id ?? '')));
+    const refs = [
+      ...(data.options ?? []).map((o) => ({ id: o.attachment_id, label: o.label })),
+      ...(data.references ?? []).map((r) => ({ id: r.attachment_id, label: r.label })),
+    ];
+    for (const ref of refs) {
+      if (!ref.id || existing.has(ref.id) || seen.has(ref.id)) continue;
+      seen.add(ref.id);
+      list.push({ upload_id: ref.id, caption: ref.label ?? '' });
+    }
+    return list.length ? list : undefined;
+  }
+
+  function attach(slug, cardId, list, max = 10) {
     if (list === undefined || list === null) return;
-    if (!Array.isArray(list) || list.length > 10) fail('error.attachments');
+    if (!Array.isArray(list) || list.length > max) fail('error.attachments');
     const ids = list.map((item) => String(item?.upload_id ?? ''));
     if (new Set(ids).size !== ids.length) fail('error.attachmentDuplicate');
     const start = projectDb(slug).prepare('SELECT COUNT(*) AS n FROM attachments WHERE card_id = ?').get(cardId).n;
-    if (start + list.length > 10) fail('error.attachments');
+    if (start + list.length > max) fail('error.attachments');
     const rows = list.map((item, i) => {
       const row = system.prepare('SELECT * FROM uploads WHERE id = ?').get(ids[i]);
       if (!row || row.project !== slug || row.size === null || !fs.existsSync(incomingPath(row.id))) {
@@ -530,6 +607,19 @@ export function createStore({ dataDir, undoSeconds = 5, allowHighRiskSwipe = fal
       response_id: current.id,
       revised: responses.filter((r) => r.rev === row.rev).length > 1,
     };
+    if (verdict && data.kind === 'compare' && verdict.selected.length) {
+      const chosen = verdict.selected.map((v) => data.options.find((o) => o.value === v));
+      verdict.selected_labels = verdict.selected.map((v, i) => chosen[i]?.label ?? v);
+      if (chosen.some((o) => o?.meta)) {
+        verdict.selected_meta = chosen.map((o) => o?.meta ?? '');
+      }
+    }
+    const normalizedOptions = data.kind === 'compare'
+      ? data.options.map((o) => ({ ...o, detail: normalizeNewlines(o.detail ?? '') }))
+      : data.options;
+    const normalizedReferences = data.kind === 'compare'
+      ? (data.references ?? []).map((r) => ({ ...r, text: normalizeNewlines(r.text ?? '') }))
+      : undefined;
     return {
       id: row.id,
       project: slug,
@@ -537,6 +627,8 @@ export function createStore({ dataDir, undoSeconds = 5, allowHighRiskSwipe = fal
       status,
       closed_reason: row.closed ?? undefined,
       ...data,
+      options: normalizedOptions,
+      ...(normalizedReferences ? { references: normalizedReferences } : {}),
       question: normalizeNewlines(data.question),
       supplement: normalizeNewlines(data.supplement),
       created_at: row.created_at,
@@ -573,7 +665,8 @@ export function createStore({ dataDir, undoSeconds = 5, allowHighRiskSwipe = fal
     db.prepare('INSERT INTO cards VALUES(?,1,NULL,?,?,?)').run(id, JSON.stringify(data), at, at);
     system.prepare('INSERT INTO card_index VALUES(?,?)').run(id, project.slug);
     try {
-      attach(project.slug, id, input.attachments);
+      const list = collectAttachments(project.slug, id, input.attachments, data);
+      attach(project.slug, id, list, data.kind === 'compare' ? 12 : 10);
     } catch (error) {
       db.prepare('DELETE FROM cards WHERE id = ?').run(id);
       system.prepare('DELETE FROM card_index WHERE card_id = ?').run(id);
@@ -596,7 +689,8 @@ export function createStore({ dataDir, undoSeconds = 5, allowHighRiskSwipe = fal
     const data = cardData({ ...before, ...(patch ?? {}) }, limitsFor(language()), t, patch ?? {});
     // 重要カードを通常に下げると、承認の確認を飛ばせてしまう
     if (before.risk === 'high' && data.risk !== 'high') fail('error.riskLower', {}, 403);
-    attach(slug, card_id, attachments);
+    const list = collectAttachments(slug, card_id, attachments, data);
+    attach(slug, card_id, list, data.kind === 'compare' ? 12 : 10);
     db.prepare('UPDATE cards SET data = ?, rev = rev + 1, closed = NULL, updated_at = ? WHERE id = ?')
       .run(JSON.stringify(data), nowIso(), card_id);
     return getCard(card_id);
@@ -637,6 +731,14 @@ export function createStore({ dataDir, undoSeconds = 5, allowHighRiskSwipe = fal
     let selected = [];
     if (data.kind === 'choice' && decision === 'approve') {
       selected = input.selected === undefined ? data.predicted : stringList(input.selected, 'selected', 6, MAX_LIMITS.shortText);
+      const values = data.options.map((o) => o.value);
+      if (!selected.length || selected.some((v) => !values.includes(v))) fail('notice.choose');
+      if (!data.multi && selected.length > 1) fail('error.chooseOne');
+    }
+    if (data.kind === 'compare' && decision === 'approve') {
+      if (method !== 'sheet') fail('error.compareNeedsSheet', {}, 403);
+      if (input.selected === undefined) fail('notice.choose');
+      selected = stringList(input.selected, 'selected', 6, MAX_LIMITS.shortText);
       const values = data.options.map((o) => o.value);
       if (!selected.length || selected.some((v) => !values.includes(v))) fail('notice.choose');
       if (!data.multi && selected.length > 1) fail('error.chooseOne');

@@ -5,6 +5,7 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { renderMatSamples } from './compare-samples.mjs';
 import { ANSWERED, CARDS, assetsDir, connectAgent, drag, startDemo, startNtfyCatcher } from './lib.mjs';
 import { COLORS } from './pages.mjs';
 
@@ -14,7 +15,7 @@ const PHONE = { width: 340, height: 640 };
 const STEPS = [
   ['Agents queue their questions', 'They create cards over MCP and keep working.'],
   ['You get a notification', 'Urgent cards notify at once. The rest arrive as a digest.'],
-  ['You swipe', 'Right to approve.'],
+  ['You swipe & compare', 'Right to approve.'],
   ['Agents read the answers', 'An answer is final after 5 seconds, so you can undo.'],
 ];
 
@@ -34,9 +35,9 @@ h1 b { flex: none; width: 38px; height: 38px; border-radius: 50%; background: ${
 #sub { font-size: 16px; line-height: 1.45; color: ${COLORS.muted}; height: 48px; }
 .term { margin-top: 14px; flex: 1; min-height: 0; background: ${COLORS.ink}; border-radius: 14px; padding: 12px 16px; display: flex; flex-direction: column; }
 .term p { font-size: 12px; color: #8d889c; padding-bottom: 8px; }
-#log { flex: 1; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-start; font-size: 12.5px; line-height: 1.55; color: #e8e6f0; white-space: pre; }
+#log { flex: 1; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-start; font-size: 11.2px; line-height: 1.44; color: #e8e6f0; white-space: pre; }
 #log .a { color: #b3a5f5; } #log .s { color: #8fe0b8; } #log .v { color: #ffb86b; } #log .c { color: #8d889c; }
-#log div.call { margin-top: 5px; }
+#log div.call { margin-top: 3px; }
 .phone { position: absolute; left: 430px; top: 10px; width: ${PHONE.width + 20}px; height: ${PHONE.height + 20}px; background: #0c0b10; border-radius: 40px; padding: 10px; box-shadow: 0 18px 36px rgba(30, 25, 50, .22); }
 .screen { position: relative; width: ${PHONE.width}px; height: ${PHONE.height}px; border-radius: 30px; overflow: hidden; background: #f0f2f4; }
 iframe { display: block; width: 100%; height: 100%; border: 0; }
@@ -161,18 +162,52 @@ export async function buildDemo(browser, dir) {
   await cdp.send('Page.startScreencast', { format: 'jpeg', quality: 95, maxWidth: STAGE.width * 2, maxHeight: STAGE.height * 2, everyNthFrame: 1 });
   await wait(600);
 
-  // 1. AI がカードを作る（通常 2 枚、緊急 1 枚）
+  // 1. AI がカードを作る（通常 1 枚、比較 1 枚、重要 1 枚、緊急 1 枚）
   const made = {};
+  const sampleFiles = await renderMatSamples(browser, dir);
+  const uploadSample = async (project, filename, filePath) => {
+    const up = await agent.call('create_upload', { project, filename });
+    const bytes = fs.readFileSync(filePath);
+    const res = await fetch(up.upload_url, { method: 'PUT', body: bytes });
+    if (!res.ok) throw new Error(`upload failed: ${filename} (${res.status})`);
+    return up.upload_id;
+  };
   const { guidelines_rev: rev } = (await agent.call('get_project', { project: 'trail-app' })).project;
-  for (const [key, extra] of [['theme', ''], ['release', 'risk: high'], ['maps', 'urgent']]) {
-    const card = CARDS.en[key];
-    await stage('log', `<span class="a">${card.asker}</span>  create_card`, 'call');
-    await stage('log', `  <span class="s">"${esc(card.title)}"</span>${extra ? `  <span class="v">${extra}</span>` : ''}`);
-    await wait(260);
-    made[key] = await agent.call('create_card', { guidelines_rev: rev, ...card });
+  const logCard = async (key, payload, extra = '') => {
+    await stage('log', `<span class="a">${payload.asker}</span>  create_card`, 'call');
+    await stage('log', `  <span class="s">"${esc(payload.title)}"</span>${extra ? `  <span class="v">${extra}</span>` : ''}`);
+    await wait(220);
+    made[key] = await agent.call('create_card', { guidelines_rev: rev, ...payload });
     await stage('log', `  <span class="c">→</span> ${made[key].card_id}  ${made[key].status}`);
-    await wait(420);
-  }
+    await wait(320);
+  };
+  await logCard('theme', CARDS.en.theme);
+  const matUploads = {
+    current: await uploadSample('dice-game', 'mat-current.png', sampleFiles.current),
+    a: await uploadSample('dice-game', 'mat-a.png', sampleFiles.a),
+    b: await uploadSample('dice-game', 'mat-b.png', sampleFiles.b),
+    c: await uploadSample('dice-game', 'mat-c.png', sampleFiles.c),
+  };
+  const matCard = {
+    project: 'dice-game',
+    asker: 'game-agent',
+    tag: 'Visual',
+    kind: 'compare',
+    complexity: 2,
+    title: 'Revolution mat style',
+    question: 'Pick the table mat color for Revolution state.',
+    references: [{ label: 'Current', upload_id: matUploads.current }],
+    options: [
+      { value: 'a', badge: 'A', label: 'Wine Red', desc: 'Warm and bright', detail: 'Blends well with red cards, softer contrast.', upload_id: matUploads.a },
+      { value: 'b', badge: 'B', label: 'Deep Velvet', desc: 'Crisp cards', detail: 'White cards and brass trim pop clearly.', upload_id: matUploads.b },
+      { value: 'c', badge: 'C', label: 'High Contrast', desc: 'Bold gold trim', detail: 'Maximum visibility, brighter border.', upload_id: matUploads.c },
+    ],
+    predicted: ['b'],
+    focus_box: { x: 0.48, y: 0.58, w: 0.48, h: 0.38, label: 'Corner card & trim' },
+  };
+  await logCard('mat', matCard, 'compare · 4 imgs');
+  await logCard('release', CARDS.en.release, 'risk: high');
+  await logCard('maps', CARDS.en.maps, 'urgent');
 
   // 2. 緊急のカードの通知が届く。押すとカードが開く
   for (let i = 0; i < 50 && !catcher.received.length; i += 1) await wait(100);
@@ -180,50 +215,85 @@ export async function buildDemo(browser, dir) {
   if (!push) throw new Error('通知が届きませんでした');
   await stage('step', 2, ...STEPS[1]);
   await stage('push', push.title, push.message.replace(/\n+/g, ' '), `#card=${made.maps.card_id}`);
-  await wait(1200);
+  await wait(1100);
   const banner = await page.locator('#push').boundingBox();
   await page.mouse.move(banner.x + 250, banner.y + 190);
   await stage('dot', true);
   await page.mouse.move(banner.x + 200, banner.y + 36, { steps: 14 });
-  await wait(150);
+  await wait(140);
   await page.mouse.down();
-  await wait(120);
+  await wait(110);
   await page.mouse.up();
   await app.locator('.card.top h1').waitFor();
-  await wait(900);
+  await wait(750);
 
-  // 3. スワイプで答える
-  await stage('step', 3, ...STEPS[2]);
-  await wait(500);
-  await drag(page, { frame: app, dx: 130, steps: 34, pause: 600 });
-  await wait(900);
-  await stage('sub', 'Left to reject.');
-  await wait(300);
-  await drag(page, { frame: app, dx: -130, steps: 34, pause: 600 });
-  await wait(900);
-  await stage('sub', 'High-risk cards are approved from the details.');
-  await wait(400);
-  await drag(page, { frame: app, dx: 130, steps: 34, pause: 750 });
-  await app.locator('.panel .option').first().waitFor();
-  await wait(700);
+  // 3. スワイプと比較で答える
   const tap = async (locator) => {
+    await locator.scrollIntoViewIfNeeded();
     const box = await locator.boundingBox();
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 12 });
-    await wait(150);
+    await wait(130);
     await page.mouse.down();
-    await wait(110);
+    await wait(100);
     await page.mouse.up();
   };
-  await tap(app.locator('.panel .option').first());
-  await wait(650);
-  await tap(app.locator('.panel .send'));
+  await stage('step', 3, ...STEPS[2]);
+  await wait(400);
+  await drag(page, { frame: app, dx: 130, steps: 30, pause: 500 });
   await wait(700);
+  await stage('sub', 'Left to reject.');
+  await wait(250);
+  await drag(page, { frame: app, dx: -130, steps: 30, pause: 500 });
+  await wait(700);
+
+  // 比較判断カード: 比較シート → 拡大比較 → ワイプ比較 → B を選択 → 承認
+  await stage('sub', 'Compare options side by side.');
+  await app.locator('.compare-open-btn').waitFor();
+  await wait(550);
+  await tap(app.locator('.compare-open-btn'));
+  await app.locator('.compare-grid').waitFor();
+  await wait(900);
+  await tap(app.locator('.compare-opt').nth(1).locator('.compare-zoom-btn'));
+  await app.locator('.zoom-modal').waitFor();
+  await wait(700);
+  await tap(app.locator('.zoom-mode-tabs button').nth(1));
+  await app.locator('.wipe-stage').waitFor();
+  await wait(350);
+  const wipeBox = await app.locator('.wipe-stage').boundingBox();
+  const wipeY = wipeBox.y + wipeBox.height / 2;
+  await page.mouse.move(wipeBox.x + wipeBox.width * 0.5, wipeY, { steps: 8 });
+  await page.mouse.down();
+  for (const frac of [0.22, 0.78, 0.4]) {
+    await page.mouse.move(wipeBox.x + wipeBox.width * frac, wipeY, { steps: 16 });
+    await wait(160);
+  }
+  await page.mouse.up();
+  await wait(350);
+  await tap(app.locator('.zoom-foot .button.primary'));
+  await wait(450);
+  await tap(app.locator('.panel .send'));
+  await wait(650);
+
+  await stage('sub', 'High-risk cards are approved from the details.');
+  await wait(350);
+  await drag(page, { frame: app, dx: 130, steps: 30, pause: 650 });
+  await app.locator('.panel .option').first().waitFor();
+  await wait(600);
+  await tap(app.locator('.panel .option').first());
+  await wait(550);
+  await tap(app.locator('.panel .send'));
+  await wait(600);
   await stage('dot', false);
 
   // 4. AI が回答を読む。確定（5秒）するまでは AI から見えないので、見えるまで読み直す
   await stage('step', 4, ...STEPS[3]);
-  for (const key of ['maps', 'theme', 'release']) {
-    const card = CARDS.en[key];
+  const summaryCards = [
+    ['maps', CARDS.en.maps],
+    ['theme', CARDS.en.theme],
+    ['mat', matCard],
+    ['release', CARDS.en.release],
+  ];
+  for (const [key, card] of summaryCards) {
     await stage('log', `<span class="a">${card.asker}</span>  get_card ${made[key].card_id}`, 'call');
     let read;
     for (let i = 0; i < 80; i += 1) {
@@ -232,9 +302,14 @@ export async function buildDemo(browser, dir) {
       await wait(150);
     }
     if (!read.verdict) throw new Error(`回答を読めませんでした: ${key}`);
-    const { approved, has_conditions: conditions, reasons } = read.verdict;
-    await stage('log', `  <span class="c">→</span> ${read.status}  approved: <span class="v">${approved}</span>${conditions ? `\n    has_conditions: <span class="v">true</span>\n    reasons: <span class="s">${esc(JSON.stringify(reasons))}</span>` : ''}`);
-    await wait(450);
+    const { approved, has_conditions: conditions, reasons, selected, selected_labels: selectedLabels } = read.verdict;
+    const extra = selected?.length
+      ? `\n    selected: <span class="s">${esc(JSON.stringify(selected))}</span> (${esc(selectedLabels.join(', '))})`
+      : conditions
+        ? `\n    has_conditions: <span class="v">true</span>\n    reasons: <span class="s">${esc(JSON.stringify(reasons))}</span>`
+        : '';
+    await stage('log', `  <span class="c">→</span> ${read.status}  approved: <span class="v">${approved}</span>${extra}`);
+    await wait(420);
   }
   await wait(1500);
 

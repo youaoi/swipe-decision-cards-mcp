@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { renderMatSamples } from './compare-samples.mjs';
 import { CARDS, assetsDir, connectAgent, drag, startDemo, startNtfyCatcher } from './lib.mjs';
 import { coverPage, flowPage, screensPage } from './pages.mjs';
 
@@ -71,6 +72,60 @@ async function capture(browser, lang, dir) {
 
   // 流れ図に載せる値：MCP でカードを作り、届いた通知を受け取り、スワイプして、MCP で回答を読む
   const agent = await connectAgent(demo);
+  // 表紙に載せる比較判断カード（一覧やデッキの枚数を変えないよう settings 撮影後に作る）
+  const sampleFiles = await renderMatSamples(browser, dir, lang);
+  const uploadSample = async (project, filename, filePath) => {
+    const up = await agent.call('create_upload', { project, filename });
+    const bytes = fs.readFileSync(filePath);
+    const res = await fetch(up.upload_url, { method: 'PUT', body: bytes });
+    if (!res.ok) throw new Error(`upload failed: ${filename} (${res.status})`);
+    return up.upload_id;
+  };
+  const { guidelines_rev: gameRev } = (await agent.call('get_project', { project: 'dice-game' })).project;
+  const matUploads = {
+    current: await uploadSample('dice-game', 'mat-current.png', sampleFiles.current),
+    a: await uploadSample('dice-game', 'mat-a.png', sampleFiles.a),
+    b: await uploadSample('dice-game', 'mat-b.png', sampleFiles.b),
+    c: await uploadSample('dice-game', 'mat-c.png', sampleFiles.c),
+  };
+  const comparePayload = lang === 'ja'
+    ? {
+      project: 'dice-game', guidelines_rev: gameRev, asker: 'game-agent', tag: '見た目', kind: 'compare', complexity: 2,
+      title: '革命マットの見た目', question: '革命中の卓の色を選んでください。',
+      references: [{ label: '現行', upload_id: matUploads.current }],
+      options: [
+        { value: 'a', badge: 'A', label: 'ワイン赤', desc: '明るめで軽快', upload_id: matUploads.a },
+        { value: 'b', badge: 'B', label: '深ベルベット', desc: '札がくっきり', upload_id: matUploads.b },
+        { value: 'c', badge: 'C', label: '高対比', desc: '金枠を強調', upload_id: matUploads.c },
+      ],
+      predicted: ['b'],
+      focus_box: { x: 0.48, y: 0.58, w: 0.48, h: 0.38, label: '右下の縁・札' },
+    }
+    : {
+      project: 'dice-game', guidelines_rev: gameRev, asker: 'game-agent', tag: 'Visual', kind: 'compare', complexity: 2,
+      title: 'Revolution mat style', question: 'Pick the table mat color for Revolution state.',
+      references: [{ label: 'Current', upload_id: matUploads.current }],
+      options: [
+        { value: 'a', badge: 'A', label: 'Wine Red', desc: 'Warm and bright', upload_id: matUploads.a },
+        { value: 'b', badge: 'B', label: 'Deep Velvet', desc: 'Crisp cards', upload_id: matUploads.b },
+        { value: 'c', badge: 'C', label: 'High Contrast', desc: 'Bold gold trim', upload_id: matUploads.c },
+      ],
+      predicted: ['b'],
+      focus_box: { x: 0.48, y: 0.58, w: 0.48, h: 0.38, label: 'Corner card & trim' },
+    };
+  const compareCreated = await agent.call('create_card', comparePayload);
+  await page.goto(`${demo.url}/#card=${compareCreated.card_id}`);
+  await page.reload();
+  await page.waitForSelector('.compare-open-btn');
+  await settle(page);
+  await page.locator('.compare-open-btn').click();
+  await page.waitForSelector('.compare-grid');
+  await page.locator('.compare-opt').nth(1).locator('.compare-opt-main').click();
+  await settle(page, 300);
+  await shot('compare');
+  await page.locator('.close').click();
+  await settle(page);
+
   const { guidelines_rev: rev } = (await agent.call('get_project', { project: 'trail-app' })).project;
   const input = { ...CARDS[lang].maps, title: CARDS[lang].maps.title };
   const created = await agent.call('create_card', { guidelines_rev: rev, ...input });

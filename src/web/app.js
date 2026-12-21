@@ -148,6 +148,7 @@ const ICONS = {
   file: 'M14 3H6v18h12V7zM14 3v4h4',
   refresh: 'M21 12a9 9 0 1 1-2.64-6.36L21 8M21 3v5h-5',
   info: 'M12 11v6M12 7h.01M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20',
+  zoom: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4.2-4.2M11 8v6M8 11h6',
 };
 
 function icon(name, cls) {
@@ -163,25 +164,44 @@ function icon(name, cls) {
 
 const chip = (label, cls = '') => h('span', { class: `chip ${cls}` }, label);
 const fileUrl = (card, attachment) => attachment.url ?? `/files/${card.project}/${attachment.id}`;
+const attachmentOf = (card, id) => (id ? card.attachments.find((a) => a.id === id) ?? null : null);
+const attachmentUrl = (card, id) => {
+  const att = attachmentOf(card, id);
+  return att ? fileUrl(card, att) : null;
+};
+const isBlindHidden = (card) => Boolean(card.kind === 'compare' && card.blind && card.status === 'open');
+const compareHasImages = (card) => card.kind === 'compare' && card.options.some((o) => attachmentOf(card, o.attachment_id)?.kind === 'image');
 const projectOf = (slug) => state.projects.find((p) => p.slug === slug);
 const cardById = (id) => state.cards.find((c) => c.id === id);
 // 一時停止中のプロジェクトのカードは、束にも一覧にも出さない
 const activeCards = () => state.cards.filter((c) => !projectOf(c.project)?.paused);
 const askerText = (card) => (card.source ? t('asker', { asker: card.asker, source: card.source }) : card.asker);
-const needsSheet = (card) => card.risk === 'high' && !projectOf(card.project).allow_swipe_high_risk;
-const selectedOf = (card) => state.choice.get(card.id) ?? card.predicted;
+const needsSheet = (card) => card.kind === 'compare' || (card.risk === 'high' && !projectOf(card.project).allow_swipe_high_risk);
+const selectedOf = (card) => state.choice.get(card.id) ?? card.predicted ?? [];
 const optionLabels = (card, values) => values.map((v) => card.options.find((o) => o.value === v)?.label ?? v).join(t('listSeparator'));
 const yesLabel = (card) => (card.kind === 'choice' ? optionLabels(card, selectedOf(card)) || card.yes_label : card.yes_label);
 const dateText = (iso) => new Date(iso).toLocaleString(state.lang, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 
+function tagGroup(card) {
+  if (!card.tag || card.status !== 'open') return null;
+  const peers = activeCards()
+    .filter((c) => c.status === 'open' && c.project === card.project && c.tag === card.tag)
+    .sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
+  if (peers.length < 2) return null;
+  return { tag: card.tag, index: peers.findIndex((c) => c.id === card.id) + 1, total: peers.length };
+}
+
 function chips(card) {
+  const group = tagGroup(card);
   return h('div', { class: 'chips' },
+    card.kind === 'compare' && chip(t('compare.badge'), 'compare'),
+    isBlindHidden(card) && chip(t('compare.blind'), 'blind'),
     card.risk === 'high' && chip(t('important'), 'danger'),
     chip(t(`urgency.${card.urgency}`), card.urgency === 'urgent' ? 'urgent' : ''),
     chip(t('complexity', { dots: '●'.repeat(card.complexity) + '○'.repeat(3 - card.complexity) })),
     card.blocking && chip(t('blocked'), 'warn'),
     card.due_at && chip(t('due', { date: dateText(card.due_at) }), 'warn'),
-    card.tag && chip(card.tag),
+    card.tag && chip(group ? t('compare.setTag', group) : card.tag, group ? 'set' : ''),
   );
 }
 
@@ -653,6 +673,15 @@ async function openOther(card) {
 // 主画面の Yes / No。スワイプ、ボタン、矢印キーで共通
 async function act(card, decision, method) {
   if (acting || state.pending.has(card.id)) return;
+  if (card.kind === 'compare') {
+    if (decision === 'approve') {
+      notify(t('notice.compareNeedsSheet'));
+      openSheet(card.id, 'approve');
+    } else {
+      openSheet(card.id, 'reject');
+    }
+    return;
+  }
   if (decision === 'reject' && card.kind === 'choice') {
     openSheet(card.id, 'approve');
     return;
@@ -688,13 +717,24 @@ function queue() {
   const list = activeCards().filter((c) =>
     c.status === 'open' && !state.pending.has(c.id) && (!state.project || c.project === state.project));
   const due = (c) => (c.due_at ? Date.parse(c.due_at) : Infinity);
+  const clusterKey = (c) => (c.tag ? `${RANK[c.urgency]}\0${c.project}\0${c.tag}` : '');
+  const anchors = new Map();
+  for (const c of list) {
+    const k = clusterKey(c);
+    if (!k) continue;
+    const prev = anchors.get(k);
+    if (!prev || c.created_at < prev) anchors.set(k, c.created_at);
+  }
   return list.sort((a, b) =>
     (b.id === state.focusId) - (a.id === state.focusId)
     || (b.id === state.topId) - (a.id === state.topId)
     || RANK[a.urgency] - RANK[b.urgency]
     || Number(b.blocking) - Number(a.blocking)
     || due(a) - due(b)
-    || a.created_at.localeCompare(b.created_at));
+    || (anchors.get(clusterKey(a)) ?? a.created_at).localeCompare(anchors.get(clusterKey(b)) ?? b.created_at)
+    || clusterKey(a).localeCompare(clusterKey(b))
+    || a.created_at.localeCompare(b.created_at)
+    || a.id.localeCompare(b.id));
 }
 
 // 画面上部の並び順。設定の一覧は常に手動の並び順のまま
@@ -761,14 +801,48 @@ function stamp(cls, iconName, label, hint) {
   return el;
 }
 
+function compareMiniPreview(card) {
+  const blind = isBlindHidden(card);
+  const openCompare = (event) => {
+    event.stopPropagation();
+    openSheet(card.id, 'approve');
+  };
+  if (compareHasImages(card)) {
+    const cols = card.options.length === 2 || card.options.length === 4 ? 'cols-2' : 'cols-3';
+    return [
+      h('div', { class: `compare-mini-grid ${cols}` }, card.options.map((o) => {
+        const url = attachmentUrl(card, o.attachment_id);
+        return h('div', { class: 'compare-mini-item' },
+          h('div', { class: 'compare-mini-thumb' },
+            url ? h('img', { src: url, alt: o.label, draggable: 'false' }) : h('span', { class: 'compare-mini-empty' }, o.badge || '?'),
+            h('span', { class: 'compare-badge' }, o.badge || ''),
+            !blind && card.predicted.includes(o.value) && h('span', { class: 'compare-pred' }, t('compare.recommended'))),
+          h('span', { class: 'compare-mini-label' }, o.label));
+      })),
+      h('button', { class: 'button primary wide compare-open-btn', onclick: openCompare }, icon('zoom', 'inline'), t('compare.open')),
+    ];
+  }
+  return [
+    h('div', { class: 'compare-mini-list' }, card.options.map((o) => h('div', { class: 'compare-mini-row' },
+      h('span', { class: 'compare-badge inline' }, o.badge || ''),
+      h('div', { class: 'compare-mini-text' },
+        h('strong', {}, o.label, !blind && card.predicted.includes(o.value) && h('span', { class: 'compare-rec' }, ` ${t('compare.recommended')}`)),
+        o.desc && h('small', {}, o.desc))))),
+    h('button', { class: 'button primary wide compare-open-btn', onclick: openCompare }, icon('zoom', 'inline'), t('compare.open')),
+  ];
+}
+
 function cardFace(card, page) {
   const project = projectOf(card.project);
   const pages = 1 + card.attachments.length;
   const attachment = card.attachments[page - 1];
+  const isCompare = card.kind === 'compare';
   const locked = needsSheet(card);
   const stamps = {
-    right: stamp(locked ? 'right locked' : 'right', 'check', locked ? t('stamp.locked') : yesLabel(card), t(locked ? 'stamp.lockedHint' : 'stamp.commitHint')),
-    left: stamp('left', 'cross', card.no_label, t(card.kind === 'choice' ? 'stamp.lockedHint' : 'stamp.commitHint')),
+    right: stamp(locked ? 'right locked' : 'right', isCompare ? 'zoom' : 'check',
+      locked ? t(isCompare ? 'compare.open' : 'stamp.locked') : yesLabel(card),
+      t(locked ? 'stamp.lockedHint' : 'stamp.commitHint')),
+    left: stamp('left', 'cross', card.no_label, t(card.kind === 'choice' || isCompare ? 'stamp.lockedHint' : 'stamp.commitHint')),
     up: stamp('up', 'up', t('stamp.details'), t('stamp.openHint')),
   };
   const body = attachment
@@ -781,9 +855,10 @@ function cardFace(card, page) {
         state.choice.set(card.id, values);
         render();
       }),
-      needsSheet(card) && h('p', { class: 'guard' }, icon('lock', 'inline'), t('guard')),
+      isCompare && compareMiniPreview(card),
+      !isCompare && needsSheet(card) && h('p', { class: 'guard' }, icon('lock', 'inline'), t('guard')),
     ];
-  const el = h('article', { class: 'card top', accent: project.color, 'aria-label': card.title },
+  const el = h('article', { class: `card top${isCompare ? ' compare-card' : ''}`, accent: project.color, 'aria-label': card.title },
     h('div', { class: 'bars' }, Array.from({ length: pages }, (_, i) => h('i', { class: i === page ? 'on' : '' }))),
     h('div', { class: 'card-head' }, h('span', { class: 'badge' }, `${project.emoji} ${project.name}`), h('span', { class: 'asker' }, askerText(card))),
     h('div', { class: 'card-body' }, body),
@@ -845,8 +920,8 @@ function deckView() {
       roundButton('undo', 'undo', t('undo'), () => undo(), { 'data-undo': true, disabled: !latestUndo() }),
       roundButton('reject', 'cross', card?.no_label ?? t('decision.reject'), () => act(card, 'reject', 'button'), { disabled: !card }),
       roundButton('other', 'up', t('decision.other'), () => openOther(card), { disabled: !card }),
-      roundButton(card && needsSheet(card) ? 'locked' : 'approve', 'check',
-        card ? (needsSheet(card) ? t('stamp.locked') : yesLabel(card)) : t('decision.approve'),
+      roundButton(card && needsSheet(card) ? 'locked' : 'approve', card?.kind === 'compare' ? 'zoom' : 'check',
+        card ? (card.kind === 'compare' ? t('compare.open') : needsSheet(card) ? t('stamp.locked') : yesLabel(card)) : t('decision.approve'),
         () => act(card, 'approve', 'button'), { disabled: !card }),
       // 左の「元に戻す」と同じ幅を右にも確保して、否認・その他・承認を画面の中央にそろえる
       h('div', { 'aria-hidden': 'true' })),
@@ -1416,13 +1491,442 @@ function render() {
 
 // ---- 詳細シート ----
 
+function closeZoomModal() {
+  if (state.zoomClose) {
+    const close = state.zoomClose;
+    state.zoomClose = null;
+    close();
+  }
+}
+
 function closeSheet() {
+  closeZoomModal();
   state.sheet = null;
   $('app').inert = false;
   const nodes = [...$('sheet').children];
   if (!nodes.length || nodes[0].classList.contains('closing')) return;
   for (const node of nodes) node.classList.add('closing');
   setTimeout(() => nodes.forEach((node) => node.remove()), reducedMotion() ? 0 : 200);
+}
+
+// 行ベースの LCS 差分（200×200 行を超えたら単純置換にフォールバック）
+function diffLines(baseText, nextText) {
+  const a = String(baseText ?? '').split('\n');
+  const b = String(nextText ?? '').split('\n');
+  const m = a.length;
+  const n = b.length;
+  if (m * n > 40_000) {
+    return [
+      ...a.map((line) => ({ kind: 'del', text: line })),
+      ...b.map((line) => ({ kind: 'add', text: line })),
+    ];
+  }
+  const dp = Array.from({ length: m + 1 }, () => new Uint16Array(n + 1));
+  for (let i = m - 1; i >= 0; i -= 1) {
+    for (let j = n - 1; j >= 0; j -= 1) {
+      dp[i][j] = a[i] === b[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+    }
+  }
+  const out = [];
+  let i = 0;
+  let j = 0;
+  while (i < m && j < n) {
+    if (a[i] === b[j]) {
+      out.push({ kind: 'eq', text: a[i] });
+      i += 1;
+      j += 1;
+    } else if (dp[i + 1][j] >= dp[i][j + 1]) {
+      out.push({ kind: 'del', text: a[i] });
+      i += 1;
+    } else {
+      out.push({ kind: 'add', text: b[j] });
+      j += 1;
+    }
+  }
+  while (i < m) out.push({ kind: 'del', text: a[i++] });
+  while (j < n) out.push({ kind: 'add', text: b[j++] });
+  return out;
+}
+
+function focusCrop(url, box, label, badgeText, onclick) {
+  const inner = h('div', { class: 'focus-crop-img', style: `aspect-ratio: ${box.w} / ${box.h};` });
+  const img = h('img', {
+    src: url,
+    alt: label,
+    draggable: 'false',
+    style: `width: ${(1 / box.w) * 100}%; height: ${(1 / box.h) * 100}%; left: ${-(box.x / box.w) * 100}%; top: ${-(box.y / box.h) * 100}%;`,
+    onload: () => {
+      if (img.naturalWidth && img.naturalHeight) {
+        inner.style.aspectRatio = String((img.naturalWidth * box.w) / (img.naturalHeight * box.h));
+      }
+    },
+  });
+  inner.append(img);
+  return h('button', { class: 'focus-crop', type: 'button', onclick },
+    inner,
+    h('span', { class: 'focus-crop-label' }, badgeText ? `${badgeText} ` : '', label));
+}
+
+function openZoomModal(card, opt, sheet, onSelect) {
+  closeZoomModal();
+  const imgRefs = (card.references ?? []).filter((r) => attachmentOf(card, r.attachment_id)?.kind === 'image');
+  const otherImgOpt = card.options.find((o) => o.value !== opt.value && attachmentOf(card, o.attachment_id)?.kind === 'image');
+  const bases = imgRefs.length
+    ? imgRefs.map((r) => ({ label: r.label, url: attachmentUrl(card, r.attachment_id) }))
+    : (otherImgOpt ? [{ label: `${otherImgOpt.badge} ${otherImgOpt.label}`, url: attachmentUrl(card, otherImgOpt.attachment_id) }] : []);
+  const targetUrl = attachmentUrl(card, opt.attachment_id);
+  if (!targetUrl) return;
+
+  let baseIdx = 0;
+  let mode = bases.length ? 'sync' : 'sync';
+  let zoom = 1.6;
+  let panX = 0;
+  let panY = 0;
+  let wipePos = 50;
+
+  const backdrop = h('div', { class: 'zoom-backdrop' });
+  const stage = h('div', { class: 'zoom-stage' });
+  const controls = h('div', { class: 'zoom-controls' });
+
+  const close = () => {
+    state.zoomClose = null;
+    backdrop.remove();
+    modal.remove();
+  };
+  state.zoomClose = close;
+  backdrop.addEventListener('click', close);
+
+  const syncTransforms = () => {
+    stage.querySelectorAll('.zoom-pane img').forEach((img) => {
+      img.style.transform = `translate(${panX}px, ${panY}px) scale(${zoom})`;
+    });
+    const label = controls.querySelector('.zoom-value');
+    if (label) label.textContent = `${zoom.toFixed(1)}×`;
+  };
+
+  const renderStage = () => {
+    const base = bases[baseIdx];
+    const items = [];
+    if (mode === 'wipe' && base) {
+      const wipeStage = h('div', { class: 'wipe-stage', style: `--pos: ${wipePos}%;` });
+      const baseImg = h('img', { class: 'wipe-img base', src: base.url, alt: base.label, draggable: 'false' });
+      const targetImg = h('img', { class: 'wipe-img target', src: targetUrl, alt: opt.label, draggable: 'false' });
+      const handle = h('div', { class: 'wipe-handle', 'aria-hidden': 'true' }, h('span', {}, '⇄'));
+      const range = h('input', {
+        type: 'range', class: 'wipe-range', min: '0', max: '100', value: String(wipePos),
+        'aria-label': t('compare.modeWipe'),
+        oninput: (e) => {
+          wipePos = Number(e.target.value);
+          wipeStage.style.setProperty('--pos', `${wipePos}%`);
+        },
+      });
+      const updateFromPointer = (clientX) => {
+        const rect = wipeStage.getBoundingClientRect();
+        if (!rect.width) return;
+        wipePos = Math.max(0, Math.min(100, ((clientX - rect.left) / rect.width) * 100));
+        wipeStage.style.setProperty('--pos', `${wipePos}%`);
+        range.value = String(Math.round(wipePos));
+      };
+      let dragging = false;
+      wipeStage.addEventListener('pointerdown', (e) => {
+        dragging = true;
+        wipeStage.setPointerCapture(e.pointerId);
+        updateFromPointer(e.clientX);
+      });
+      wipeStage.addEventListener('pointermove', (e) => { if (dragging) updateFromPointer(e.clientX); });
+      wipeStage.addEventListener('pointerup', () => { dragging = false; });
+      wipeStage.addEventListener('pointercancel', () => { dragging = false; });
+      wipeStage.append(
+        baseImg,
+        h('div', { class: 'wipe-overlay' }, targetImg),
+        handle,
+        h('span', { class: 'wipe-label left' }, `${opt.badge} ${opt.label}`),
+        h('span', { class: 'wipe-label right' }, base.label),
+      );
+      stage.replaceChildren(wipeStage);
+      controls.replaceChildren(range);
+      return;
+    }
+
+    const makePane = (url, caption) => {
+      const pane = h('div', { class: 'zoom-pane' });
+      const img = h('img', { src: url, alt: caption, draggable: 'false' });
+      let dragging = false;
+      let startX = 0;
+      let startY = 0;
+      let originX = 0;
+      let originY = 0;
+      pane.addEventListener('pointerdown', (e) => {
+        dragging = true;
+        startX = e.clientX;
+        startY = e.clientY;
+        originX = panX;
+        originY = panY;
+        pane.setPointerCapture(e.pointerId);
+      });
+      pane.addEventListener('pointermove', (e) => {
+        if (!dragging) return;
+        const limitX = Math.max(40, pane.clientWidth * (zoom - 1) * 0.6);
+        const limitY = Math.max(40, pane.clientHeight * (zoom - 1) * 0.6);
+        panX = Math.max(-limitX, Math.min(limitX, originX + (e.clientX - startX)));
+        panY = Math.max(-limitY, Math.min(limitY, originY + (e.clientY - startY)));
+        syncTransforms();
+      });
+      pane.addEventListener('pointerup', () => { dragging = false; });
+      pane.addEventListener('pointercancel', () => { dragging = false; });
+      pane.append(img, h('span', { class: 'zoom-pane-label' }, caption));
+      return pane;
+    };
+    if (base) items.push(makePane(base.url, base.label));
+    items.push(makePane(targetUrl, `${opt.badge} ${opt.label}`));
+    stage.replaceChildren(h('div', { class: `zoom-grid${base ? '' : ' single'}` }, items));
+    const zoomInput = h('input', {
+      type: 'range', class: 'zoom-slider', min: '1', max: '3', step: '0.1', value: String(zoom),
+      'aria-label': t('compare.zoomLevel'),
+      oninput: (e) => {
+        zoom = Number(e.target.value);
+        if (zoom === 1) { panX = 0; panY = 0; }
+        syncTransforms();
+      },
+    });
+    controls.replaceChildren(
+      h('div', { class: 'zoom-slider-row' },
+        h('span', {}, t('compare.zoomLevel')),
+        zoomInput,
+        h('strong', { class: 'zoom-value' }, `${zoom.toFixed(1)}×`)),
+      h('small', { class: 'zoom-hint' }, t('compare.panHint')),
+    );
+    syncTransforms();
+  };
+
+  const modeTabs = bases.length > 0 && h('div', { class: 'compare-tabs zoom-mode-tabs', role: 'tablist' },
+    [['sync', t('compare.modeSync')], ['wipe', t('compare.modeWipe')]].map(([key, label]) => {
+      const btn = h('button', {
+        role: 'tab',
+        'aria-selected': String(mode === key),
+        onclick: () => {
+          mode = key;
+          for (const el of modeTabs.children) el.setAttribute('aria-selected', String(el === btn));
+          renderStage();
+        },
+      }, label);
+      return btn;
+    }));
+
+  const baseSwitch = bases.length > 1 && h('div', { class: 'zoom-base-switch' },
+    bases.map((b, i) => {
+      const btn = h('button', {
+        class: 'chip-btn',
+        'aria-pressed': String(i === baseIdx),
+        onclick: () => {
+          baseIdx = i;
+          for (const el of baseSwitch.children) el.setAttribute('aria-pressed', String(el === btn));
+          renderStage();
+        },
+      }, b.label);
+      return btn;
+    }));
+
+  const modal = h('div', { class: 'zoom-modal', role: 'dialog', 'aria-modal': 'true', tabindex: '-1', 'aria-label': `${opt.badge} ${opt.label}` },
+    h('div', { class: 'zoom-head' },
+      h('strong', {}, `${opt.badge} · ${opt.label}`),
+      h('button', { class: 'close', 'aria-label': t('close'), onclick: close }, icon('cross'))),
+    modeTabs,
+    baseSwitch,
+    stage,
+    controls,
+    h('div', { class: 'zoom-foot' },
+      h('button', { class: 'button', onclick: close }, t('close')),
+      card.status !== 'closed' && h('button', {
+        class: 'button primary',
+        onclick: () => {
+          onSelect(opt.value);
+          close();
+        },
+      }, t('compare.pickOption', { label: opt.badge || opt.label }))));
+
+  renderStage();
+  $('sheet').append(backdrop, modal);
+  modal.focus();
+}
+
+function compareView(card, sheet, onChange) {
+  const blind = isBlindHidden(card);
+  const hasImages = compareHasImages(card);
+  const textRef = (card.references ?? []).find((r) => r.text);
+  const textRefs = (card.references ?? []).filter((r) => r.text);
+  const hasDiff = textRefs.length > 0 && card.options.some((o) => o.detail);
+  const imgRefs = (card.references ?? []).filter((r) => attachmentOf(card, r.attachment_id)?.kind === 'image');
+  const box = h('div', { class: 'compare-view' });
+
+  const toggleValue = (value) => {
+    sheet.selected = card.multi
+      ? (sheet.selected.includes(value) ? sheet.selected.filter((v) => v !== value) : [...sheet.selected, value])
+      : [value];
+    onChange();
+    draw();
+  };
+  const pickValue = (value) => {
+    sheet.selected = card.multi
+      ? (sheet.selected.includes(value) ? sheet.selected : [...sheet.selected, value])
+      : [value];
+    onChange();
+    draw();
+  };
+
+  const renderCriteriaGrid = (optFilter) => {
+    if (!card.criteria?.length) return null;
+    const opts = optFilter ? card.options.filter((o) => o.value === optFilter) : card.options;
+    return h('div', { class: 'criteria-grid' },
+      card.criteria.map((c) => h('div', { class: 'criteria-row' },
+        h('div', { class: 'criteria-name' }, c),
+        h('div', { class: 'criteria-vals' }, opts.map((o) => h('div', { class: 'criteria-cell' },
+          h('span', { class: 'compare-badge inline' }, o.badge || ''),
+          h('span', {}, o.metrics?.[c] || '—')))))));
+  };
+
+  const draw = () => {
+    const parts = [];
+    if (card.blind) {
+      parts.push(h('div', { class: `compare-banner${blind ? '' : ' revealed'}` },
+        h('strong', {}, t(blind ? 'compare.blind' : 'compare.revealed')),
+        blind && h('span', {}, t('compare.blindNote'))));
+    }
+
+    if (hasImages) {
+      const cols = card.options.length === 2 || card.options.length === 4 ? 'cols-2' : 'cols-3';
+      parts.push(h('div', { class: `compare-grid ${cols}`, role: card.multi ? 'group' : 'radiogroup' },
+        card.options.map((o) => {
+          const url = attachmentUrl(card, o.attachment_id);
+          const selected = sheet.selected.includes(o.value);
+          return h('div', { class: `compare-opt${selected ? ' selected' : ''}` },
+            h('button', {
+              class: 'compare-opt-main',
+              type: 'button',
+              role: card.multi ? 'checkbox' : 'radio',
+              'aria-checked': String(selected),
+              onclick: () => toggleValue(o.value),
+            },
+            h('div', { class: 'compare-thumb' },
+              url ? h('img', { src: url, alt: o.label, draggable: 'false' }) : h('span', { class: 'compare-mini-empty' }, o.badge || '?'),
+              h('span', { class: 'compare-badge' }, o.badge || ''),
+              !blind && card.predicted.includes(o.value) && h('span', { class: 'compare-pred' }, t('compare.recommended'))),
+            h('strong', { class: 'compare-opt-label' }, o.label),
+            !blind && o.meta && h('small', { class: 'compare-meta' }, o.meta),
+            o.desc && h('small', { class: 'compare-desc' }, o.desc)),
+            url && h('button', {
+              class: 'compare-zoom-btn',
+              type: 'button',
+              onclick: () => openZoomModal(card, o, sheet, pickValue),
+            }, icon('zoom', 'inline'), t('compare.zoom')));
+        })));
+
+      if (card.focus_box) {
+        const items = [
+          ...imgRefs.map((r) => ({ url: attachmentUrl(card, r.attachment_id), label: r.label, badge: '', opt: null })),
+          ...card.options.map((o) => ({ url: attachmentUrl(card, o.attachment_id), label: o.label, badge: o.badge, opt: o })).filter((x) => x.url),
+        ];
+        if (items.length) {
+          parts.push(h('div', { class: 'focus-section' },
+            h('div', { class: 'focus-head' },
+              h('strong', {}, card.focus_box.label || t('compare.focusDefault')),
+              h('span', { class: 'chip' }, t('compare.sameScale'))),
+            h('div', { class: 'focus-strip' }, items.map((item) =>
+              focusCrop(item.url, card.focus_box, item.label, item.badge, () => {
+                const target = item.opt ?? card.options.find((o) => attachmentUrl(card, o.attachment_id));
+                if (target) openZoomModal(card, target, sheet, pickValue);
+              })))));
+        }
+      }
+
+      if (card.criteria?.length) parts.push(renderCriteriaGrid());
+
+      if (imgRefs.length) {
+        const target = card.options.find((o) => sheet.selected.includes(o.value) && attachmentUrl(card, o.attachment_id))
+          ?? card.options.find((o) => attachmentUrl(card, o.attachment_id));
+        parts.push(h('div', { class: 'compare-refs' }, imgRefs.map((r) => h('button', {
+          class: 'compare-ref-btn',
+          type: 'button',
+          onclick: () => { if (target) openZoomModal(card, target, sheet, pickValue); },
+        },
+        h('img', { src: attachmentUrl(card, r.attachment_id), alt: r.label }),
+        h('span', {}, r.label)))));
+      }
+
+      const chosen = card.options.filter((o) => sheet.selected.includes(o.value));
+      if (chosen.length) {
+        parts.push(h('div', { class: 'compare-detail-box' }, chosen.map((o) => h('div', { class: 'compare-detail-item' },
+          h('strong', {}, `${o.badge} ${o.label}`, !blind && o.meta && h('span', { class: 'compare-meta inline' }, ` · ${o.meta}`)),
+          o.desc && h('p', {}, o.desc),
+          o.detail && h('p', { class: 'supplement' }, o.detail)))));
+      }
+    } else {
+      if (hasDiff) {
+        const tabs = h('div', { class: 'compare-tabs', role: 'tablist' },
+          [['criteria', t('compare.tabCriteria')], ['diff', t('compare.tabDiff')]].map(([key, label]) =>
+            h('button', {
+              role: 'tab',
+              'aria-selected': String(sheet.tab === key),
+              onclick: () => { sheet.tab = key; draw(); },
+            }, label)));
+        parts.push(tabs);
+      }
+      if (sheet.tab === 'diff' && hasDiff) {
+        const ref = textRefs[sheet.refIdx ?? 0] ?? textRef;
+        if (textRefs.length > 1) {
+          parts.push(h('div', { class: 'zoom-base-switch' }, textRefs.map((r, i) => h('button', {
+            class: 'chip-btn',
+            'aria-pressed': String(i === (sheet.refIdx ?? 0)),
+            onclick: () => { sheet.refIdx = i; draw(); },
+          }, r.label))));
+        }
+        parts.push(h('div', { class: 'compare-diff-list' },
+          h('p', { class: 'reason' }, `${t('compare.diffTitle')} · ${ref.label}`),
+          card.options.map((o) => {
+            const selected = sheet.selected.includes(o.value);
+            return h('div', { class: `diff-card${selected ? ' selected' : ''}` },
+              h('button', {
+                class: 'diff-card-head',
+                type: 'button',
+                onclick: () => toggleValue(o.value),
+              },
+              h('span', { class: 'compare-badge inline' }, o.badge || ''),
+              h('strong', {}, o.label),
+              !blind && o.meta && h('small', { class: 'compare-meta' }, o.meta)),
+              h('pre', { class: 'diff-body' }, diffLines(ref.text, o.detail ?? '').map((line) =>
+                h('span', { class: `diff-line ${line.kind}` },
+                  `${line.kind === 'add' ? '+ ' : line.kind === 'del' ? '- ' : '  '}${line.text}\n`))));
+          })));
+      } else {
+        parts.push(h('div', { class: 'compare-text-list', role: card.multi ? 'group' : 'radiogroup' },
+          card.options.map((o) => {
+            const selected = sheet.selected.includes(o.value);
+            return h('button', {
+              class: `compare-text-card${selected ? ' selected' : ''}`,
+              type: 'button',
+              role: card.multi ? 'checkbox' : 'radio',
+              'aria-checked': String(selected),
+              onclick: () => toggleValue(o.value),
+            },
+            h('div', { class: 'compare-text-head' },
+              h('span', { class: 'compare-badge inline' }, o.badge || ''),
+              h('strong', {}, o.label),
+              !blind && card.predicted.includes(o.value) && h('span', { class: 'compare-pred inline' }, t('compare.recommended')),
+              !blind && o.meta && h('small', { class: 'compare-meta' }, o.meta)),
+            o.desc && h('p', { class: 'compare-desc' }, o.desc),
+            o.detail && h('p', { class: 'compare-detail-text' }, o.detail),
+            card.criteria?.length > 0 && h('div', { class: 'criteria-inline' }, card.criteria.map((c) => h('div', { class: 'criteria-chip' },
+              h('span', {}, c), h('strong', {}, o.metrics?.[c] || '—')))));
+          })));
+        if (card.criteria?.length) parts.push(renderCriteriaGrid());
+      }
+    }
+
+    box.replaceChildren(...parts.filter(Boolean));
+  };
+
+  draw();
+  return box;
 }
 
 function verdictText(card, response) {
@@ -1437,7 +1941,7 @@ function answerPanel(card, sheet) {
   const project = projectOf(card.project);
   const decisions = h('div', { class: 'actions' });
   const reasons = h('div', { class: 'options', role: 'group', 'aria-label': t('sheet.reasons') });
-  const note = h('textarea', { rows: '2', maxlength: '2000', placeholder: t('sheet.note'), 'aria-label': t('sheet.note') });
+  const note = h('textarea', { rows: card.kind === 'compare' ? '1' : '2', maxlength: '2000', placeholder: t('sheet.note'), 'aria-label': t('sheet.note') });
   note.value = sheet.note;
   const send = h('button', { class: 'send' });
 
@@ -1484,8 +1988,10 @@ function answerPanel(card, sheet) {
       reject: 'sheet.reject',
       other: 'sheet.other',
     }[sheet.decision]);
-    send.disabled = sheet.decision === 'other' && !filled;
+    send.disabled = (sheet.decision === 'other' && !filled)
+      || (card.kind === 'compare' && sheet.decision === 'approve' && !sheet.selected.length);
   };
+  sheet.updatePanel = updateSend;
   note.addEventListener('input', () => {
     sheet.note = note.value;
     updateSend();
@@ -1498,9 +2004,9 @@ function answerPanel(card, sheet) {
       reasons: sheet.reason ? [sheet.reason] : [],
       note: sheet.note.trim(),
     };
-    if (card.kind === 'choice' && sheet.decision === 'approve') body.selected = sheet.selected;
+    if ((card.kind === 'choice' || card.kind === 'compare') && sheet.decision === 'approve') body.selected = sheet.selected;
     const label = sheet.decision === 'approve'
-      ? (card.kind === 'choice' ? optionLabels(card, sheet.selected) : card.yes_label)
+      ? (card.kind === 'choice' || card.kind === 'compare' ? optionLabels(card, sheet.selected) : card.yes_label)
       : sheet.decision === 'reject' ? card.no_label : (sheet.reason ?? t('decision.other'));
     // rev はシートを開いた時点の値を送る（読んでいない内容には回答しない）
     if (await submit(card, body, label)) {
@@ -1517,21 +2023,30 @@ function answerPanel(card, sheet) {
 function openSheet(cardId, decision, draft = '') {
   const card = cardById(cardId);
   if (!card) return;
+  closeZoomModal();
   const project = projectOf(card.project);
   const sheet = {
     cardId,
     decision,
     reason: null,
     note: draft,
-    selected: [...selectedOf(card)],
+    selected: card.kind === 'compare'
+      ? (card.status === 'open' ? [] : [...(card.verdict?.selected ?? [])])
+      : [...selectedOf(card)],
+    tab: 'criteria',
+    refIdx: 0,
+    updatePanel: null,
   };
   state.sheet = sheet;
 
   const options = h('div');
-  const drawOptions = () => options.replaceChildren(...(card.kind === 'choice' ? [optionList(card, sheet.selected, (values) => {
-    sheet.selected = values;
-    drawOptions();
-  })] : []));
+  const drawOptions = () => options.replaceChildren(...(
+    card.kind === 'choice'
+      ? [optionList(card, sheet.selected, (values) => { sheet.selected = values; drawOptions(); })]
+      : card.kind === 'compare'
+        ? [compareView(card, sheet, () => sheet.updatePanel?.())]
+        : []
+  ));
   drawOptions();
 
   const grab = h('div', { class: 'grab', 'aria-hidden': 'true' }, h('i'));
@@ -1558,7 +2073,7 @@ function openSheet(cardId, decision, draft = '') {
   grab.addEventListener('pointercancel', () => release(false));
 
   const past = card.history.filter((r) => r.rev !== card.rev || card.status !== 'open');
-  const dialog = h('div', { class: 'dialog', role: 'dialog', 'aria-modal': 'true', tabindex: '-1', 'aria-label': card.title, accent: project.color },
+  const dialog = h('div', { class: `dialog${card.kind === 'compare' ? ' compare-dialog' : ''}`, role: 'dialog', 'aria-modal': 'true', tabindex: '-1', 'aria-label': card.title, accent: project.color },
     grab,
     h('div', { class: 'dialog-head' },
       h('h2', {}, card.title),
@@ -1569,12 +2084,12 @@ function openSheet(cardId, decision, draft = '') {
       h('p', { class: 'question' }, card.question),
       options,
       card.supplement && h('p', { class: 'supplement' }, card.supplement),
-      card.attachments.length > 0 && h('div', { class: 'grid' }, card.attachments.map((a) => h('figure', { class: a.kind },
+      card.attachments.length > 0 && card.kind !== 'compare' && h('div', { class: 'grid' }, card.attachments.map((a) => h('figure', { class: a.kind },
         a.kind === 'image'
           ? h('a', { href: fileUrl(card, a), target: '_blank', rel: 'noopener' }, media(card, a))
           : media(card, a),
         h('figcaption', {}, a.caption || a.name)))),
-      h('p', { class: 'reason' }, `${t('yesArrow', { label: card.yes_label })} ／ ${t('yesReason', { reason: card.yes_reason })}`),
+      card.kind !== 'compare' && h('p', { class: 'reason' }, `${t('yesArrow', { label: card.yes_label })} ／ ${t('yesReason', { reason: card.yes_reason })}`),
       card.messages.map((m) => h('p', { class: 'message' }, t('sheet.message', { date: dateText(m.created_at), text: m.text }))),
       past.map((r) => h('p', { class: 'history' }, t('sheet.history', { text: verdictText(card, r) }))),
       card.status === 'closed' && h('p', { class: 'guard' }, t('sheet.closed', { reason: card.closed_reason }))),
@@ -1614,6 +2129,7 @@ window.addEventListener('hashchange', async () => {
 });
 
 document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && state.zoomClose) return closeZoomModal();
   if (event.key === 'Escape' && state.sheet) return closeSheet();
   if (state.login || state.sheet || state.view !== 'deck' || event.repeat) return undefined;
   if ((event.metaKey || event.ctrlKey) && event.key === 'z') {

@@ -27,6 +27,7 @@ const ICONS = {
   left: '<path d="M19 12H5M11 6l-6 6 6 6"/>',
   up: '<path d="M12 19V5M6 11l6-6 6 6"/>',
   down: '<path d="M12 5v14M6 13l6 6 6-6"/>',
+  zoom: '<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2M11 8v6M8 11h6"/>',
 };
 const arrow = (direction, size = 24) => `<svg class="arrow" width="${size}" height="${size}" viewBox="0 0 24 24">${ICONS[direction]}</svg>`;
 
@@ -36,7 +37,7 @@ const COVER = {
   en: {
     headline: ['Agents queue', 'their questions.', 'You swipe.'],
     sub: 'An MCP server with a small web app. Your agents keep working, and you answer from your phone when you have a minute.',
-    gestures: ['Reject', 'Details', 'Approve'],
+    gestures: ['Reject', 'Details', 'Approve', 'Compare'],
     setup: 'Recommended setup',
     steps: [
       ['AI agent', 'Creates a card over MCP when it needs your call'],
@@ -49,7 +50,7 @@ const COVER = {
   ja: {
     headline: ['AI は判断を', 'カードに溜める。', '人はスワイプで答える。'],
     sub: 'MCP サーバーと小さな Web アプリ。AI は作業を止めずに進め、人は空いた時間にスマートフォンで答えます。',
-    gestures: ['否認', '詳細', '承認'],
+    gestures: ['否認', '詳細', '承認', '比較'],
     setup: 'おすすめの構成',
     steps: [
       ['AI エージェント', '判断が必要になったら MCP でカードを作る'],
@@ -98,7 +99,7 @@ export function coverPage(lang, shots, height = 900) {
   return page(1600, height, `
 body { word-break: auto-phrase; background: ${COLORS.ink}; color: #fff; display: flex; flex-direction: column; justify-content: center; }
 .top { position: relative; height: ${compact ? 490 : 510}px; flex: none; }
-.copy { position: absolute; left: 90px; top: 0; bottom: 0; width: 780px; display: flex; flex-direction: column; justify-content: center; }
+.copy { position: absolute; left: 90px; top: 0; bottom: 0; width: 720px; display: flex; flex-direction: column; justify-content: center; }
 .brand { display: flex; align-items: center; gap: 12px; }
 .brand i { width: 46px; height: 46px; border-radius: 12px; background: #fff; display: grid; place-items: center; }
 .brand img { width: 32px; height: 32px; }
@@ -107,14 +108,15 @@ body { word-break: auto-phrase; background: ${COLORS.ink}; color: #fff; display:
 h1 { margin-top: 20px; font-size: ${lang === 'ja' ? 52 : 62}px; line-height: 1.17; font-weight: 800; letter-spacing: ${lang === 'ja' ? '0' : '-.02em'}; }
 h1 span { display: block; white-space: nowrap; }
 h1 span:last-child { color: #5fd3a2; }
-.sub { margin-top: 20px; max-width: ${lang === 'ja' ? 660 : 640}px; font-size: ${lang === 'ja' ? 21 : 23}px; line-height: 1.55; color: #c6c2d3; }
-.gestures { margin-top: 24px; display: flex; gap: 32px; list-style: none; font-size: 24px; font-weight: 700; }
-.gestures li { display: flex; align-items: center; gap: 12px; }
-.dot { width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; color: #fff; }
-.phone { position: absolute; padding: 8px; border-radius: 34px; box-shadow: 0 30px 60px rgba(0, 0, 0, .5); }
-.phone img { border-radius: 26px; }
-.phone.back { left: 980px; top: 50px; width: 236px; }
-.phone.front { left: 1252px; top: 6px; width: 258px; }
+.sub { margin-top: 20px; max-width: 630px; font-size: ${lang === 'ja' ? 21 : 23}px; line-height: 1.55; color: #c6c2d3; }
+.gestures { margin-top: 24px; display: flex; gap: 24px; list-style: none; font-size: 22px; font-weight: 700; }
+.gestures li { display: flex; align-items: center; gap: 10px; white-space: nowrap; }
+.dot { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; color: #fff; }
+.phone { position: absolute; padding: 7px; border-radius: 32px; box-shadow: 0 30px 60px rgba(0, 0, 0, .5); }
+.phone img { border-radius: 25px; }
+.phone.back { left: 816px; top: ${compact ? 48 : 64}px; width: 220px; }
+.phone.mid { left: 1054px; top: ${compact ? 24 : 34}px; width: 228px; }
+.phone.front { left: 1300px; top: ${compact ? 2 : 6}px; width: 238px; }
 .setup { margin: ${compact ? 18 : 26}px 70px 0; }
 .setup h2 { font-size: 19px; font-weight: 700; color: #b3a5f5; margin: 0 0 14px 20px; }
 .setup ol { display: flex; gap: 34px; list-style: none; }
@@ -139,10 +141,12 @@ h1 span:last-child { color: #5fd3a2; }
       ${gesture('left', COLORS.no, text.gestures[0])}
       ${gesture('up', COLORS.other, text.gestures[1])}
       ${gesture('right', COLORS.yes, text.gestures[2])}
+      ${gesture('zoom', COLORS.accent, text.gestures[3])}
     </ul>
   </div>
   <div class="phone back"><img src="${shots.deck}"></div>
-  <div class="phone front"><img src="${shots.right}"></div>
+  <div class="phone mid"><img src="${shots.right}"></div>
+  <div class="phone front"><img src="${shots.compare}"></div>
 </div>
 <div class="setup"><h2>${esc(text.setup)}</h2><ol>${text.steps.map(step).join('')}</ol></div>
 `, lang);

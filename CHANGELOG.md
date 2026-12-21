@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Added **Comparison Decision Cards** (`kind: "compare"`, one question per card) for side-by-side image comparisons and text/proposal comparisons.
+  - Supports image candidates (`options[].upload_id`), baseline references (`references[]`), equal-scale detail crops (`focus_box`), blind mode (`blind`, hides `meta` and `predicted` until answered), criteria/metrics (`criteria`, `options[].metrics`), and text diff view.
+  - Comparison image sheets include a synchronized side-by-side zoom modal (1.0×–3.0× with synced drag pan) and a Before/After wipe slider.
+  - Deck queues cluster open cards sharing `(project, tag)` within the same urgency tier and display a `tag X/Y` badge.
+  - Compare cards cannot be approved by swiping or push action buttons; they require selecting option(s) inside the comparison sheet (`method: "sheet"`).
 - Added Light / Dark / Automatic appearance mode setting in Settings.
 - Normalized double-escaped literal `\n` sequences into real newlines when saving and reading cards and replies.
 
