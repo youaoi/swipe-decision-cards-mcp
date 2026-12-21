@@ -247,6 +247,19 @@ test('比較カードの入力検証エラー', async (t) => {
     options: [{ value: 'a', label: 'A' }, { value: 'b', label: 'B' }],
     references: [{ label: 'r1' }, { label: 'r2' }, { label: 'r3' }],
   })).error);
+  assert.ok((await call('create_card', {
+    ...base,
+    options: [{ value: 'a', label: 'A' }, { value: 'b', label: 'B' }],
+    focus_box: { x: 0.1, y: 0.1, w: 0.01, h: 0.2 },
+  })).error);
+  const protoCard = await call('create_card', {
+    ...base,
+    criteria: ['__proto__'],
+    options: [{ value: 'a', label: 'A', metrics: JSON.parse('{"__proto__":"safe"}') }, { value: 'b', label: 'B' }],
+  });
+  assert.ok(protoCard.card_id, JSON.stringify(protoCard));
+  assert.equal(({}).polluted, undefined);
+  assert.equal((await call('get_card', { card_id: protoCard.card_id })).options[0].metrics.__proto__, 'safe');
 });
 
 test('auth: on でも options と references の添付に署名付き URL が付く', async (t) => {

@@ -1549,18 +1549,22 @@ function diffLines(baseText, nextText) {
 }
 
 function focusCrop(url, box, label, badgeText, onclick) {
-  const inner = h('div', { class: 'focus-crop-img', style: `aspect-ratio: ${box.w} / ${box.h};` });
+  const inner = h('div', { class: 'focus-crop-img' });
+  inner.style.aspectRatio = `${box.w} / ${box.h}`;
   const img = h('img', {
     src: url,
     alt: label,
     draggable: 'false',
-    style: `width: ${(1 / box.w) * 100}%; height: ${(1 / box.h) * 100}%; left: ${-(box.x / box.w) * 100}%; top: ${-(box.y / box.h) * 100}%;`,
     onload: () => {
       if (img.naturalWidth && img.naturalHeight) {
         inner.style.aspectRatio = String((img.naturalWidth * box.w) / (img.naturalHeight * box.h));
       }
     },
   });
+  img.style.width = `${(1 / box.w) * 100}%`;
+  img.style.height = `${(1 / box.h) * 100}%`;
+  img.style.left = `${-(box.x / box.w) * 100}%`;
+  img.style.top = `${-(box.y / box.h) * 100}%`;
   inner.append(img);
   return h('button', { class: 'focus-crop', type: 'button', onclick },
     inner,
@@ -1578,7 +1582,7 @@ function openZoomModal(card, opt, sheet, onSelect) {
   if (!targetUrl) return;
 
   let baseIdx = 0;
-  let mode = bases.length ? 'sync' : 'sync';
+  let mode = 'sync';
   let zoom = 1.6;
   let panX = 0;
   let panY = 0;
@@ -1608,7 +1612,8 @@ function openZoomModal(card, opt, sheet, onSelect) {
     const base = bases[baseIdx];
     const items = [];
     if (mode === 'wipe' && base) {
-      const wipeStage = h('div', { class: 'wipe-stage', style: `--pos: ${wipePos}%;` });
+      const wipeStage = h('div', { class: 'wipe-stage' });
+      wipeStage.style.setProperty('--pos', `${wipePos}%`);
       const baseImg = h('img', { class: 'wipe-img base', src: base.url, alt: base.label, draggable: 'false' });
       const targetImg = h('img', { class: 'wipe-img target', src: targetUrl, alt: opt.label, draggable: 'false' });
       const handle = h('div', { class: 'wipe-handle', 'aria-hidden': 'true' }, h('span', {}, '⇄'));
@@ -2072,6 +2077,10 @@ function openSheet(cardId, decision, draft = '') {
   });
   grab.addEventListener('pointercancel', () => release(false));
 
+  const usedAttachments = card.kind === 'compare'
+    ? new Set([...card.options.map((o) => o.attachment_id), ...(card.references ?? []).map((r) => r.attachment_id)].filter(Boolean))
+    : null;
+  const extraAttachments = usedAttachments ? card.attachments.filter((a) => !usedAttachments.has(a.id)) : card.attachments;
   const past = card.history.filter((r) => r.rev !== card.rev || card.status !== 'open');
   const dialog = h('div', { class: `dialog${card.kind === 'compare' ? ' compare-dialog' : ''}`, role: 'dialog', 'aria-modal': 'true', tabindex: '-1', 'aria-label': card.title, accent: project.color },
     grab,
@@ -2084,7 +2093,7 @@ function openSheet(cardId, decision, draft = '') {
       h('p', { class: 'question' }, card.question),
       options,
       card.supplement && h('p', { class: 'supplement' }, card.supplement),
-      card.attachments.length > 0 && card.kind !== 'compare' && h('div', { class: 'grid' }, card.attachments.map((a) => h('figure', { class: a.kind },
+      extraAttachments.length > 0 && h('div', { class: 'grid' }, extraAttachments.map((a) => h('figure', { class: a.kind },
         a.kind === 'image'
           ? h('a', { href: fileUrl(card, a), target: '_blank', rel: 'noopener' }, media(card, a))
           : media(card, a),

@@ -738,6 +738,9 @@ test('二重エスケープされた \\n を改行として扱い、保存済み
   assert.equal(normalizeNewlines('すでに\n改行あり \\n そのまま'), 'すでに\n改行あり \\n そのまま');
   assert.equal(normalizeNewlines('パス C:\\notes\\file.txt'), 'パス C:\\notes\\file.txt');
   assert.equal(normalizeNewlines('改行は `\\n` で書く'), '改行は `\\n` で書く');
+  const t0 = performance.now();
+  assert.equal(normalizeNewlines('\\'.repeat(10000) + 'x'), '\\'.repeat(10000) + 'x');
+  assert.ok(performance.now() - t0 < 100);
 
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cards-nl-'));
   t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));

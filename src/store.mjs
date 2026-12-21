@@ -98,7 +98,7 @@ export function normalizeNewlines(value) {
   if (typeof value !== 'string') return value;
   const normalized = value.replace(/\r\n?/g, '\n');
   if (normalized.includes('\n')) return normalized;
-  return normalized.replace(/(?<![A-Za-z]:)(?<!`)\\+(?:r\\+n|n)(?!`)/g, '\n');
+  return normalized.replace(/(?<!\\)(?<![A-Za-z]:)(?<!`)\\+(?:r\\+n|n)(?!`)/g, '\n');
 }
 
 function text(value, name, max, { required = false, multiline = false } = {}) {
@@ -215,7 +215,7 @@ function cardData(input, current, t, changed) {
     if (!Array.isArray(options) || options.length < 2 || options.length > 6) fail('error.options');
     data.criteria = stringList(input.criteria, 'criteria', 5, limits.shortText);
     data.options = options.map((o, i) => {
-      let metrics = {};
+      const metrics = Object.create(null);
       if (o?.metrics !== undefined && o?.metrics !== null) {
         if (typeof o.metrics !== 'object' || Array.isArray(o.metrics)) fail('error.compareMetrics');
         const entries = Object.entries(o.metrics);
@@ -256,7 +256,7 @@ function cardData(input, current, t, changed) {
       if (typeof fb !== 'object' || Array.isArray(fb)) fail('error.focusBox');
       const { x, y, w, h } = fb;
       const ok = [x, y, w, h].every((n) => typeof n === 'number' && Number.isFinite(n))
-        && x >= 0 && x < 1 && y >= 0 && y < 1 && w > 0 && w <= 1 && h > 0 && h <= 1
+        && x >= 0 && x < 1 && y >= 0 && y < 1 && w >= 0.05 && w <= 1 && h >= 0.05 && h <= 1
         && x + w <= 1.001 && y + h <= 1.001;
       if (!ok) fail('error.focusBox');
       data.focus_box = { x, y, w, h, label: text(fb.label, 'focus_box.label', limits.shortText) };
