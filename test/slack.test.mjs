@@ -69,14 +69,14 @@ function fakeSlack() {
     for (const key of ['blocks', 'view']) if (params[key]) params[key] = JSON.parse(params[key]);
     calls.push({ method, params });
     const failure = failures[method]?.shift();
-    if (failure) return { status: 200, headers: new Headers(), json: async () => ({ ok: false, error: failure }) };
+    if (failure) return { status: 200, ok: true, headers: new Headers(), json: async () => ({ ok: false, error: failure }) };
     const reply = {
       'auth.test': () => ({ team_id: 'T1' }),
       'apps.connections.open': () => ({ url: 'wss://example.invalid/link' }),
       'chat.postMessage': () => ({ channel: params.channel, ts: `100.${ts += 1}` }),
       'usergroups.users.list': () => ({ users: groups[params.usergroup] ?? [] }),
     }[method]?.() ?? {};
-    return { status: 200, headers: new Headers(), json: async () => ({ ok: true, ...reply }) };
+    return { status: 200, ok: true, headers: new Headers(), json: async () => ({ ok: true, ...reply }) };
   };
   const of = (method) => calls.filter((c) => c.method === method).map((c) => c.params);
   return { calls, of, sockets, groups, failures, io: { fetchImpl, WebSocketImpl: Socket, pace: 0, drain: 0, log: () => {} } };
@@ -87,12 +87,12 @@ const card = (extra = {}) => ({
   yes_label: '実装する', no_label: '見送る', yes_reason: '前回の指摘を反映したため', ...extra,
 });
 
-async function setup(t, { allowHighRisk = false, strict = false, webUrl = 'https://cards.example.test', clock = { now: Date.now() } } = {}) {
+async function setup(t, { allowHighRisk = false, strict = false, undoSeconds = 0, projectConfig = PROJECT, webUrl = 'https://cards.example.test', clock = { now: Date.now() } } = {}) {
   const dir = tmp(t);
   const slackApi = fakeSlack();
-  const store = createStore({ dataDir: dir, lang: 'ja', undoSeconds: 0, allowHighRiskSlack: allowHighRisk, strict, now: () => clock.now });
+  const store = createStore({ dataDir: dir, lang: 'ja', undoSeconds, allowHighRiskSlack: allowHighRisk, strict, now: () => clock.now });
   store.updateProject({ project: 'game' });
-  const config = readSlackConfig({ ...TOKENS, configPath: configFile(dir) });
+  const config = readSlackConfig({ ...TOKENS, configPath: configFile(dir, { admins: ['UADMIN'], projects: { game: projectConfig } }) });
   const slack = createSlack({ store, config, webUrl, allowHighRisk, now: () => clock.now, ...slackApi.io });
   slack.start();
   t.after(async () => {
@@ -398,18 +398,33 @@ test('Block Kit の上限を超えない', (t) => {
     extra_reasons: { approve: ['1', '2', '3'] }, supplement: 's'.repeat(10_000),
   }));
   const project = store.getProject('game');
-  const { blocks } = messageFor(made, project, { lang: 'en', webUrl: 'https://cards.example.test', allowHighRisk: false });
-  const modal = modalFor(made, project, { lang: 'en', allowHighRisk: false, decision: 'approve', meta: {} });
-  for (const block of [...blocks, ...modal.blocks]) {
-    if (block.type === 'header') assert.ok(block.text.text.length <= 150);
-    if (block.type === 'section') assert.ok(block.text.text.length <= 3000);
-    if (block.type === 'context') assert.ok(block.elements[0].text.length <= 3000);
-    for (const element of block.type === 'actions' ? block.elements : []) assert.ok(element.text.text.length <= 75);
-    for (const option of block.element?.options ?? []) {
-      assert.ok(option.text.text.length <= 75 && option.value.length <= 150 && (option.description?.text.length ?? 0) <= 75);
+  const checkLimits = (cardItem, decision = 'approve') => {
+    const { blocks } = messageFor(cardItem, project, { lang: 'en', webUrl: 'https://cards.example.test', allowHighRisk: false });
+    const modal = modalFor(cardItem, project, { lang: 'en', allowHighRisk: false, decision, meta: {} });
+    for (const block of [...blocks, ...modal.blocks]) {
+      if (block.type === 'header') assert.ok(block.text.text.length <= 150);
+      if (block.type === 'section') assert.ok(block.text.text.length <= 3000);
+      if (block.type === 'context') assert.ok(block.elements[0].text.length <= 3000);
+      for (const element of block.type === 'actions' ? block.elements : []) assert.ok(element.text.text.length <= 75);
+      for (const opt of block.element?.options ?? []) {
+        assert.ok(opt.text.text.length <= 75 && opt.value.length <= 150 && (opt.description?.text.length ?? 0) <= 75);
+      }
+      if ('initial_options' in (block.element ?? {})) assert.ok(block.element.initial_options.length > 0);
+      if ('initial_option' in (block.element ?? {})) assert.ok(block.element.initial_option !== undefined);
     }
-  }
-  assert.ok(blocks.length <= 50 && modal.title.text.length <= 24);
+    assert.ok(blocks.length <= 50 && modal.title.text.length <= 24);
+  };
+  checkLimits(made);
+  const compared = store.createCard(card({
+    title: 'c'.repeat(60), yes_label: undefined, no_label: undefined, yes_reason: undefined, kind: 'compare',
+    multi: true, predicted: [], criteria: ['Speed', 'Cost', 'Quality'],
+    references: [{ label: 'Base', text: 'r'.repeat(4000) }],
+    options: [
+      { value: 'a', label: 'l'.repeat(60), desc: 'd'.repeat(120), detail: 't'.repeat(4000), meta: 'm'.repeat(60), metrics: { Speed: 'fast' } },
+      { value: 'b', label: 'B', detail: 'line1\nline2', metrics: { Cost: 'low' } },
+    ],
+  }));
+  checkLimits(compared);
 });
 
 test('回答者の列がない古いデータにも、列を足す', (t) => {
@@ -446,6 +461,233 @@ test('サーバーは --auth off と Slack を併用できず、Slack に出す�
   assert.match((await call('get_project', { project: 'game' })).slack_notice, /Slack/);
   assert.equal((await call('get_project', { project: 'solo' })).slack_notice, undefined);
   assert.equal((await call('get_settings', {})).server.slack_configured, true);
+});
+
+test('比較カードは候補・評価軸を出し、ブラインドとスレッド詳細を守り、入力画面から回答できる', async (t) => {
+  const { store, create, press, submit, slackApi, lastMessage, buttons } = await setup(t);
+  const longDetail = `詳細本文\n${'あ'.repeat(300)}`;
+  const { id } = await create({
+    kind: 'compare',
+    tag: 'ui-copy',
+    yes_label: undefined,
+    no_label: undefined,
+    yes_reason: undefined,
+    multi: true,
+    blind: true,
+    predicted: ['b'],
+    criteria: ['分かりやすさ', '短さ'],
+    references: [{ label: '現行案', text: '現在の文言です' }],
+    options: [
+      { value: 'a', label: '案A', desc: '丁寧', detail: longDetail, meta: 'model-alpha', metrics: { 分かりやすさ: '◎', 短さ: '△' } },
+      { value: 'b', label: '案B', desc: '簡潔', detail: '短い文言', meta: 'model-beta', metrics: { 分かりやすさ: '○', 短さ: '◎' } },
+    ],
+  });
+  const msgJson = JSON.stringify(lastMessage().blocks);
+  assert.match(msgJson, /比較/);
+  assert.match(msgJson, /ui-copy/);
+  assert.match(msgJson, /ブラインド/);
+  assert.match(msgJson, /分かりやすさ: ◎/);
+  assert.doesNotMatch(msgJson, /model-alpha|model-beta|予想/);
+  assert.deepEqual(buttons().map((b) => b.action_id), ['details', 'open']);
+  assert.equal(buttons()[0].text.text, '採用する');
+
+  const threadText = slackApi.of('chat.postMessage').filter((p) => p.thread_ts).map((p) => p.blocks[0].text.text).join('\n');
+  assert.match(threadText, /現行案/);
+  assert.match(threadText, /詳細本文/);
+  assert.doesNotMatch(threadText, /model-alpha|model-beta/);
+
+  await press('details', 'UNORMAL');
+  const view = slackApi.of('views.open').at(-1).view;
+  const decisionEl = view.blocks.find((b) => b.block_id === 'decision').element;
+  assert.equal(decisionEl.initial_option.value, 'approve');
+  const selectedEl = view.blocks.find((b) => b.block_id === 'selected').element;
+  assert.equal(selectedEl.type, 'checkboxes');
+  assert.equal('initial_options' in selectedEl, false);
+  assert.doesNotMatch(JSON.stringify(view.blocks), /model-alpha|model-beta/);
+
+  const ack = await submit('UNORMAL', view, {
+    decision: radio('approve'),
+    selected: { value: { selected_options: [{ value: 'a' }, { value: 'b' }] } },
+    note: { value: { value: '両方活かす' } },
+  });
+  assert.equal(ack.payload, undefined);
+  const answered = store.getCard(id);
+  assert.deepEqual(answered.verdict.selected, ['a', 'b']);
+  assert.deepEqual(answered.verdict.selected_labels, ['案A', '案B']);
+  assert.deepEqual(answered.verdict.selected_meta, ['model-alpha', 'model-beta']);
+  assert.deepEqual(answered.verdict.by, { id: 'UNORMAL', name: 'unormal' });
+  const updatedJson = JSON.stringify(lastMessage().blocks);
+  assert.match(updatedJson, /\[A\] 案A \(model-alpha\)/);
+  assert.match(updatedJson, /\[B\] 案B \(model-beta\)/);
+});
+
+test('通常の単一選択比較カードと、重要比較カードの権限・オプション制限', async (t) => {
+  const closed = await setup(t);
+  const first = await closed.create({
+    kind: 'compare',
+    yes_label: undefined,
+    no_label: undefined,
+    yes_reason: undefined,
+    risk: 'high',
+    predicted: [],
+    options: [{ value: 'a', label: 'A案' }, { value: 'b', label: 'B案' }],
+  });
+  assert.deepEqual(closed.buttons().map((b) => b.action_id), ['details', 'open']);
+  assert.match(JSON.stringify(closed.lastMessage().blocks), /Web/);
+  await closed.press('details', 'UADMIN');
+  const view = closed.slackApi.of('views.open').at(-1).view;
+  assert.deepEqual(view.blocks.find((b) => b.block_id === 'decision').element.options.map((o) => o.value), ['reject', 'other']);
+  const forced = await closed.submit('UADMIN', view, {
+    decision: radio('approve'),
+    selected: { value: { selected_option: { value: 'a' } } },
+  });
+  assert.equal(forced.payload.errors.note, 'このサーバーでは、重要カードを Slack から承認できません');
+  assert.equal(closed.store.getCard(first.id).status, 'open');
+
+  const allowed = await setup(t, { allowHighRisk: true });
+  const second = await allowed.create({
+    kind: 'compare',
+    yes_label: undefined,
+    no_label: undefined,
+    yes_reason: undefined,
+    risk: 'high',
+    predicted: [],
+    options: [{ value: 'a', label: 'A案' }, { value: 'b', label: 'B案' }],
+  });
+  await allowed.press('details', 'UNORMAL');
+  const openView = allowed.slackApi.of('views.open').at(-1).view;
+  const sel = openView.blocks.find((b) => b.block_id === 'selected').element;
+  assert.equal(sel.type, 'radio_buttons');
+  assert.equal('initial_option' in sel, false);
+  const denied = await allowed.submit('UNORMAL', openView, {
+    decision: radio('approve'),
+    selected: { value: { selected_option: { value: 'b' } } },
+  });
+  assert.equal(denied.payload.errors.note, '重要カードを承認できるのは、重要承認者と管理者だけです');
+  const ok = await allowed.submit('UHIGH', openView, {
+    decision: radio('approve'),
+    selected: { value: { selected_option: { value: 'b' } } },
+  });
+  assert.equal(ok.payload, undefined);
+  assert.deepEqual(allowed.store.getCard(second.id).verdict.selected, ['b']);
+});
+
+test('監査修正: 事前認可・モーダル入力検証・プロトコル異常系・トークン空白・即時確定・返答重複防止', async (t) => {
+  const dir = tmp(t);
+  const configPath = configFile(dir);
+  for (const badToken of ['xoxb-has space', 'xoxb-line\nbreak', 'xoxb-']) {
+    assert.throws(() => readSlackConfig({ ...TOKENS, botToken: badToken, configPath }), /Not starting/);
+  }
+  assert.throws(() => readSlackConfig({ ...TOKENS, appToken: 'xapp-has space', configPath }), /Not starting/);
+
+  const staticProject = { channel: 'C0001', approvers: { users: ['UNORMAL'] } };
+  const ctx = await setup(t, { undoSeconds: 5, projectConfig: staticProject });
+  const { id } = await ctx.create({ risk: 'high' });
+
+  // 外部ワークスペース・静的設定での無権限者はモーダルを開けない
+  await ctx.press('details', 'UNORMAL', { teamId: 'T-ext' });
+  await ctx.press('details', 'UOTHER');
+  assert.equal(ctx.slackApi.of('views.open').length, 0);
+
+  await ctx.press('details', 'UNORMAL');
+  const opened = ctx.slackApi.of('views.open').at(-1).view;
+  assert.equal(ctx.slackApi.of('views.update').length, 0);
+
+  // picked() は不正な decision や重要カードの無権限 approve を無視する
+  for (const badDecision of ['toString', 'approve']) {
+    await ctx.deliver({
+      type: 'block_actions', ...ctx.who('UNORMAL'), view: { id: 'V1', private_metadata: opened.private_metadata },
+      actions: [{ action_id: 'decision', selected_option: { value: badDecision } }],
+    });
+  }
+  assert.equal(ctx.slackApi.of('views.update').length, 0);
+
+  // 不正な private_metadata でもエラーの ack を返す
+  const badMeta = await ctx.deliver({
+    type: 'view_submission', ...ctx.who('UADMIN'),
+    view: { callback_id: 'answer', private_metadata: '{broken', state: { values: {} } },
+  });
+  assert.ok(badMeta?.payload?.errors?.note);
+
+  // view_submission の重複 envelope_id でも ack を返す / payload 欠損・切断済みソケットでも落ちない
+  const dupEnv = {
+    type: 'interactive', envelope_id: 'dup-sub',
+    payload: { type: 'view_submission', ...ctx.who('UNORMAL'), view: { callback_id: 'answer', private_metadata: '{broken', state: { values: {} } } },
+  };
+  ctx.socket.push(dupEnv);
+  ctx.socket.push(dupEnv);
+  ctx.socket.push({ type: 'interactive', envelope_id: 'no-payload' });
+  await settle();
+  assert.equal(ctx.socket.sent.filter((m) => m.envelope_id === 'dup-sub').length, 2);
+  ctx.socket.readyState = 3;
+  ctx.socket.push({ type: 'interactive', envelope_id: 'closed-ack', payload: { type: 'block_actions' } });
+  await settle();
+
+  // replyCard の後に updateCard しても、古い返答をスレッドに再投稿しない
+  ctx.store.replyCard({ card_id: id, text: '一度だけの返答' });
+  await settle();
+  ctx.store.updateCard({ card_id: id, patch: { question: '質問文を更新しました' } });
+  await settle();
+  const replyPosts = ctx.slackApi.of('chat.postMessage').filter((p) => p.thread_ts && p.text.includes('一度だけの返答'));
+  assert.equal(replyPosts.length, 1);
+
+  // Slack の回答は undoSeconds があっても即時確定し、undo できない
+  ctx.store.answer(id, { rev: 3, decision: 'reject', method: 'button' }, 'slack', { actor: { id: 'UADMIN', name: 'admin' }, expected: null });
+  const agentView = ctx.store.getCard(id, 'agent');
+  assert.equal(agentView.status, 'answered');
+  assert.equal(agentView.verdict.decision, 'reject');
+  assert.throws(() => ctx.store.undo(id, agentView.verdict.response_id), /error.undoExpired/);
+});
+
+test('監査修正: Slack API の HTTP 502 と usergroups.users.list の users 欠損を安全に扱う', async (t) => {
+  const dir = tmp(t);
+  const store = createStore({ dataDir: dir, lang: 'ja', undoSeconds: 0 });
+  store.updateProject({ project: 'game' });
+  const config = readSlackConfig({ ...TOKENS, configPath: configFile(dir) });
+  const logs = [];
+  let failGroup = false;
+  const fetchImpl = async (url) => {
+    const method = url.split('/').at(-1);
+    if (method === 'chat.postMessage') {
+      return { status: 502, ok: false, headers: new Headers(), json: async () => { throw new Error('HTML'); } };
+    }
+    if (method === 'usergroups.users.list') {
+      return { status: 200, ok: true, headers: new Headers(), json: async () => ({ ok: true }) };
+    }
+    if (method === 'auth.test') {
+      return { status: 200, ok: true, headers: new Headers(), json: async () => ({ ok: true, team_id: 'T1' }) };
+    }
+    if (method === 'chat.postEphemeral') {
+      failGroup = true;
+      return { status: 200, ok: true, headers: new Headers(), json: async () => ({ ok: true }) };
+    }
+    return { status: 200, ok: true, headers: new Headers(), json: async () => ({ ok: true, url: 'wss://example.invalid/link' }) };
+  };
+  const sockets = [];
+  class Socket {
+    constructor() { this.listeners = {}; this.sent = []; sockets.push(this); }
+    addEventListener(type, fn) { (this.listeners[type] ??= []).push(fn); }
+    push(msg) { for (const fn of this.listeners.message ?? []) fn({ data: JSON.stringify(msg) }); }
+    send(data) { this.sent.push(JSON.parse(data)); }
+    close() {}
+  }
+  const slack = createSlack({ store, config, fetchImpl, WebSocketImpl: Socket, pace: 0, drain: 0, log: (m) => logs.push(m) });
+  slack.start();
+  t.after(async () => { await slack.stop(); store.close(); });
+  const made = store.createCard(card());
+  await settle();
+  assert.ok(logs.some((l) => l.includes('HTTP 502')));
+  store.slackPosted(made.id, 'C0001', '100.1');
+  sockets[0].push({
+    type: 'interactive', envelope_id: 'u1',
+    payload: {
+      type: 'block_actions', user: { id: 'UNORMAL', username: 'u', team_id: 'T1' }, team: { id: 'T1' },
+      channel: { id: 'C0001' }, actions: [{ action_id: 'approve', value: `${made.id}:1:` }],
+    },
+  });
+  await settle();
+  assert.equal(failGroup, true);
+  assert.equal(store.getCard(made.id).status, 'open');
 });
 
 async function mcpClient(app) {

@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { UserError, fail } from './errors.mjs';
 import { slackText } from './notify.mjs';
-import { messageFor, modalFor, parseValue, supplementChunks } from './slack-view.mjs';
+import { clip, compareChunks, messageFor, modalFor, parseValue, supplementChunks } from './slack-view.mjs';
 import { translator } from './web/i18n.js';
 
 const ID = {
@@ -56,8 +56,8 @@ export function readSlackConfig({ botToken, appToken, configPath }) {
   if (!botToken || !appToken || !configPath) {
     throw config('Slack needs CARDS_SLACK_BOT_TOKEN, CARDS_SLACK_APP_TOKEN and CARDS_SLACK_CONFIG together');
   }
-  if (!botToken.startsWith('xoxb-')) throw config('CARDS_SLACK_BOT_TOKEN must be a bot token (xoxb-)');
-  if (!appToken.startsWith('xapp-')) throw config('CARDS_SLACK_APP_TOKEN must be an app-level token (xapp-)');
+  if (!/^xoxb-\S+$/.test(botToken)) throw config('CARDS_SLACK_BOT_TOKEN must be a bot token (xoxb-)');
+  if (!/^xapp-\S+$/.test(appToken)) throw config('CARDS_SLACK_APP_TOKEN must be an app-level token (xapp-)');
   let file;
   try {
     file = JSON.parse(fs.readFileSync(configPath, 'utf8'));
@@ -108,6 +108,7 @@ export function createSlack({
     if (res.status === 429) {
       throw Object.assign(new Error(`${method}: rate limited`), { retryAfter: Number(res.headers.get('retry-after')) || 30 });
     }
+    if (!res.ok) throw new Error(`${method}: HTTP ${res.status}`);
     const json = await res.json();
     if (!json.ok) throw Object.assign(new Error(`${method}: ${json.error}`), { code: json.error });
     return json;
@@ -148,18 +149,19 @@ export function createSlack({
     }
     // スレッドの投稿まで終えた版を記録する。失敗したら、次の回でやり直す
     let { rev, detail } = row;
+    const msgCount = row.msg_count ?? 0;
     if (card.status === 'open' && card.rev > row.rev) {
       if (row.rev > 0) {
-        const reply = card.messages.at(-1);
-        await thread(channel, ts, [t('slack.updated'), reply ? t('slack.reply', { text: reply.text }).slice(0, 2500) : ''].filter(Boolean).join('\n'));
+        const reply = card.messages.length > msgCount ? card.messages.at(-1) : null;
+        await thread(channel, ts, [t('slack.updated'), reply ? clip(t('slack.reply', { text: reply.text }), 2500) : ''].filter(Boolean).join('\n'));
       }
-      // 長い補足は、変わったときだけ出し直す
-      const chunks = supplementChunks(card);
-      const mark = chunks.length ? crypto.createHash('sha256').update(card.supplement).digest('hex') : '';
+      // 長い補足や比較詳細は、変わったときだけ出し直す
+      const chunks = [...supplementChunks(card), ...compareChunks(card)];
+      const mark = chunks.length ? crypto.createHash('sha256').update(chunks.join('\0')).digest('hex') : '';
       if (mark !== detail) for (const chunk of chunks) await thread(channel, ts, chunk);
       [rev, detail] = [card.rev, mark];
     }
-    store.slackSent(card.id, { rev, detail, dirty: row.dirty });
+    store.slackSent(card.id, { rev, detail, msgCount: card.messages.length, dirty: row.dirty });
   }
 
   async function send() {
@@ -236,16 +238,41 @@ export function createSlack({
 
   const denied = new Map();
 
+  function markDenied(key) {
+    const current = now();
+    if (denied.size >= 100) {
+      for (const [entryKey, until] of denied) {
+        if (until <= current) denied.delete(entryKey);
+      }
+    }
+    if (denied.size >= 500) denied.delete(denied.keys().next().value);
+    denied.set(key, current + DENIED_COOLDOWN);
+  }
+
   // 名前で指定した人は、問い合わせずに通す。グループはまとめて問い合わせる（外した人がすぐ使えないように、結果は残さない）
   async function isMember(roles, userId) {
     if (roles.some((r) => r.users.includes(userId))) return true;
     const groups = [...new Set(roles.flatMap((r) => r.usergroups))];
     const found = await Promise.allSettled(groups.map((usergroup) => api('usergroups.users.list', { usergroup }, { timeout: CHECK_TIMEOUT })));
-    if (found.some((r) => r.status === 'fulfilled' && r.value.users.includes(userId))) return true;
+    if (found.some((r) => r.status === 'fulfilled' && (r.value.users ?? []).includes(userId))) return true;
     // 引けないグループがあると、所属していないとは言い切れない
     const failed = found.find((r) => r.status === 'rejected');
     if (failed) throw failed.reason;
     return false;
+  }
+
+  // 通信せずにわかる範囲で、外部ワークスペースや無権限の操作を先に断る（trigger_id の3秒制限を守るため）
+  function quickAuthorize(payload, target, highApproval) {
+    const userId = payload.user?.id;
+    const key = `${userId}:${target.channel}:${highApproval}`;
+    const refusal = highApproval ? 'slack.notAllowedHigh' : 'slack.notAllowed';
+    if (team && (payload.user?.team_id !== team || payload.team?.id !== team)) fail('slack.external', {}, 403);
+    if ((denied.get(key) ?? 0) > now()) fail(refusal, {}, 403);
+    const roles = highApproval ? [target.high] : [target.high, target.normal];
+    if (roles.every((r) => !r.usergroups.length) && !admins.includes(userId) && !roles.some((r) => r.users.includes(userId))) {
+      markDenied(key);
+      fail(refusal, {}, 403);
+    }
   }
 
   // 重要カードの承認は、管理者と重要承認者だけ。それ以外の回答は、通常承認者もできる
@@ -257,7 +284,7 @@ export function createSlack({
     try {
       const teamId = await ownTeam(CHECK_TIMEOUT);
       if (payload.user?.team_id !== teamId || payload.team?.id !== teamId) fail('slack.external', {}, 403);
-      if (now() < denied.get(key)) fail(refusal, {}, 403);
+      if ((denied.get(key) ?? 0) > now()) fail(refusal, {}, 403);
       allowed = admins.includes(userId) || await isMember(highApproval ? [target.high] : [target.high, target.normal], userId);
     } catch (error) {
       if (error instanceof UserError) throw error;
@@ -265,7 +292,7 @@ export function createSlack({
       fail('slack.checkFailed', {}, 502);
     }
     if (!allowed) {
-      denied.set(key, now() + DENIED_COOLDOWN);
+      markDenied(key);
       fail(refusal, {}, 403);
     }
     return { id: userId, name: payload.user.username || payload.user.name || userId };
@@ -303,10 +330,14 @@ export function createSlack({
       if (payload.channel?.id !== post.channel) fail('error.noCard', { id: cardId }, 404);
       current(card, rev, responseId);
       if (action.action_id === 'details' || action.action_id === 'change') {
-        // trigger_id は3秒で切れるので、権限は送信のときに確かめる
+        // trigger_id は3秒で切れるので、ここでは通信しない範囲だけ確認し、グループ権限は送信時に確かめる
+        quickAuthorize(payload, found, false);
+        const initialDecision = action.action_id === 'details' && card.kind === 'compare' && (card.risk !== 'high' || allowHighRisk)
+          ? 'approve'
+          : undefined;
         await api('views.open', {
           trigger_id: payload.trigger_id,
-          view: modalFor(card, project, { ...view(), meta: { card: cardId, rev, response: responseId } }),
+          view: modalFor(card, project, { ...view(), decision: initialDecision, meta: { card: cardId, rev, response: responseId } }),
         }, { timeout: CHECK_TIMEOUT });
         return;
       }
@@ -324,23 +355,38 @@ export function createSlack({
   async function picked(payload) {
     const action = payload.actions?.[0];
     if (action?.action_id !== 'decision') return;
-    const meta = JSON.parse(payload.view.private_metadata);
-    const { card, project } = target(meta.card);
+    const decision = action.selected_option?.value;
+    if (!['approve', 'reject', 'other'].includes(decision)) return;
+    let meta;
+    try {
+      meta = JSON.parse(payload.view.private_metadata);
+    } catch {
+      return;
+    }
+    let foundTarget;
+    try {
+      foundTarget = target(meta.card);
+      quickAuthorize(payload, foundTarget.found, false);
+    } catch {
+      return;
+    }
+    const { card, project } = foundTarget;
     if (card.rev !== meta.rev) return;
+    if (decision === 'approve' && card.risk === 'high' && !allowHighRisk) return;
     await api('views.update', {
       view_id: payload.view.id,
-      view: modalFor(card, project, { ...view(), decision: action.selected_option?.value, meta }),
+      view: modalFor(card, project, { ...view(), decision, meta }),
     });
   }
 
   // 戻り値は、ack に載せる応答。エラーは入力画面の中に出す
   async function submitted(payload) {
     const received = now();
-    const meta = JSON.parse(payload.view.private_metadata);
     try {
+      const meta = JSON.parse(payload.view.private_metadata);
       const { card, found } = target(meta.card);
       current(card, meta.rev, meta.response);
-      const values = payload.view.state.values;
+      const values = payload.view?.state?.values ?? {};
       const decision = values.decision?.decision?.selected_option?.value;
       if (!['approve', 'reject', 'other'].includes(decision)) fail('slack.pickDecision');
       const actor = await authorize(payload, found, decision === 'approve' && card.risk === 'high');
@@ -377,15 +423,21 @@ export function createSlack({
     }
     const { envelope_id: id, payload, type } = envelope;
     if (!id) return undefined;
-    const ack = (response) => socket.send(JSON.stringify({ envelope_id: id, ...(response ? { payload: response } : {}) }));
-    const submit = type === 'interactive' && payload.type === 'view_submission' && payload.view?.callback_id === 'answer';
+    const ack = (response) => {
+      if (socket.readyState !== undefined && socket.readyState !== 1) return;
+      socket.send(JSON.stringify({ envelope_id: id, ...(response ? { payload: response } : {}) }));
+    };
+    const submit = type === 'interactive' && payload?.type === 'view_submission' && payload.view?.callback_id === 'answer';
     // 入力画面の送信以外は、先に受け取りを返す
     if (!submit) ack();
-    // 同じ操作が2回届いても、1回だけ扱う
-    if (seen.has(id)) return undefined;
+    // 同じ操作が2回届いても、1回だけ扱う（送信の再送でも受け取りだけは返す）
+    if (seen.has(id)) {
+      if (submit) ack();
+      return undefined;
+    }
     seen.add(id);
     if (seen.size > 500) seen.delete(seen.values().next().value);
-    if (type !== 'interactive') return undefined;
+    if (type !== 'interactive' || !payload) return undefined;
     if (submit) return ack(await submitted(payload));
     if (payload.type === 'block_actions') await (payload.view ? picked(payload) : pressed(payload));
     return undefined;

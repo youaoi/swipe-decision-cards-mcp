@@ -24,17 +24,39 @@ const option = (value, label, description) => ({
 
 export const isLongSupplement = (card) => card.supplement.length > LIMIT.supplement;
 
-// 長い補足は、分けてスレッドに出す
-export function supplementChunks(card) {
-  if (!isLongSupplement(card)) return [];
+const isBlind = (card) => Boolean(card.kind === 'compare' && card.blind && card.status === 'open');
+
+// サロゲートペアを途中で切らずに、Slack の上限ごとに分ける
+function chunkText(text) {
   const chunks = [];
-  for (let rest = card.supplement; rest;) {
+  for (let rest = String(text); rest;) {
     let size = Math.min(rest.length, LIMIT.section);
     if (size < rest.length && /[\uD800-\uDBFF]/.test(rest[size - 1])) size -= 1;
     chunks.push(rest.slice(0, size));
     rest = rest.slice(size);
   }
   return chunks;
+}
+
+// 長い補足は、分けてスレッドに出す
+export function supplementChunks(card) {
+  if (!isLongSupplement(card)) return [];
+  return chunkText(card.supplement);
+}
+
+// 比較カードの長い本文や基準テキストをスレッドに出す（ブラインドを壊さないよう meta と predicted は含めない）
+export function compareChunks(card) {
+  if (card.kind !== 'compare') return [];
+  const sections = [];
+  for (const r of card.references ?? []) {
+    if (r.text) sections.push(`[${r.label}]\n${r.text}`);
+  }
+  for (const o of card.options ?? []) {
+    if (o.detail && (o.detail.length > 200 || o.detail.includes('\n'))) {
+      sections.push(`[${o.badge || '?'}] ${o.label}\n${o.detail}`);
+    }
+  }
+  return sections.flatMap(chunkText);
 }
 
 // ボタンに残す情報: カード、版、そのとき表示していた回答
@@ -45,13 +67,20 @@ export function parseValue(value) {
 }
 
 function optionLabels(card, values) {
-  return values.map((value) => card.options.find((o) => o.value === value)?.label ?? value);
+  const blind = isBlind(card);
+  return values.map((value) => {
+    const found = card.options.find((o) => o.value === value);
+    if (!found) return value;
+    if (card.kind !== 'compare') return found.label;
+    const base = found.badge ? `[${found.badge}] ${found.label}` : found.label;
+    return !blind && found.meta ? `${base} (${found.meta})` : base;
+  });
 }
 
 function resultText(card, t) {
   const verdict = card.verdict;
   const { decision, reasons, note, selected, by } = verdict;
-  const picked = card.kind === 'choice' && decision === 'approve'
+  const picked = (card.kind === 'choice' || card.kind === 'compare') && decision === 'approve'
     ? optionLabels(card, selected).join(t('listSeparator'))
     : { approve: card.yes_label, reject: card.no_label }[decision];
   const mark = { approve: '✅', reject: '❌', other: '↩️' }[decision];
@@ -67,19 +96,41 @@ function resultText(card, t) {
 export function messageFor(card, project, { lang, webUrl, allowHighRisk }) {
   const t = translator(lang);
   const high = card.risk === 'high';
+  const blind = isBlind(card);
   const title = `${project.emoji} ${project.name}: ${card.title}`;
   const blocks = [{ type: 'header', text: plain(title, LIMIT.header) }];
   blocks.push(context([
     high ? `⚠️ ${t('important')}` : '',
+    card.kind === 'compare' ? t('compare.badge') : '',
+    card.kind === 'compare' && card.tag ? card.tag : '',
+    blind ? `🙈 ${t('compare.blind')}` : '',
     t(`urgency.${card.urgency}`),
     card.source ? t('asker', { asker: card.asker, source: card.source }) : card.asker,
   ].filter(Boolean).join(' · ')));
   blocks.push(section(card.question));
-  blocks.push(context(`${t('yesArrow', { label: card.yes_label })}\n${t('yesReason', { reason: card.yes_reason })}`));
+  if (card.kind !== 'compare') {
+    blocks.push(context(`${t('yesArrow', { label: card.yes_label })}\n${t('yesReason', { reason: card.yes_reason })}`));
+  } else if (card.yes_reason) {
+    blocks.push(context(t('yesReason', { reason: card.yes_reason })));
+  }
+  if (blind) blocks.push(context(t('compare.blindNote')));
   if (card.kind === 'choice') {
     blocks.push(section(card.options
       .map((o) => `• ${o.label}${card.predicted.includes(o.value) ? t('predicted') : ''}${o.desc ? ` — ${o.desc}` : ''}`)
       .join('\n')));
+  }
+  if (card.kind === 'compare') {
+    const lines = card.options.map((o) => {
+      const head = `• [${o.badge || '?'}] ${o.label}${!blind && card.predicted.includes(o.value) ? t('predicted') : ''}${!blind && o.meta ? ` (${o.meta})` : ''}${o.desc ? ` — ${o.desc}` : ''}`;
+      const metrics = (card.criteria ?? [])
+        .filter((c) => o.metrics?.[c])
+        .map((c) => `${c}: ${o.metrics[c]}`)
+        .join(' / ');
+      const detail = o.detail ? `  ${clip(o.detail.replace(/\s+/g, ' '), 200)}` : '';
+      return [head, metrics ? `  ${metrics}` : '', detail].filter(Boolean).join('\n');
+    });
+    const extra = compareChunks(card).length ? `\n${t('slack.moreInThread')}` : '';
+    blocks.push(section(`${lines.join('\n')}${extra}`));
   }
   if (card.supplement) {
     blocks.push(section(isLongSupplement(card)
@@ -94,23 +145,33 @@ export function messageFor(card, project, { lang, webUrl, allowHighRisk }) {
   const value = buttonValue(card);
   const elements = [];
   if (card.status === 'open') {
-    if (!high || allowHighRisk) {
-      const confirm = high ? {
-        confirm: {
-          title: plain(t('slack.confirmTitle'), 100),
-          text: plain([t('slack.confirmText'), isLongSupplement(card) ? t('slack.confirmClipped') : ''].filter(Boolean).join('\n'), 300),
-          confirm: plain(t('slack.confirmOk'), 30),
-          deny: plain(t('cancel'), 30),
-        },
-      } : {};
-      // 先頭の語と色はサーバーが決める（AI がラベルで意味を取り違えさせないように）
-      elements.push(button('approve', `${t('decision.approve')}: ${card.yes_label}`, value, { style: 'primary', ...confirm }));
+    if (card.kind === 'compare') {
+      // 比較カードは候補を選んで回答する必要があるので、直接の承認・否認ボタンは出さない
+      if (!high || allowHighRisk) {
+        elements.push(button('details', t('compare.choose'), value, { style: 'primary' }));
+      } else {
+        elements.push(button('details', t('slack.details'), value));
+        blocks.push(context(t('slack.webOnly')));
+      }
+    } else {
+      if (!high || allowHighRisk) {
+        const confirm = high ? {
+          confirm: {
+            title: plain(t('slack.confirmTitle'), 100),
+            text: plain([t('slack.confirmText'), isLongSupplement(card) ? t('slack.confirmClipped') : ''].filter(Boolean).join('\n'), 300),
+            confirm: plain(t('slack.confirmOk'), 30),
+            deny: plain(t('cancel'), 30),
+          },
+        } : {};
+        // 先頭の語と色はサーバーが決める（AI がラベルで意味を取り違えさせないように）
+        elements.push(button('approve', `${t('decision.approve')}: ${card.yes_label}`, value, { style: 'primary', ...confirm }));
+      }
+      if (card.kind === 'yesno') {
+        elements.push(button('reject', `${t('decision.reject')}: ${card.no_label}`, value, { style: 'danger' }));
+      }
+      elements.push(button('details', t('slack.details'), value));
+      if (high && !allowHighRisk) blocks.push(context(t('slack.webOnly')));
     }
-    if (card.kind === 'yesno') {
-      elements.push(button('reject', `${t('decision.reject')}: ${card.no_label}`, value, { style: 'danger' }));
-    }
-    elements.push(button('details', t('slack.details'), value));
-    if (high && !allowHighRisk) blocks.push(context(t('slack.webOnly')));
   } else if (card.status === 'closed') {
     if (card.verdict) blocks.push(section(resultText({ ...card, status: 'answered' }, t)));
     blocks.push(context(t('sheet.closed', { reason: card.closed_reason })));
@@ -127,36 +188,46 @@ export function messageFor(card, project, { lang, webUrl, allowHighRisk }) {
 
 export function modalFor(card, project, { lang, allowHighRisk, decision, meta }) {
   const t = translator(lang);
+  const blind = isBlind(card);
   const decisions = ['approve', 'reject', 'other']
     .filter((d) => d !== 'approve' || card.risk !== 'high' || allowHighRisk);
+  const decisionOptions = decisions.map((d) => option(d, t(`decision.${d}`)));
+  const initialDecision = decisionOptions.find((o) => o.value === decision);
   const blocks = [
     section(`${project.emoji} ${project.name}: ${card.title}\n\n${card.question}`),
     ...(card.supplement ? [context(isLongSupplement(card) ? t('slack.confirmClipped') : card.supplement)] : []),
+    ...(blind ? [context(t('compare.blindNote'))] : []),
     ...(card.risk === 'high' ? [context(allowHighRisk ? `⚠️ ${t('slack.confirmText')}` : t('slack.webOnly'))] : []),
     {
       type: 'input', block_id: 'decision', dispatch_action: true, label: plain(t('slack.decision')),
       element: {
         type: 'radio_buttons', action_id: 'decision',
-        options: decisions.map((d) => option(d, t(`decision.${d}`))),
+        options: decisionOptions,
+        ...(initialDecision ? { initial_option: initialDecision } : {}),
       },
     },
   ];
-  if (decision === 'approve' && card.kind === 'choice') {
-    const options = card.options.map((o) => option(o.value, o.label, o.desc));
-    const initial = options.filter((o) => card.predicted.includes(o.value));
+  if (initialDecision?.value === 'approve' && (card.kind === 'choice' || card.kind === 'compare')) {
+    const options = card.options.map((o) => {
+      if (card.kind !== 'compare') return option(o.value, o.label, o.desc);
+      const label = o.badge ? `[${o.badge}] ${o.label}` : o.label;
+      const desc = [!blind && o.meta ? o.meta : '', o.desc].filter(Boolean).join(' · ');
+      return option(o.value, label, desc);
+    });
+    const initial = blind ? [] : options.filter((o) => card.predicted.includes(o.value));
     blocks.push({
       type: 'input', block_id: 'selected', label: plain(t('slack.choices')),
       element: card.multi
-        ? { type: 'checkboxes', action_id: 'value', options, initial_options: initial }
-        : { type: 'radio_buttons', action_id: 'value', options, initial_option: initial[0] },
+        ? { type: 'checkboxes', action_id: 'value', options, ...(initial.length ? { initial_options: initial } : {}) }
+        : { type: 'radio_buttons', action_id: 'value', options, ...(initial[0] ? { initial_option: initial[0] } : {}) },
     });
   }
-  if (decision) {
-    const reasons = [...project.reasons[decision], ...card.extra_reasons[decision]];
+  if (initialDecision && ['approve', 'reject', 'other'].includes(initialDecision.value)) {
+    const reasons = [...project.reasons[initialDecision.value], ...card.extra_reasons[initialDecision.value]];
     if (reasons.length) {
       blocks.push({
         // 回答の種類ごとに別の入力にして、切り替えたときに前の選択が残らないようにする
-        type: 'input', block_id: `reasons_${decision}`, optional: true, label: plain(t('sheet.reasons')),
+        type: 'input', block_id: `reasons_${initialDecision.value}`, optional: true, label: plain(t('sheet.reasons')),
         element: { type: 'multi_static_select', action_id: 'value', options: [...new Set(reasons)].map((r) => option(r, r)) },
       });
     }

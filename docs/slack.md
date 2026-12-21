@@ -93,6 +93,7 @@ On startup, the waiting cards of the listed projects are posted. If they do not 
 ## 5. Using it
 
 - **Approve** and **Reject** answer right away. **Add reason or conditions** opens a form for reasons, conditions or comments, sending a card back, and picking other options.
+- Comparison cards (`kind: "compare"`) show the options and criteria in the message, and post long details or baseline texts in the thread. In blind mode, origin/model metadata and predicted picks stay hidden until answered. Press **Select** to choose candidate(s) in the form. Open attached images in the administrator's web UI.
 - After answering, use **Change answer** to correct it. Slack has no undo countdown like the web UI.
 - Answers, updates and closing done in the web UI or through MCP are reflected in the same message.
 - Long extra context is posted in full in the thread. Attachments are only counted; open them in the web UI.

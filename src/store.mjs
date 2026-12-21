@@ -37,7 +37,7 @@ CREATE TABLE IF NOT EXISTS push_subscriptions(
   credential_id TEXT NOT NULL, name TEXT NOT NULL, normal_mode TEXT NOT NULL DEFAULT 'digest', created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS slack_posts(
   card_id TEXT PRIMARY KEY, channel TEXT, ts TEXT, rev INTEGER NOT NULL DEFAULT 0, detail TEXT NOT NULL DEFAULT '',
-  dirty INTEGER NOT NULL DEFAULT 1, due_at INTEGER NOT NULL DEFAULT 0, attempts INTEGER NOT NULL DEFAULT 0);
+  msg_count INTEGER NOT NULL DEFAULT 0, dirty INTEGER NOT NULL DEFAULT 1, due_at INTEGER NOT NULL DEFAULT 0, attempts INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS notices(
   id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, params TEXT NOT NULL, at TEXT NOT NULL,
   due_at INTEGER NOT NULL, sent_at INTEGER, error TEXT, attempts INTEGER NOT NULL DEFAULT 0);
@@ -50,7 +50,7 @@ CREATE TABLE IF NOT EXISTS cards(
 CREATE TABLE IF NOT EXISTS responses(
   id INTEGER PRIMARY KEY, card_id TEXT NOT NULL, card_rev INTEGER NOT NULL, decision TEXT NOT NULL,
   reasons TEXT NOT NULL, note TEXT NOT NULL, selected TEXT NOT NULL, via TEXT NOT NULL,
-  created_at TEXT NOT NULL, effective_at INTEGER NOT NULL, undone_at TEXT);
+  created_at TEXT NOT NULL, effective_at INTEGER NOT NULL, undone_at TEXT, actor TEXT);
 CREATE TABLE IF NOT EXISTS messages(
   id INTEGER PRIMARY KEY, card_id TEXT NOT NULL, author TEXT NOT NULL, text TEXT NOT NULL, created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS attachments(
@@ -297,6 +297,9 @@ export function createStore({
   if (!system.prepare('PRAGMA table_info(outbox)').all().some((c) => c.name === 'channel')) {
     system.exec("ALTER TABLE outbox ADD COLUMN channel TEXT NOT NULL DEFAULT 'ntfy'");
   }
+  if (!system.prepare('PRAGMA table_info(slack_posts)').all().some((c) => c.name === 'msg_count')) {
+    system.exec('ALTER TABLE slack_posts ADD COLUMN msg_count INTEGER NOT NULL DEFAULT 0');
+  }
   system.exec('CREATE INDEX IF NOT EXISTS outbox_pending ON outbox(channel, sent_at, due_at); CREATE INDEX IF NOT EXISTS notices_pending ON notices(sent_at, due_at)');
   const columns = system.prepare('PRAGMA table_info(projects)').all().map((c) => c.name);
   for (const [name, type] of Object.entries(PROJECT_COLUMNS)) {
@@ -315,7 +318,7 @@ export function createStore({
     if (!db) {
       db = new DatabaseSync(path.join(projectsDir, `${slug}.sqlite`));
       db.exec(`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=3000; ${PROJECT_SCHEMA}`);
-      // 0.10.0 で足した列。回答した人（Slack から答えた場合）を残す
+      // 0.12.0 で足した列。回答した人（Slack から答えた場合）を残す
       if (!db.prepare('PRAGMA table_info(responses)').all().some((c) => c.name === 'actor')) {
         db.exec('ALTER TABLE responses ADD COLUMN actor TEXT');
       }
@@ -788,12 +791,14 @@ export function createStore({
       }
     }
     const at = now();
+    // Slack には取り消しの秒読みがないので、回答はその場で確定する
+    const effectiveAt = via === 'slack' ? at : at + undoSeconds * 1000;
     const result = db.prepare(`INSERT INTO responses(card_id, card_rev, decision, reasons, note, selected, via, created_at, effective_at, actor)
       VALUES(?,?,?,?,?,?,?,?,?,?)`)
       .run(cardId, row.rev, decision, JSON.stringify(reasons), note, JSON.stringify(selected), via,
-        new Date(at).toISOString(), at + undoSeconds * 1000, actor ? JSON.stringify(actor) : null);
+        new Date(at).toISOString(), effectiveAt, actor ? JSON.stringify(actor) : null);
     changed(cardId);
-    return { response_id: Number(result.lastInsertRowid), undo_seconds: undoSeconds, card: getCard(cardId, 'human') };
+    return { response_id: Number(result.lastInsertRowid), undo_seconds: via === 'slack' ? 0 : undoSeconds, card: getCard(cardId, 'human') };
   }
 
   function undo(cardId, responseId) {
@@ -818,9 +823,10 @@ export function createStore({
   const slackDue = () => system.prepare('SELECT * FROM slack_posts WHERE dirty > 0 AND due_at <= ? ORDER BY rowid').all(now());
   const slackPosted = (cardId, channel, ts) =>
     system.prepare('UPDATE slack_posts SET channel = ?, ts = ? WHERE card_id = ?').run(channel, ts, cardId);
-  // detail は、スレッドに出し終えた補足の目印
-  function slackSent(cardId, { rev, detail, dirty }) {
-    system.prepare('UPDATE slack_posts SET rev = ?, detail = ?, attempts = 0, due_at = 0 WHERE card_id = ?').run(rev, detail, cardId);
+  // detail は、スレッドに出し終えた補足・比較詳細の目印。msg_count は、出し終えた AI 返答の件数
+  function slackSent(cardId, { rev, detail, msgCount = 0, dirty }) {
+    system.prepare('UPDATE slack_posts SET rev = ?, detail = ?, msg_count = ?, attempts = 0, due_at = 0 WHERE card_id = ?')
+      .run(rev, detail, msgCount, cardId);
     system.prepare('UPDATE slack_posts SET dirty = 0 WHERE card_id = ? AND dirty = ?').run(cardId, dirty);
   }
   const slackRetry = (cardId, dueAt) =>
