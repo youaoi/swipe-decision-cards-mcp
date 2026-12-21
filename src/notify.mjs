@@ -14,7 +14,7 @@ const DISCORD_LIMIT = 2000;
 const PUSH_BODY_BYTES = 2500;
 
 // カードの文は AI が書くので、Slack のメンションやリンク記法、Discord の偽装リンクにならないようにする
-const slackText = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+export const slackText = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const discordText = (s) => String(s).replace(/\]\(/g, ']​(');
 
 const jsonRequest = (body) => ({ headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });

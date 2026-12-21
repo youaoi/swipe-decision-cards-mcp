@@ -186,7 +186,7 @@ const summary = (c) => ({
 });
 
 // changes があれば（認証が有効なら）、安全に関わる設定の変更は承認待ちにする
-export function createToolHandler({ store, notifier, changes, webUrl, serverInfo, needsDevice = () => false }) {
+export function createToolHandler({ store, notifier, changes, webUrl, serverInfo, needsDevice = () => false, sharedToSlack = () => false }) {
   const cardUrl = (id) => (webUrl ? `${webUrl}/#card=${id}` : undefined);
   const t = (key, params) => translator(store.language())(key, params);
   // カードを書く言語、その言語の固定ルールと文字数の上限
@@ -212,7 +212,12 @@ export function createToolHandler({ store, notifier, changes, webUrl, serverInfo
   const setup = () => (needsDevice() ? { setup_notice: t('notice.noDevice') } : {});
   const handlers = {
     get_project: ({ project }) => (project
-      ? { project: store.getProject(project), ...writing(), ...setup() }
+      ? {
+        project: store.getProject(project),
+        ...writing(),
+        ...(sharedToSlack(project) ? { slack_notice: t('notice.slackShared') } : {}),
+        ...setup(),
+      }
       : { projects: store.listProjects().map(({ slug, name, emoji, guidelines_rev, paused }) => ({ project: slug, name, emoji, guidelines_rev, paused })), ...setup() }),
     update_project: (args) => {
       const { project, requests } = changes ? changes.updateProject(args) : { project: store.updateProject(args), requests: [] };
@@ -323,9 +328,9 @@ export function baseUrlFrom(headers, publicUrl) {
   return `${local ? 'http' : 'https'}://${host}`;
 }
 
-export function createMcpHttpServer({ store, notifier, changes, serverInfo, apiKeyFile, webUrl, publicMcpUrl, needsDevice, version, log = console.error }) {
+export function createMcpHttpServer({ store, notifier, changes, serverInfo, apiKeyFile, webUrl, publicMcpUrl, needsDevice, sharedToSlack, version, log = console.error }) {
   const verify = createKeyVerifier(apiKeyFile);
-  const handle = createToolHandler({ store, notifier, changes, webUrl, serverInfo, needsDevice });
+  const handle = createToolHandler({ store, notifier, changes, webUrl, serverInfo, needsDevice, sharedToSlack });
 
   function createServer() {
     const server = new Server(

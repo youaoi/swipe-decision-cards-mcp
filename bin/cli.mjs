@@ -28,6 +28,10 @@ const HELP = `Usage: swipe-decision-cards-mcp --api-key-file <path> [options]
                              strict  also ask for high-risk approvals and safety settings
                              off     Risky: anyone who can reach the web port can answer
   --allow-high-risk-swipe  Risky: allow approving high-risk cards by swiping (CARDS_ALLOW_HIGH_RISK_SWIPE=1)
+  --slack-config <path>    Post cards to Slack and let listed users answer (CARDS_SLACK_CONFIG). Also needs
+                           CARDS_SLACK_BOT_TOKEN and CARDS_SLACK_APP_TOKEN. See docs/slack.md
+  --allow-high-risk-slack  Risky: allow approving high-risk cards from Slack, without a passkey
+                           (CARDS_ALLOW_HIGH_RISK_SLACK=1)
   -h, --help               Show this help
 
 Both listeners bind to 127.0.0.1.`;
@@ -53,6 +57,8 @@ try {
       'ntfy-url': { type: 'string' },
       // 安全性を下げる機能は、既定オフの起動オプションにする
       'allow-high-risk-swipe': { type: 'boolean' },
+      'allow-high-risk-slack': { type: 'boolean' },
+      'slack-config': { type: 'string' },
       lang: { type: 'string' }, // ja / en / zh-CN / ko
       help: { type: 'boolean', short: 'h' },
       open: { type: 'boolean' },
@@ -126,6 +132,13 @@ const app = await startApp({
   // 通知先の URL は秘密なので、引数より環境変数を推奨
   ntfyUrl: values['ntfy-url'] ?? env.CARDS_NTFY_URL,
   allowHighRiskSwipe: values['allow-high-risk-swipe'] ?? env.CARDS_ALLOW_HIGH_RISK_SWIPE === '1',
+  // トークンは、プロセス一覧に出ないように、環境変数だけで受け取る
+  slack: {
+    botToken: env.CARDS_SLACK_BOT_TOKEN,
+    appToken: env.CARDS_SLACK_APP_TOKEN,
+    configPath: values['slack-config'] ?? env.CARDS_SLACK_CONFIG,
+  },
+  allowHighRiskSlack: values['allow-high-risk-slack'] ?? env.CARDS_ALLOW_HIGH_RISK_SLACK === '1',
   lang: values.lang ?? env.CARDS_LANG,
   auth: values.auth ?? env.CARDS_AUTH ?? defaults.auth,
 });

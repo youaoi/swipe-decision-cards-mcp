@@ -1,0 +1,114 @@
+# Answer decision cards in Slack
+
+[日本語](slack.ja.md) · [Back to the README](../README.md)
+
+Cards are posted to a Slack channel, and only the people you list can answer them with buttons. The server connects to Slack (Socket Mode), so you do not have to expose it to the internet, and answering in Slack does not need Tailscale.
+
+**The content of the cards (title, question, extra context, answer notes) is sent to Slack.** Only the projects written in the configuration file are sent.
+
+## 1. Create a Slack app
+
+At <https://api.slack.com/apps>, choose **Create New App → From a manifest**, pick your workspace and paste:
+
+```yaml
+display_information:
+  name: Decision Cards
+features:
+  bot_user:
+    display_name: decision-cards
+oauth_config:
+  scopes:
+    bot:
+      - chat:write
+      - usergroups:read
+settings:
+  interactivity:
+    is_enabled: true
+  socket_mode_enabled: true
+```
+
+`usergroups:read` is only needed if you list approvers by user group. Remove it if you only use member IDs.
+
+Keep two tokens:
+
+| Screen | What to do | Token |
+| --- | --- | --- |
+| **Basic Information → App-Level Tokens** | **Generate Token and Scopes** with the scope `connections:write` | `xapp-…` |
+| **Install App** | Install to the workspace | **Bot User OAuth Token** (`xoxb-…`) |
+
+**Create one Slack app per server.** If two servers use the same app, each button press reaches only one of them.
+
+## 2. Prepare a channel
+
+Run `/invite @decision-cards` in the channel. For notifications on your phone, set the channel to notify you about all new messages.
+
+Collect these IDs:
+
+- Channel ID (`C…`): at the bottom of the channel details
+- Member IDs (`U…`) of you and the approvers: profile → **⋮** → **Copy member ID**
+- User group IDs (`S…`), if you use them: in the user group details. User groups need a paid plan
+
+## 3. Write the configuration file
+
+```json
+{
+  "admins": ["U0123456789"],
+  "projects": {
+    "my-app": {
+      "channel": "C0123456789",
+      "approvers": { "usergroups": ["S0123456789"] },
+      "high_risk_approvers": { "users": ["U9876543210"] }
+    }
+  }
+}
+```
+
+Only `admins` and the `channel` of each project are required. If you work alone, writing your own ID in `admins` is enough.
+
+| Role | Set in | Answer normal cards | Reject or send back high-risk cards | Approve high-risk cards |
+| --- | --- | --- | --- | --- |
+| Administrator | `admins` (all projects) | yes | yes | yes* |
+| High-risk approver | `high_risk_approvers` | yes | yes | yes* |
+| Approver | `approvers` | yes | yes | no |
+
+\* Approving a high-risk card from Slack also needs the server option `--allow-high-risk-slack` (see High-risk cards below).
+
+- A role you leave empty is covered only by the roles above it. It never means "everyone in the channel".
+- People from another workspace (Slack Connect) cannot answer, even if listed.
+- The file is read at startup, so restart after changing it. The AI cannot change it through MCP.
+
+## 4. Start the server
+
+```sh
+export CARDS_SLACK_BOT_TOKEN=xoxb-…
+export CARDS_SLACK_APP_TOKEN=xapp-…
+export CARDS_SLACK_CONFIG=/path/to/slack.json
+npx -y swipe-decision-cards-mcp --api-key-file /path/to/api-keys
+```
+
+Tokens cannot be passed as arguments, because arguments show up in the process list. If you load them from a file, make it readable only by you (`chmod 600`). Slack cannot be combined with `--auth off`.
+
+On startup, the waiting cards of the listed projects are posted. If they do not appear, read the server log: `not_in_channel` means the bot was not invited, `channel_not_found` means the channel ID is wrong. Once fixed, the cards appear within 30 minutes (right away if you restart).
+
+## 5. Using it
+
+- **Approve** and **Reject** answer right away. **Add reason or conditions** opens a form for reasons, conditions or comments, sending a card back, and picking other options.
+- After answering, use **Change answer** to correct it. Slack has no undo countdown like the web UI.
+- Answers, updates and closing done in the web UI or through MCP are reflected in the same message.
+- Long extra context is posted in full in the thread. Attachments are only counted; open them in the web UI.
+- Quiet hours, digests and urgency do not apply to Slack; use Slack's own notification settings. A paused project posts no new cards.
+
+### High-risk cards
+
+Slack has no passkey check. So by default a high-risk card can only be rejected or sent back from Slack, and is approved in the web UI.
+
+With `--allow-high-risk-slack` (`CARDS_ALLOW_HIGH_RISK_SLACK=1`), administrators and high-risk approvers can approve it from Slack after a confirmation dialog. With `--auth strict` the option is ignored: high-risk cards are always approved with a passkey in the web UI.
+
+## 6. Staying safe
+
+- **The web UI is the administrator's screen.** Anyone with a registered device there can answer every card and change settings. Do not register team members' devices, not even to let them read.
+- **If you use user groups, let only administrators edit them.** Depending on the workspace settings, any member may be able to add themselves. Whoever can edit a group is as good as an approver.
+- **Require two-factor authentication in the workspace.** The server relies on the Slack account to identify who answered.
+- **The AI that creates a card decides whether it is high-risk.** If a deletion or release is created as a normal card, a normal approver can approve it. Write in the project guidelines when to mark a card high-risk.
+- **The bot token is a secret.** Whoever has it can edit the bot's messages and show something different from the real card. If AI agents run as the same OS user, also read the [secure install guide](secure-install.md).
+- **Keep secrets out of cards.** For listed projects, the server tells the AI so.

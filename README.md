@@ -270,6 +270,10 @@ A device where you added the web UI to the Home Screen can receive notifications
 
 ---
 
+## Answering in Slack (teams)
+
+The cards of the projects you choose can be posted to Slack channels, where only the people you list can answer them: administrators, high-risk approvers and approvers. The server connects to Slack, so nothing has to be exposed to the internet. See [docs/slack.md](docs/slack.md).
+
 ## Configuration
 
 | Option | Environment variable | Default |
@@ -283,12 +287,14 @@ A device where you added the web UI to the Home Screen can receive notifications
 | `--ntfy-url` | `CARDS_NTFY_URL` | none (no notifications). ntfy, Slack or Discord ([Notifications](#notifications)). The URL is a secret, so prefer the variable |
 | `--lang` | `CARDS_LANG` | from `LANG`, else `en`. One of `en`, `ja`, `zh-CN`, `ko` |
 | `--auth` | `CARDS_AUTH` | `on`. `on`, `strict` or `off` ([Log in with a passkey](#log-in-with-a-passkey)) |
+| `--slack-config` | `CARDS_SLACK_CONFIG` | none. Also needs `CARDS_SLACK_BOT_TOKEN` and `CARDS_SLACK_APP_TOKEN` ([Answering in Slack](#answering-in-slack-teams)) |
 
 ## Risky options
 
 | Option | Environment variable | What you give up |
 | --- | --- | --- |
 | `--allow-high-risk-swipe` | `CARDS_ALLOW_HIGH_RISK_SWIPE=1` | With the project setting `allow_swipe_high_risk`, high-risk cards can be approved with a single swipe |
+| `--allow-high-risk-slack` | `CARDS_ALLOW_HIGH_RISK_SLACK=1` | Administrators and high-risk approvers can approve high-risk cards from Slack, without a passkey |
 | `--auth off` | `CARDS_AUTH=off` | Anyone who can reach the web port, including an agent on this computer, can read and answer cards and change settings |
 
 ---

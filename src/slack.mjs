@@ -1,0 +1,483 @@
+// Slack にカードを出し、許可した人の回答だけを受け付ける。
+// 受信は Socket Mode（こちらから Slack につなぐ）なので、外から受ける口は増えない。
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import { UserError, fail } from './errors.mjs';
+import { slackText } from './notify.mjs';
+import { messageFor, modalFor, parseValue, supplementChunks } from './slack-view.mjs';
+import { translator } from './web/i18n.js';
+
+const ID = {
+  user: /^[UW][A-Z0-9]{2,}$/,
+  usergroup: /^S[A-Z0-9]{2,}$/,
+  channel: /^[CDG][A-Z0-9]{2,}$/,
+};
+const HELLO_TIMEOUT = 30_000;
+// 切れたことに気づけない接続が残らないように、定期的に張り直す
+const REFRESH = 30 * 60_000;
+// 入力画面の送信は3秒以内に返す必要があるので、権限の問い合わせはそれより短く切る
+const CHECK_TIMEOUT = 2000;
+const SUBMIT_DEADLINE = 2500;
+// 権限のない人の連打で、Slack への問い合わせの上限を使い切らないようにする
+const DENIED_COOLDOWN = 10_000;
+// 張り直しのとき、古い接続で処理中の返事が届くまで待つ
+const DRAIN = 5000;
+// 何度も失敗したら、この間隔で試し続ける
+const SLOW_RETRY = 30 * 60_000;
+// 出したメッセージを直せなくなった場合。試し続けても直らない
+const GONE = ['message_not_found', 'cant_update_message', 'channel_not_found', 'is_archived'];
+
+const config = (message) => new Error(`Not starting: ${message}`);
+
+function only(object, keys, where) {
+  if (!object || typeof object !== 'object' || Array.isArray(object)) throw config(`${where} must be an object`);
+  const unknown = Object.keys(object).filter((key) => !keys.includes(key));
+  if (unknown.length) throw config(`unknown keys in ${where}: ${unknown.join(', ')}`);
+}
+
+function ids(value, kind, where) {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.some((v) => typeof v !== 'string' || !ID[kind].test(v))) {
+    throw config(`${where} must be an array of Slack ${kind} IDs`);
+  }
+  return value;
+}
+
+function role(value, where) {
+  if (value === undefined) return { users: [], usergroups: [] };
+  only(value, ['users', 'usergroups'], where);
+  return { users: ids(value.users, 'user', `${where}.users`), usergroups: ids(value.usergroups, 'usergroup', `${where}.usergroups`) };
+}
+
+// 起動時だけ読む。MCP や Web からは変えられない。何も指定がなければ null（Slack は使わない）
+export function readSlackConfig({ botToken, appToken, configPath }) {
+  if (!botToken && !appToken && !configPath) return null;
+  // トークンの値は、エラーにも出さない
+  if (!botToken || !appToken || !configPath) {
+    throw config('Slack needs CARDS_SLACK_BOT_TOKEN, CARDS_SLACK_APP_TOKEN and CARDS_SLACK_CONFIG together');
+  }
+  if (!botToken.startsWith('xoxb-')) throw config('CARDS_SLACK_BOT_TOKEN must be a bot token (xoxb-)');
+  if (!appToken.startsWith('xapp-')) throw config('CARDS_SLACK_APP_TOKEN must be an app-level token (xapp-)');
+  let file;
+  try {
+    file = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+  } catch (error) {
+    throw config(`cannot read the Slack config ${configPath}: ${error.message}`);
+  }
+  only(file, ['admins', 'projects'], 'the Slack config');
+  const admins = ids(file.admins, 'user', 'admins');
+  if (!admins.length) throw config('the Slack config needs at least one user ID in admins');
+  only(file.projects, Object.keys(file.projects ?? {}), 'projects');
+  const projects = new Map(Object.entries(file.projects).map(([slug, value]) => {
+    only(value, ['channel', 'approvers', 'high_risk_approvers'], `projects.${slug}`);
+    if (typeof value.channel !== 'string' || !ID.channel.test(value.channel)) {
+      throw config(`projects.${slug}.channel must be a Slack channel ID`);
+    }
+    return [slug, {
+      channel: value.channel,
+      normal: role(value.approvers, `projects.${slug}.approvers`),
+      high: role(value.high_risk_approvers, `projects.${slug}.high_risk_approvers`),
+    }];
+  }));
+  return { botToken, appToken, admins, projects };
+}
+
+export function createSlack({
+  store, config: settings, webUrl, allowHighRisk = false,
+  fetchImpl = fetch, WebSocketImpl = WebSocket, now = () => Date.now(), pace = 1100, drain = DRAIN, log = console.error,
+}) {
+  const { botToken, appToken, admins, projects } = settings;
+  const t = (key, params) => translator(store.language())(key, params);
+  const report = (what, error) => log(`[swipe-decision-cards] Slack ${what}: ${error.message}`);
+  const view = () => ({ lang: store.language(), webUrl, allowHighRisk });
+  const stopping = new AbortController();
+
+  // ---- Web API ----
+
+  async function api(method, params = {}, { token = botToken, timeout = 10_000 } = {}) {
+    const body = new URLSearchParams();
+    for (const [key, value] of Object.entries(params)) {
+      if (value !== undefined) body.set(key, typeof value === 'string' ? value : JSON.stringify(value));
+    }
+    const res = await fetchImpl(`https://slack.com/api/${method}`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/x-www-form-urlencoded' },
+      body,
+      signal: AbortSignal.any([AbortSignal.timeout(timeout), stopping.signal]),
+    });
+    if (res.status === 429) {
+      throw Object.assign(new Error(`${method}: rate limited`), { retryAfter: Number(res.headers.get('retry-after')) || 30 });
+    }
+    const json = await res.json();
+    if (!json.ok) throw Object.assign(new Error(`${method}: ${json.error}`), { code: json.error });
+    return json;
+  }
+
+  const quiet = { unfurl_links: false, unfurl_media: false };
+
+  // ---- 送信 ----
+
+  let stopped = false;
+  let flushing = null;
+  let again = false;
+  // Slack から回数制限を受けたら、全体を止める
+  let pausedUntil = 0;
+  const sleep = () => new Promise((resolve) => setTimeout(resolve, pace).unref());
+
+  const thread = (channel, ts, text) => api('chat.postMessage', {
+    channel, thread_ts: ts, text: slackText(text),
+    blocks: [{ type: 'section', text: { type: 'plain_text', text } }], ...quiet,
+  });
+
+  async function sync(row) {
+    const card = store.getCard(row.card_id, 'human');
+    const project = store.getProject(card.project);
+    const target = projects.get(card.project);
+    if (!target) return store.slackGiveUp(row.card_id);
+    // まだ出していないカードは、回答待ちのものだけ出す。一時停止中は出さない
+    if (!row.ts && (card.status !== 'open' || project.paused)) return store.slackDrop(row.card_id);
+    const { blocks, title } = messageFor(card, project, view());
+    // text は通知の表示に使われ、記法が効くので、エスケープする
+    const body = { text: slackText(title), blocks, ...quiet };
+    let { channel, ts } = row;
+    if (ts) {
+      await api('chat.update', { channel, ts, ...body });
+    } else {
+      ({ channel, ts } = await api('chat.postMessage', { channel: target.channel, ...body }));
+      store.slackPosted(card.id, channel, ts);
+    }
+    // スレッドの投稿まで終えた版を記録する。失敗したら、次の回でやり直す
+    let { rev, detail } = row;
+    if (card.status === 'open' && card.rev > row.rev) {
+      if (row.rev > 0) {
+        const reply = card.messages.at(-1);
+        await thread(channel, ts, [t('slack.updated'), reply ? t('slack.reply', { text: reply.text }).slice(0, 2500) : ''].filter(Boolean).join('\n'));
+      }
+      // 長い補足は、変わったときだけ出し直す
+      const chunks = supplementChunks(card);
+      const mark = chunks.length ? crypto.createHash('sha256').update(card.supplement).digest('hex') : '';
+      if (mark !== detail) for (const chunk of chunks) await thread(channel, ts, chunk);
+      [rev, detail] = [card.rev, mark];
+    }
+    store.slackSent(card.id, { rev, detail, dirty: row.dirty });
+  }
+
+  async function send() {
+    const due = store.slackDue();
+    for (const [i, row] of due.entries()) {
+      if (i) await sleep();
+      if (stopped || now() < pausedUntil) return;
+      try {
+        await sync(row);
+      } catch (error) {
+        if (stopped) return;
+        report('update failed', error);
+        if (error.retryAfter) pausedUntil = now() + error.retryAfter * 1000;
+        // 1, 2, 4, 8分後に再送し、その後は30分ごと（チャンネルに招待した後などに出る）
+        else if (row.ts && GONE.includes(error.code)) store.slackGiveUp(row.card_id);
+        else store.slackRetry(row.card_id, now() + (row.attempts >= 4 ? SLOW_RETRY : 60_000 * 2 ** row.attempts));
+      }
+    }
+  }
+
+  // 同じメッセージを並行して送らないように、1本にまとめる
+  function flush() {
+    if (stopped) return Promise.resolve();
+    if (flushing) {
+      again = true;
+      return flushing;
+    }
+    flushing = (async () => {
+      do {
+        again = false;
+        await send();
+      } while (again && !stopped);
+    })().catch((error) => report('job failed', error)).finally(() => {
+      flushing = null;
+    });
+    return flushing;
+  }
+
+  // 回答待ちなのに出していないカード（使い始め、一時停止の解除）を拾う
+  function sweep() {
+    for (const { slug, paused } of store.listProjects()) {
+      if (paused || !projects.has(slug)) continue;
+      for (const id of store.unclosedCardIds(slug)) {
+        if (!store.slackPost(id) && store.getCard(id, 'human').status === 'open') store.slackTouch(id);
+      }
+    }
+  }
+
+  // 定期処理から呼ぶ
+  function tick() {
+    try {
+      sweep();
+    } catch (error) {
+      report('job failed', error);
+    }
+    return flush();
+  }
+
+  // 保存の操作の中から呼ばれるので、送信は後で行う
+  function cardChanged(cardId) {
+    if (!projects.has(store.getCard(cardId, 'human').project)) return;
+    store.slackTouch(cardId);
+    setImmediate(() => void flush());
+  }
+
+  // ---- 権限 ----
+
+  let team = null;
+
+  async function ownTeam(timeout) {
+    team ??= (await api('auth.test', {}, { timeout })).team_id;
+    return team;
+  }
+
+  const denied = new Map();
+
+  // 名前で指定した人は、問い合わせずに通す。グループはまとめて問い合わせる（外した人がすぐ使えないように、結果は残さない）
+  async function isMember(roles, userId) {
+    if (roles.some((r) => r.users.includes(userId))) return true;
+    const groups = [...new Set(roles.flatMap((r) => r.usergroups))];
+    const found = await Promise.allSettled(groups.map((usergroup) => api('usergroups.users.list', { usergroup }, { timeout: CHECK_TIMEOUT })));
+    if (found.some((r) => r.status === 'fulfilled' && r.value.users.includes(userId))) return true;
+    // 引けないグループがあると、所属していないとは言い切れない
+    const failed = found.find((r) => r.status === 'rejected');
+    if (failed) throw failed.reason;
+    return false;
+  }
+
+  // 重要カードの承認は、管理者と重要承認者だけ。それ以外の回答は、通常承認者もできる
+  async function authorize(payload, target, highApproval) {
+    const userId = payload.user?.id;
+    const key = `${userId}:${target.channel}:${highApproval}`;
+    const refusal = highApproval ? 'slack.notAllowedHigh' : 'slack.notAllowed';
+    let allowed;
+    try {
+      const teamId = await ownTeam(CHECK_TIMEOUT);
+      if (payload.user?.team_id !== teamId || payload.team?.id !== teamId) fail('slack.external', {}, 403);
+      if (now() < denied.get(key)) fail(refusal, {}, 403);
+      allowed = admins.includes(userId) || await isMember(highApproval ? [target.high] : [target.high, target.normal], userId);
+    } catch (error) {
+      if (error instanceof UserError) throw error;
+      report('permission check failed', error);
+      fail('slack.checkFailed', {}, 502);
+    }
+    if (!allowed) {
+      denied.set(key, now() + DENIED_COOLDOWN);
+      fail(refusal, {}, 403);
+    }
+    return { id: userId, name: payload.user.username || payload.user.name || userId };
+  }
+
+  // ---- 受信 ----
+
+  const message = (error) => {
+    if (error instanceof UserError) return t(error.key, error.params);
+    report('action failed', error);
+    return t('error.internal');
+  };
+
+  // ボタンを押したカードと、それを扱えるプロジェクトかを確かめる
+  function target(cardId) {
+    const card = store.getCard(cardId, 'human');
+    const found = projects.get(card.project);
+    const post = store.slackPost(cardId);
+    if (!found || !post?.ts) fail('error.noCard', { id: cardId }, 404);
+    return { card, found, post, project: store.getProject(card.project) };
+  }
+
+  function current(card, rev, responseId) {
+    if (card.status === 'closed') fail('error.cardClosed', {}, 409);
+    if (card.rev !== rev) fail('error.cardUpdated', {}, 409);
+    if ((card.verdict?.response_id ?? null) !== responseId) fail('error.answeredByOther', {}, 409);
+  }
+
+  async function pressed(payload) {
+    const action = payload.actions?.[0];
+    if (!['approve', 'reject', 'details', 'change'].includes(action?.action_id)) return;
+    const { cardId, rev, responseId } = parseValue(action.value);
+    try {
+      const { card, found, post, project } = target(cardId);
+      if (payload.channel?.id !== post.channel) fail('error.noCard', { id: cardId }, 404);
+      current(card, rev, responseId);
+      if (action.action_id === 'details' || action.action_id === 'change') {
+        // trigger_id は3秒で切れるので、権限は送信のときに確かめる
+        await api('views.open', {
+          trigger_id: payload.trigger_id,
+          view: modalFor(card, project, { ...view(), meta: { card: cardId, rev, response: responseId } }),
+        }, { timeout: CHECK_TIMEOUT });
+        return;
+      }
+      const decision = action.action_id;
+      const actor = await authorize(payload, found, decision === 'approve' && card.risk === 'high');
+      store.answer(cardId, { rev, decision, method: 'button' }, 'slack', { actor, expected: responseId });
+    } catch (error) {
+      await api('chat.postEphemeral', {
+        channel: payload.channel?.id, user: payload.user?.id, text: slackText(message(error)),
+      }).catch((failure) => report('reply failed', failure));
+    }
+  }
+
+  // 入力画面で回答の種類を選んだら、その理由の一覧に差し替える
+  async function picked(payload) {
+    const action = payload.actions?.[0];
+    if (action?.action_id !== 'decision') return;
+    const meta = JSON.parse(payload.view.private_metadata);
+    const { card, project } = target(meta.card);
+    if (card.rev !== meta.rev) return;
+    await api('views.update', {
+      view_id: payload.view.id,
+      view: modalFor(card, project, { ...view(), decision: action.selected_option?.value, meta }),
+    });
+  }
+
+  // 戻り値は、ack に載せる応答。エラーは入力画面の中に出す
+  async function submitted(payload) {
+    const received = now();
+    const meta = JSON.parse(payload.view.private_metadata);
+    try {
+      const { card, found } = target(meta.card);
+      current(card, meta.rev, meta.response);
+      const values = payload.view.state.values;
+      const decision = values.decision?.decision?.selected_option?.value;
+      if (!['approve', 'reject', 'other'].includes(decision)) fail('slack.pickDecision');
+      const actor = await authorize(payload, found, decision === 'approve' && card.risk === 'high');
+      // 期限を過ぎると画面は失敗と表示するので、保存もしない
+      if (now() - received > SUBMIT_DEADLINE) fail('slack.checkFailed', {}, 502);
+      const picks = values.selected?.value;
+      store.answer(meta.card, {
+        rev: meta.rev,
+        decision,
+        method: 'sheet',
+        reasons: (values[`reasons_${decision}`]?.value?.selected_options ?? []).map((o) => o.value),
+        note: values.note?.value?.value ?? '',
+        selected: picks ? (picks.selected_options ?? [picks.selected_option].filter(Boolean)).map((o) => o.value) : undefined,
+      }, 'slack', { actor, expected: meta.response });
+      return undefined;
+    } catch (error) {
+      return { response_action: 'errors', errors: { note: message(error) } };
+    }
+  }
+
+  const seen = new Set();
+
+  async function receive(socket, data) {
+    const envelope = JSON.parse(data);
+    if (envelope.type === 'hello') return adopt(socket);
+    if (envelope.type === 'disconnect') {
+      if (envelope.reason === 'link_disabled') {
+        // 投稿と更新は続け、接続は間をあけて試す
+        log('[swipe-decision-cards] Slack Socket Mode is disabled for this app');
+        attempts = 6;
+        return void socket.close();
+      }
+      return void connect();
+    }
+    const { envelope_id: id, payload, type } = envelope;
+    if (!id) return undefined;
+    const ack = (response) => socket.send(JSON.stringify({ envelope_id: id, ...(response ? { payload: response } : {}) }));
+    const submit = type === 'interactive' && payload.type === 'view_submission' && payload.view?.callback_id === 'answer';
+    // 入力画面の送信以外は、先に受け取りを返す
+    if (!submit) ack();
+    // 同じ操作が2回届いても、1回だけ扱う
+    if (seen.has(id)) return undefined;
+    seen.add(id);
+    if (seen.size > 500) seen.delete(seen.values().next().value);
+    if (type !== 'interactive') return undefined;
+    if (submit) return ack(await submitted(payload));
+    if (payload.type === 'block_actions') await (payload.view ? picked(payload) : pressed(payload));
+    return undefined;
+  }
+
+  // ---- 接続 ----
+
+  let live = null;
+  let pending = null;
+  const sockets = new Set();
+  const handling = new Set();
+  let connecting = false;
+  let attempts = 0;
+  let retry;
+  let refresh;
+
+  function reconnect() {
+    if (stopped || retry) return;
+    retry = setTimeout(() => {
+      retry = undefined;
+      void connect();
+    }, Math.min(1000 * 2 ** attempts, 60_000));
+    retry.unref();
+    attempts += 1;
+  }
+
+  // 新しい接続が使えるようになってから、古い接続を閉じる
+  function adopt(socket) {
+    const old = live;
+    live = socket;
+    pending = null;
+    attempts = 0;
+    if (old && old !== socket) setTimeout(() => old.close(), drain).unref();
+  }
+
+  async function connect() {
+    if (stopped || connecting || pending) return;
+    connecting = true;
+    try {
+      const { url } = await api('apps.connections.open', {}, { token: appToken });
+      if (stopped) return;
+      const socket = new WebSocketImpl(url);
+      pending = socket;
+      sockets.add(socket);
+      const hello = setTimeout(() => {
+        if (pending === socket) socket.close();
+      }, HELLO_TIMEOUT);
+      hello.unref();
+      socket.addEventListener('message', (event) => {
+        if (stopped) return;
+        const work = receive(socket, event.data).catch((error) => report('message failed', error))
+          .finally(() => handling.delete(work));
+        handling.add(work);
+      });
+      // close が続くので、ここでは何もしない
+      socket.addEventListener('error', () => {});
+      socket.addEventListener('close', () => {
+        clearTimeout(hello);
+        sockets.delete(socket);
+        if (pending === socket) pending = null;
+        else if (live !== socket) return;
+        if (live === socket) live = null;
+        reconnect();
+      });
+    } catch (error) {
+      // URL には接続用のチケットが含まれるので、ログには出さない
+      report('connection failed', new Error(error.code ?? error.name ?? 'error'));
+      reconnect();
+    } finally {
+      connecting = false;
+    }
+  }
+
+  function start() {
+    store.slackForgetFailed();
+    store.subscribe(cardChanged);
+    refresh = setInterval(() => void connect(), REFRESH);
+    refresh.unref();
+    // 回答のときに待たないように、先にワークスペースを調べておく
+    ownTeam().catch((error) => report('auth.test failed', error));
+    void connect();
+    void tick();
+  }
+
+  async function stop() {
+    stopped = true;
+    clearTimeout(retry);
+    clearInterval(refresh);
+    stopping.abort();
+    for (const socket of sockets) socket.close();
+    await Promise.allSettled([flushing, ...handling]);
+  }
+
+  return { start, stop, tick, flush, shares: (slug) => projects.has(slug) };
+}

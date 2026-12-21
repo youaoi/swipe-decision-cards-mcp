@@ -270,6 +270,10 @@ npx -y swipe-decision-cards-mcp auth code    # --data-dir を指定して起動�
 
 ---
 
+## Slack で回答する（チーム向け）
+
+選んだプロジェクトのカードを Slack のチャンネルに出し、指定した人（管理者、重要承認者、通常承認者）だけが回答できるようにできます。サーバーから Slack へ接続するので、インターネットに公開する必要はありません。手順は [docs/slack.ja.md](docs/slack.ja.md) にあります。
+
 ## 設定
 
 | 引数 | 環境変数 | 既定値 |
@@ -283,12 +287,14 @@ npx -y swipe-decision-cards-mcp auth code    # --data-dir を指定して起動�
 | `--ntfy-url` | `CARDS_NTFY_URL` | なし（通知しない）。ntfy・Slack・Discord（[通知](#通知)）。URL は秘密なので環境変数を推奨 |
 | `--lang` | `CARDS_LANG` | `LANG` から判定し、なければ `en`。`en`、`ja`、`zh-CN`、`ko` |
 | `--auth` | `CARDS_AUTH` | `on`。`on`、`strict`、`off`（[パスキーでログイン](#パスキーでログイン)） |
+| `--slack-config` | `CARDS_SLACK_CONFIG` | なし。`CARDS_SLACK_BOT_TOKEN` と `CARDS_SLACK_APP_TOKEN` も必要（[Slack で回答する](#slack-で回答するチーム向け)） |
 
 ## 危険なオプション
 
 | 引数 | 環境変数 | 失うもの |
 | --- | --- | --- |
 | `--allow-high-risk-swipe` | `CARDS_ALLOW_HIGH_RISK_SWIPE=1` | プロジェクト設定 `allow_swipe_high_risk` と合わせて、重要カードを1回のスワイプで承認できるようになる |
+| `--allow-high-risk-slack` | `CARDS_ALLOW_HIGH_RISK_SLACK=1` | 管理者と重要承認者が、パスキーの確認なしに、重要カードを Slack から承認できるようになる |
 | `--auth off` | `CARDS_AUTH=off` | このコンピューターの AI を含め、画面のポートに届く人は誰でもカードを読み、回答し、設定を変えられる |
 
 ---

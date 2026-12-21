@@ -1939,6 +1939,7 @@ function verdictText(card, response) {
   if (response.selected.length) parts.push(optionLabels(card, response.selected));
   if (response.reasons.length) parts.push(response.reasons.join(t('listSeparator')));
   if (response.note) parts.push(t('sheet.quote', { text: response.note }));
+  if (response.by) parts.push(`Slack: ${response.by.name}`);
   return parts.join(' ／ ');
 }
 

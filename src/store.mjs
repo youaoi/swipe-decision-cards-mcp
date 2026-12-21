@@ -35,6 +35,9 @@ CREATE TABLE IF NOT EXISTS outbox(
 CREATE TABLE IF NOT EXISTS push_subscriptions(
   id TEXT PRIMARY KEY, endpoint TEXT NOT NULL, p256dh TEXT NOT NULL, auth TEXT NOT NULL,
   credential_id TEXT NOT NULL, name TEXT NOT NULL, normal_mode TEXT NOT NULL DEFAULT 'digest', created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS slack_posts(
+  card_id TEXT PRIMARY KEY, channel TEXT, ts TEXT, rev INTEGER NOT NULL DEFAULT 0, detail TEXT NOT NULL DEFAULT '',
+  dirty INTEGER NOT NULL DEFAULT 1, due_at INTEGER NOT NULL DEFAULT 0, attempts INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS notices(
   id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, params TEXT NOT NULL, at TEXT NOT NULL,
   due_at INTEGER NOT NULL, sent_at INTEGER, error TEXT, attempts INTEGER NOT NULL DEFAULT 0);
@@ -274,7 +277,9 @@ function cardData(input, current, t, changed) {
   return data;
 }
 
-export function createStore({ dataDir, undoSeconds = 5, allowHighRiskSwipe = false, strict = false, lang = 'en', now = () => Date.now() }) {
+export function createStore({
+  dataDir, undoSeconds = 5, allowHighRiskSwipe = false, allowHighRiskSlack = false, strict = false, lang = 'en', now = () => Date.now(),
+}) {
   const projectsDir = path.join(dataDir, 'projects');
   const filesDir = path.join(dataDir, 'files');
   const incomingDir = path.join(dataDir, 'incoming');
@@ -310,10 +315,29 @@ export function createStore({ dataDir, undoSeconds = 5, allowHighRiskSwipe = fal
     if (!db) {
       db = new DatabaseSync(path.join(projectsDir, `${slug}.sqlite`));
       db.exec(`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=3000; ${PROJECT_SCHEMA}`);
+      // 0.10.0 で足した列。回答した人（Slack から答えた場合）を残す
+      if (!db.prepare('PRAGMA table_info(responses)').all().some((c) => c.name === 'actor')) {
+        db.exec('ALTER TABLE responses ADD COLUMN actor TEXT');
+      }
       projectDbs.set(slug, db);
     }
     return db;
   }
+
+  // ---- カードの変化を外へ知らせる ----
+
+  const listeners = [];
+  const subscribe = (listener) => listeners.push(listener);
+  // 知らせる先の失敗で、保存の操作を失敗させない
+  const changed = (cardId) => {
+    for (const listener of listeners) {
+      try {
+        listener(cardId);
+      } catch (error) {
+        console.error(`[swipe-decision-cards] listener failed: ${error.message}`);
+      }
+    }
+  };
 
   // ---- プロジェクト ----
 
@@ -584,6 +608,7 @@ export function createStore({ dataDir, undoSeconds = 5, allowHighRiskSwipe = fal
         note: r.note,
         selected: JSON.parse(r.selected),
         via: r.via,
+        by: r.actor ? JSON.parse(r.actor) : undefined,
         created_at: r.created_at,
       }));
     const current = responses.filter((r) => r.rev === row.rev).at(-1);
@@ -604,6 +629,7 @@ export function createStore({ dataDir, undoSeconds = 5, allowHighRiskSwipe = fal
       answered_rev: current.rev,
       answered_at: current.created_at,
       via: current.via,
+      by: current.by,
       response_id: current.id,
       revised: responses.filter((r) => r.rev === row.rev).length > 1,
     };
@@ -672,6 +698,7 @@ export function createStore({ dataDir, undoSeconds = 5, allowHighRiskSwipe = fal
       system.prepare('DELETE FROM card_index WHERE card_id = ?').run(id);
       throw error;
     }
+    changed(id);
     return getCard(id);
   }
 
@@ -681,6 +708,7 @@ export function createStore({ dataDir, undoSeconds = 5, allowHighRiskSwipe = fal
     if (close_reason !== undefined) {
       const reason = text(close_reason, 'close_reason', limitsFor(language()).yesReason, { required: true });
       db.prepare('UPDATE cards SET closed = ?, updated_at = ? WHERE id = ?').run(reason, nowIso(), card_id);
+      changed(card_id);
       return getCard(card_id);
     }
     if (!patch && !attachments) fail('error.nothingToUpdate');
@@ -693,6 +721,7 @@ export function createStore({ dataDir, undoSeconds = 5, allowHighRiskSwipe = fal
     attach(slug, card_id, list, data.kind === 'compare' ? 12 : 10);
     db.prepare('UPDATE cards SET data = ?, rev = rev + 1, closed = NULL, updated_at = ? WHERE id = ?')
       .run(JSON.stringify(data), nowIso(), card_id);
+    changed(card_id);
     return getCard(card_id);
   }
 
@@ -705,15 +734,22 @@ export function createStore({ dataDir, undoSeconds = 5, allowHighRiskSwipe = fal
     if (reopen) {
       db.prepare('UPDATE cards SET rev = rev + 1, closed = NULL, updated_at = ? WHERE id = ?').run(nowIso(), card_id);
     }
+    changed(card_id);
     return getCard(card_id);
   }
 
-  // ---- 人間の回答（Web からだけ呼ぶ） ----
+  // ---- 人間の回答（Web と Slack からだけ呼ぶ。MCP には出さない） ----
 
-  function answer(cardId, input, via = 'web') {
+  // expected は、答える人が見ていた回答の id（未回答なら null）。違えば、先に別の回答があったので断る
+  function answer(cardId, input, via = 'web', { actor, expected } = {}) {
     const { slug, db, row } = locate(cardId);
     if (row.closed) fail('error.cardClosed', {}, 409);
     if (input.rev !== row.rev) fail('error.cardUpdated', {}, 409);
+    if (expected !== undefined) {
+      const latest = db.prepare('SELECT id FROM responses WHERE card_id = ? AND card_rev = ? AND undone_at IS NULL ORDER BY id DESC')
+        .get(cardId, row.rev);
+      if ((latest?.id ?? null) !== expected) fail('error.answeredByOther', {}, 409);
+    }
     const project = getProject(slug);
     const data = JSON.parse(row.data);
     const decision = oneOf(input.decision, 'decision', ['approve', 'reject', 'other'], undefined);
@@ -743,14 +779,20 @@ export function createStore({ dataDir, undoSeconds = 5, allowHighRiskSwipe = fal
       if (!selected.length || selected.some((v) => !values.includes(v))) fail('notice.choose');
       if (!data.multi && selected.length > 1) fail('error.chooseOne');
     }
-    if (data.risk === 'high' && decision === 'approve' && method !== 'sheet' && !project.allow_swipe_high_risk) {
-      fail('error.highRisk', {}, 403);
+    if (data.risk === 'high' && decision === 'approve') {
+      // Slack にはパスキーの確認がないので、起動オプションがなければ（strict では常に）承認できない
+      if (via === 'slack') {
+        if (!allowHighRiskSlack || strict) fail('error.highRiskSlack', {}, 403);
+      } else if (method !== 'sheet' && !project.allow_swipe_high_risk) {
+        fail('error.highRisk', {}, 403);
+      }
     }
     const at = now();
-    const result = db.prepare(`INSERT INTO responses(card_id, card_rev, decision, reasons, note, selected, via, created_at, effective_at)
-      VALUES(?,?,?,?,?,?,?,?,?)`)
+    const result = db.prepare(`INSERT INTO responses(card_id, card_rev, decision, reasons, note, selected, via, created_at, effective_at, actor)
+      VALUES(?,?,?,?,?,?,?,?,?,?)`)
       .run(cardId, row.rev, decision, JSON.stringify(reasons), note, JSON.stringify(selected), via,
-        new Date(at).toISOString(), at + undoSeconds * 1000);
+        new Date(at).toISOString(), at + undoSeconds * 1000, actor ? JSON.stringify(actor) : null);
+    changed(cardId);
     return { response_id: Number(result.lastInsertRowid), undo_seconds: undoSeconds, card: getCard(cardId, 'human') };
   }
 
@@ -760,8 +802,33 @@ export function createStore({ dataDir, undoSeconds = 5, allowHighRiskSwipe = fal
     if (!response || response.undone_at) fail('error.nothingToUndo', {}, 404);
     if (response.effective_at <= now()) fail('error.undoExpired', {}, 409);
     db.prepare('UPDATE responses SET undone_at = ? WHERE id = ?').run(nowIso(), response.id);
+    changed(cardId);
     return { card: getCard(cardId, 'human') };
   }
+
+  // ---- Slack に出したメッセージ ----
+
+  // 閉じていないカードの id。Slack にまだ出していないものを探す
+  const unclosedCardIds = (slug) => projectDb(slug).prepare('SELECT id FROM cards WHERE closed IS NULL ORDER BY created_at').all()
+    .map((row) => row.id);
+  const slackPost = (cardId) => system.prepare('SELECT * FROM slack_posts WHERE card_id = ?').get(cardId);
+  // 送る内容は保存しない。送る直前に最新のカードから作る。dirty は、送っている間の変化を落とさないための数
+  const slackTouch = (cardId) => system.prepare(`INSERT INTO slack_posts(card_id) VALUES(?)
+    ON CONFLICT(card_id) DO UPDATE SET dirty = dirty + 1`).run(cardId);
+  const slackDue = () => system.prepare('SELECT * FROM slack_posts WHERE dirty > 0 AND due_at <= ? ORDER BY rowid').all(now());
+  const slackPosted = (cardId, channel, ts) =>
+    system.prepare('UPDATE slack_posts SET channel = ?, ts = ? WHERE card_id = ?').run(channel, ts, cardId);
+  // detail は、スレッドに出し終えた補足の目印
+  function slackSent(cardId, { rev, detail, dirty }) {
+    system.prepare('UPDATE slack_posts SET rev = ?, detail = ?, attempts = 0, due_at = 0 WHERE card_id = ?').run(rev, detail, cardId);
+    system.prepare('UPDATE slack_posts SET dirty = 0 WHERE card_id = ? AND dirty = ?').run(cardId, dirty);
+  }
+  const slackRetry = (cardId, dueAt) =>
+    system.prepare('UPDATE slack_posts SET attempts = attempts + 1, due_at = ? WHERE card_id = ?').run(dueAt, cardId);
+  const slackGiveUp = (cardId) => system.prepare('UPDATE slack_posts SET dirty = 0 WHERE card_id = ?').run(cardId);
+  const slackDrop = (cardId) => system.prepare('DELETE FROM slack_posts WHERE card_id = ?').run(cardId);
+  // 一度も出せなかったカードは、起動し直したときにもう一度試す
+  const slackForgetFailed = () => system.prepare('DELETE FROM slack_posts WHERE ts IS NULL').run();
 
   // ---- 通知の待ち行列 ----
 
@@ -884,9 +951,10 @@ export function createStore({ dataDir, undoSeconds = 5, allowHighRiskSwipe = fal
     language, listProjects, getProject, updateProject, getSettings, updateSettings, pendingNotifications, postpone,
     createUpload, claimUpload, finishUpload, attachmentFile,
     getCard, listCards, createCard, updateCard, replyCard,
-    answer, undo,
+    answer, undo, subscribe,
     enqueue, dueNotifications, markNotified, retryNotification, sweepUploads, sweepHistory, close,
     secret, listPushSubscriptions, getPushSubscription, savePushSubscription, setPushMode,
     deletePushSubscription, deletePushSubscriptions,
+    unclosedCardIds, slackPost, slackTouch, slackDue, slackPosted, slackSent, slackRetry, slackGiveUp, slackDrop, slackForgetFailed,
   };
 }

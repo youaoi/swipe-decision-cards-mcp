@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Cards can be posted to Slack and answered there. Each project has its own channel and approvers, with three roles: administrators, high-risk approvers and approvers. The server connects with Socket Mode, so nothing is exposed to the internet, and no dependency was added. High-risk cards can be approved from Slack only with `--allow-high-risk-slack`. See [docs/slack.md](docs/slack.md).
+- `verdict.by` of `get_card` shows who answered from Slack.
+
 ## 0.11.1
 
 - Clarified MCP instructions, tool descriptions (`kind`, `question`, `create_upload`, `get_card`), and fixed rules across all 4 languages so agents clearly distinguish `yesno`, `choice`, and `compare` cards, pass comparison images via `options[].upload_id` / `references[].upload_id`, group related cards with `tag`, and read `verdict.selected` / `selected_labels` / `selected_meta`.

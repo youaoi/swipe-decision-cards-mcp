@@ -270,6 +270,10 @@ npx -y swipe-decision-cards-mcp auth code    # 如果启动时指定了 --data-d
 
 ---
 
+## 在 Slack 中回答（团队）
+
+可以把所选项目的卡片发到 Slack 频道，并且只有你指定的人（管理员、高风险审批人、审批人）可以回答。由服务器主动连接 Slack，不需要对互联网开放。步骤见 [docs/slack.md（英文）](docs/slack.md)。
+
 ## 配置
 
 | 选项 | 环境变量 | 默认值 |
@@ -283,12 +287,14 @@ npx -y swipe-decision-cards-mcp auth code    # 如果启动时指定了 --data-d
 | `--ntfy-url` | `CARDS_NTFY_URL` | 无（不通知）。ntfy、Slack 或 Discord（[通知](#通知)）。URL 是机密，建议用环境变量 |
 | `--lang` | `CARDS_LANG` | 根据 `LANG` 判断，否则为 `en`。可选 `en`、`ja`、`zh-CN`、`ko` |
 | `--auth` | `CARDS_AUTH` | `on`。可选 `on`、`strict`、`off`（[使用通行密钥登录](#使用通行密钥登录)） |
+| `--slack-config` | `CARDS_SLACK_CONFIG` | 无。还需要 `CARDS_SLACK_BOT_TOKEN` 和 `CARDS_SLACK_APP_TOKEN`（[在 Slack 中回答](#在-slack-中回答团队)） |
 
 ## 有风险的选项
 
 | 选项 | 环境变量 | 你放弃的东西 |
 | --- | --- | --- |
 | `--allow-high-risk-swipe` | `CARDS_ALLOW_HIGH_RISK_SWIPE=1` | 配合项目设置 `allow_swipe_high_risk`，重要卡片可以一次滑动批准 |
+| `--allow-high-risk-slack` | `CARDS_ALLOW_HIGH_RISK_SLACK=1` | 管理员和高风险审批人可以不经通行密钥确认，在 Slack 中批准高风险卡片 |
 | `--auth off` | `CARDS_AUTH=off` | 任何能访问 Web 端口的人（包括本机上的 AI agent）都能阅读、回答卡片并修改设置 |
 
 ---
