@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.11.0
 
 - Added **Comparison Decision Cards** (`kind: "compare"`, one question per card) for side-by-side image comparisons and text/proposal comparisons.
   - Supports image candidates (`options[].upload_id`), baseline references (`references[]`), equal-scale detail crops (`focus_box`), blind mode (`blind`, hides `meta` and `predicted` until answered), criteria/metrics (`criteria`, `options[].metrics`), and text diff view.
