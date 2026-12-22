@@ -44,6 +44,10 @@ CREATE TABLE IF NOT EXISTS slack_posts(
 CREATE TABLE IF NOT EXISTS notices(
   id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, params TEXT NOT NULL, at TEXT NOT NULL,
   due_at INTEGER NOT NULL, sent_at INTEGER, error TEXT, attempts INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS answer_events(
+  id TEXT PRIMARY KEY, card_id TEXT NOT NULL, rev INTEGER NOT NULL, response_id INTEGER NOT NULL,
+  due_at INTEGER NOT NULL, sent_at INTEGER, attempts INTEGER NOT NULL DEFAULT 0, error TEXT,
+  created_at INTEGER NOT NULL, UNIQUE(card_id, response_id));
 `;
 
 const PROJECT_SCHEMA = `
@@ -1139,6 +1143,36 @@ export function createStore({
       .run(attempts + 1, now() + 60_000 * 2 ** attempts, error, id);
   }
 
+  // ---- 回答時の Webhook の待ち行列 ----
+
+  // 今の版の一番新しい回答を入れる。戻り値は送ってよい時刻（取り消し可能な時間の終わり）。入れなければ null
+  function queueAnswerEvent(cardId) {
+    const { db, row } = locate(cardId);
+    if (row.closed) return null;
+    const response = db.prepare(`SELECT id, card_rev, effective_at FROM responses
+      WHERE card_id = ? AND card_rev = ? AND undone_at IS NULL ORDER BY id DESC`).get(cardId, row.rev);
+    // 回答の直後でなければ入れない（有効にする前の回答を、後の返事などで送らない）
+    if (!response || response.effective_at < now() - 5000) return null;
+    const result = system.prepare(`INSERT OR IGNORE INTO answer_events(id, card_id, rev, response_id, due_at, created_at)
+      VALUES(?,?,?,?,?,?)`)
+      .run(`msg_${randomId(16)}`, cardId, response.card_rev, response.id, response.effective_at, now());
+    return result.changes ? response.effective_at : null;
+  }
+  const dueAnswerEvents = () =>
+    system.prepare('SELECT * FROM answer_events WHERE sent_at IS NULL AND due_at <= ? ORDER BY created_at, rowid').all(now());
+  const markAnswerEvent = (id, error = null) =>
+    system.prepare('UPDATE answer_events SET sent_at = ?, error = ? WHERE id = ?').run(now(), error, id);
+  const postponeAnswerEvent = (id, dueAt) => system.prepare('UPDATE answer_events SET due_at = ? WHERE id = ?').run(dueAt, id);
+  // 通知と同じ間隔（1, 2, 4, 8分後）で再送し、5回失敗したら諦める
+  function retryAnswerEvent(id, error) {
+    const { attempts } = system.prepare('SELECT attempts FROM answer_events WHERE id = ?').get(id);
+    if (attempts >= 4) return markAnswerEvent(id, error);
+    return system.prepare('UPDATE answer_events SET attempts = ?, due_at = ?, error = ? WHERE id = ?')
+      .run(attempts + 1, now() + 60_000 * 2 ** attempts, error, id);
+  }
+  const expireAnswerEvents = (before) =>
+    system.prepare("UPDATE answer_events SET sent_at = ?, error = 'expired' WHERE sent_at IS NULL AND due_at < ?").run(now(), before);
+
   // ---- Web Push ----
 
   // 鍵や秘密は、初回に作って settings に保存する
@@ -1224,6 +1258,7 @@ export function createStore({
     const cutoff = now() - HISTORY_TTL;
     system.prepare('DELETE FROM outbox WHERE sent_at IS NOT NULL AND sent_at < ?').run(cutoff);
     system.prepare('DELETE FROM notices WHERE sent_at IS NOT NULL AND sent_at < ?').run(cutoff);
+    system.prepare('DELETE FROM answer_events WHERE sent_at IS NOT NULL AND sent_at < ?').run(cutoff);
   }
 
   function close() {
@@ -1237,6 +1272,7 @@ export function createStore({
     createUpload, claimUpload, finishUpload, attachmentFile,
     getCard, listCards, createCard, createCards, updateCard, replyCard, answeredSince, now, repairCardIndex,
     answer, undo, subscribe,
+    queueAnswerEvent, dueAnswerEvents, markAnswerEvent, postponeAnswerEvent, retryAnswerEvent, expireAnswerEvents,
     enqueue, dueNotifications, markNotified, retryNotification, sweepUploads, sweepHistory, close,
     secret, listPushSubscriptions, getPushSubscription, savePushSubscription, setPushMode,
     deletePushSubscription, deletePushSubscriptions,

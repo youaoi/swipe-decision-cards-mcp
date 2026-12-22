@@ -255,6 +255,7 @@ npx -y swipe-decision-cards-mcp auth code    # --data-dir を指定して起動�
 | `create_card` | カードを作る（`kind`: `"yesno"` / `"choice"` / `"compare"` / `"command"` / `"number"` / `"datetime"` / `"rank"` / `"diff"`）。`guidelines_rev` が古いと拒否するので、AI は方針を読んでから作る |
 | `create_cards` | 1〜20枚をまとめて作る。全部作るか、1枚も作らない。`asker` と `tag` は共通の値（カードごとに上書き可） |
 | `get_card` / `list_cards` | 回答を読む（`choice` / `compare` は `verdict.selected`、`compare` は `selected_labels` / `selected_meta`、`number` / `datetime` は `verdict.value`、`diff` は `verdict.comments`、Slack 回答時は回答者 `verdict.by` も返す）。`get_card` は設定の変更リクエストの状態も返す |
+| `search_cards` | カードを作る前に、承認・否認が確定した過去のカードを探す（[過去の判断を探す](#過去の判断を探す)） |
 | `update_card` | 直す（`rev` が上がり、前の回答は無効）／終了にする |
 | `reply_card` | 差し戻されたカードに返事をする |
 
@@ -293,6 +294,103 @@ swipe-decision-cards-mcp create --api-key-file ./api.key --file cards.json --wai
 `--file` がなければ標準入力を読みます。接続先は `--url`（既定 `http://127.0.0.1:8792`）です。`--wait` を付けると、作成結果を標準エラーに、待ちの結果を標準出力に出し、終了コードは `wait` と同じになります。作成は自動で再試行しません。
 
 `GET /wait`（MCP のポート、Bearer 認証）は `wait --url` が使う口です。`card`（複数可）と `mode`、または `project` と `since` を指定し、`hold`（0〜55 秒、既定25）まで応答を保留します。読むだけで、回答は作れません。同時に保留できるのは全体で50件までで、超えると 429 を返します。
+
+## シェルから聞く：`ask` と `gate`
+
+どちらも動作中のサーバーでカードを作り、回答を待ちます。接続先は `--url`（`CARDS_URL`、既定 `http://127.0.0.1:8792`）、鍵は `--api-key-file`（`CARDS_API_KEY_FILE`）です。`ask` と `gate` は、最初の引数にしてください。
+
+### `ask`：答えを終了コードで受け取る
+
+```bash
+swipe-decision-cards-mcp ask --project my-app --title "ログの削除" \
+  --question "古いログを削除しますか？" --yes 削除する --no 残す --api-key-file ./api.key
+```
+
+標準出力は `{done, card_id, rev, status, verdict}` の JSON 1行です。選択式は `--option value=ラベル`（2つ以上）と `--predicted value`（複数選択は `--multi`）を指定し、`verdict.selected` を読みます。ほかに `--yes-reason`、`--supplement`、`--risk high`、`--urgency`、`--tag`、`--asker`、`--timeout`（分、既定30）があります。
+
+| 終了コード | 意味 |
+| --- | --- |
+| `0` | 条件なしの承認 |
+| `1` | エラー（プロジェクトが一時停止中、端末が未登録の場合を含む） |
+| `2` | 時間切れ。カードは残り、`wait --card` で続きを待てます |
+| `3` | 否認 |
+| `4` | **条件付きの承認**。`verdict.reasons` と `note` を確認してください |
+| `5` | 保留・差し戻し |
+| `6` | クローズ、または内容の更新 |
+
+### `gate`：承認されたらコマンドを実行する
+
+```bash
+swipe-decision-cards-mcp gate --project my-app --api-key-file ./api.key -- git push origin "$(git rev-parse HEAD)":refs/heads/main
+```
+
+- カードは常に**重要カード**です。詳細を開いて承認し（`strict` ではパスキーも必要）、通知のボタンでは承認できません。通知は既定で `urgent` です（`--urgency normal` で変更）。
+- コマンドはシェルを通さずに実行します。パイプなどが必要なら `-- sh -c '…'` と書いてください。全体がカードに表示されます。実行ファイルは `PATH` から絶対パスにし、カードに表示したパスをそのまま起動します。見えない文字は `\u{…}` の形で表示します。全文を表示できない長さのコマンドは、カードを作らずに断ります。
+- 起動の直前にカードを読み直し、**条件なしの承認**で、内容が送ったままで、返事の追記がなく、期限内（`--timeout` 分、既定30）の場合だけ実行します。条件付き、保留、差し戻し、答え直し中、通信エラーでは実行しません。
+- 実行しないまま終わったカードは閉じます。後から承認しても何も実行されません。承認は毎回新しいカードで取ります。
+
+| 終了コード | 意味 |
+| --- | --- |
+| コマンド自身のコード | 実行した（シグナルで終わったら 128+n） |
+| `124` | 時間切れで未実行 |
+| `125` | 承認されず未実行、または gate のエラー |
+| `126` / `127` | 起動できない / コマンドがない |
+
+コマンド自身が 124〜127 を返すこともあります。実行しなかったときは、標準エラーの最後の行に `{"gate":"swipe-decision-cards","ran":false,"reason":"…","card_id":"…"}` を出します。標準出力はコマンドだけが使います。
+
+**`gate` の限界**
+
+- 事故を防ぐ仕組みで、サンドボックスではありません。シェルを使える AI は `gate` を通さずに実行でき、`CARDS_URL` を偽のサーバーに向けることもできます。強制するには、実行の権限を CI や別の OS ユーザーだけに持たせてください。
+- 承認の対象はコマンドの文字列です。実行するスクリプトの中身、環境変数、`PATH` の先の内容は確かめません。
+- コマンドはカードに保存し、Slack を使うプロジェクトでは Slack にも表示します。引数に秘密を書かないでください。
+- git の pre-push フックでは、push の内容は標準入力で渡るため、カードに出ません。使う場合は `--supplement` に SHA を入れるか、上の例のように push 自体を `gate` で実行してください。
+
+## 回答時の Webhook
+
+回答が確定したら（取り消せる時間が過ぎたら）、起動時に指定した URL へ POST します。既定は無効です。
+
+```bash
+export CARDS_ANSWER_WEBHOOK_URL=https://automation.example/hooks/cards
+export CARDS_ANSWER_WEBHOOK_SECRET="whsec_$(openssl rand -base64 32)"
+```
+
+- 両方そろうときだけ有効です。片方だけ、または不正な値では起動しません。URL は `https`（このコンピューター宛ては `http` も可）で、ユーザー名やパスワードは入れられません。秘密は `whsec_` に 24〜64 バイトの base64 を付けたもので、環境変数だけで受け取ります。送り先は起動設定だけで決まり、AI・画面・カードからは変えられません。
+- 本文は ID と状態だけです。**承認か否認かは入りません。** 受け取る側が `get_card` で最新の内容を読んでください。
+
+```json
+{"type":"card.answered","timestamp":"2026-01-01T00:00:00.000Z","data":{"card_id":"c_…","project":"my-app","rev":1,"response_id":12,"status":"answered"}}
+```
+
+- `status` は `answered`・`hold`・`returned` です。取り消した回答、答え直した前の回答、内容が更新された・閉じたカードは送りません。
+- 2xx 以外は 1・2・4・8 分後に再送し、5回で諦めます。リダイレクトは追わず、10秒で打ち切ります。停止などで24時間以上遅れた分は、起動時に捨てます。まれに取りこぼすことがあるため、重要な流れでは `list_cards` や `wait` でも確認してください。
+
+形式は [Standard Webhooks](https://www.standardwebhooks.com/) です。受け取る側は、署名を定数時間で比較し、時刻のずれを5分以内にして、`webhook-id`（再送でも同じ）で重複を除いてください。
+
+```js
+import crypto from 'node:crypto';
+
+const key = Buffer.from(process.env.CARDS_ANSWER_WEBHOOK_SECRET.slice('whsec_'.length), 'base64');
+const seen = new Set(); // 実際には、再起動しても残る場所に保存する
+
+// headers は小文字の名前、body は受け取ったままの文字列
+export function verify(headers, body) {
+  const id = headers['webhook-id'];
+  const timestamp = headers['webhook-timestamp'];
+  if (!(Math.abs(Date.now() / 1000 - Number(timestamp)) <= 300)) return false;
+  const expected = Buffer.from(`v1,${crypto.createHmac('sha256', key).update(`${id}.${timestamp}.${body}`).digest('base64')}`);
+  const actual = Buffer.from(String(headers['webhook-signature'] ?? ''));
+  if (actual.length !== expected.length || !crypto.timingSafeEqual(actual, expected)) return false;
+  if (seen.has(id)) return false;
+  seen.add(id);
+  return true;
+}
+```
+
+## 過去の判断を探す
+
+MCP ツール `search_cards` は、承認・否認が確定したカード（対応の後で閉じたものを含む）から、似た内容を探します。`query`（200文字まで）、`project`、`tag`、`limit`（1〜10、既定5）を指定します。日本語・中国語・ハングルは2文字ずつ、ほかは単語で一致を調べます（意味の近さは調べません）。
+
+**過去の回答は好みの参考で、今回の操作の承認ではありません。** 取り消せない操作、結果の `ask_again` が `true`（重要カード、条件付き、答え直し中）、前提が違う場合は、新しいカードを作ります。
 
 ## 通知
 
@@ -345,6 +443,7 @@ swipe-decision-cards-mcp create --api-key-file ./api.key --file cards.json --wai
 | `--auth` | `CARDS_AUTH` | `on`。`on`、`strict`、`off`（[パスキーでログイン](#パスキーでログイン)） |
 | `--undo-seconds` | `CARDS_UNDO_SECONDS` | `5`（0〜60）。回答画面で取り消せる秒数。画面や MCP からは変えられません。短くすると、誤ってスワイプした回答が早く AI に届きます。`0` では取り消せません |
 | `--wait-command-format` | `CARDS_WAIT_COMMAND_FORMAT` | `path`。`wait_command` の形。指定すると `--wait-command` も有効になります。`path` は今のコンピューターの絶対パス、`npx` は `npx -y swipe-decision-cards-mcp@<版>`、`name` は `swipe-decision-cards-mcp`（実行する側に、サーバーと同じ版以上が必要です）。`npx` と `name` はデータの場所を含まないので、既定以外の場合はエージェント側に `CARDS_DATA_DIR`、または `CARDS_URL` と `CARDS_API_KEY_FILE` を設定します |
+| `--answer-webhook-url` | `CARDS_ANSWER_WEBHOOK_URL` | なし（送らない）。`CARDS_ANSWER_WEBHOOK_SECRET`（環境変数だけ）も必要（[回答時の Webhook](#回答時の-webhook)） |
 | `--slack-config` | `CARDS_SLACK_CONFIG` | なし。`CARDS_SLACK_BOT_TOKEN` と `CARDS_SLACK_APP_TOKEN` も必要（[Slack で回答する](#slack-で回答するチーム向け)） |
 
 ## 危険なオプション
@@ -483,7 +582,7 @@ npx -y swipe-decision-cards-mcp@latest upgrade --api-key-file api.key --expect-v
 
 ## まだ無いもの
 
-iPhone の通知内の回答ボタン（タップだけの表示になります）、AI のセッションへの結果の返却（Webhook）、Telegram。
+iPhone の通知内の回答ボタン（タップだけの表示になります）、Telegram。
 
 ## 開発
 
