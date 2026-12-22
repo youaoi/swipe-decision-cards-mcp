@@ -295,6 +295,7 @@ npx -y swipe-decision-cards-mcp auth code    # 如果启动时指定了 --data-d
 | --- | --- | --- |
 | `--allow-high-risk-swipe` | `CARDS_ALLOW_HIGH_RISK_SWIPE=1` | 配合项目设置 `allow_swipe_high_risk`，重要卡片可以一次滑动批准 |
 | `--allow-high-risk-slack` | `CARDS_ALLOW_HIGH_RISK_SLACK=1` | 管理员和高风险审批人可以不经通行密钥确认，在 Slack 中批准高风险卡片 |
+| `--wait-command` | `CARDS_WAIT_COMMAND=1` | `create_card` 还会返回 `wait_command`。代理在后台运行它，卡片被回答时即可被唤醒（代理需在同一台电脑上运行；只读取数据目录，不需要密钥） |
 | `--auth off` | `CARDS_AUTH=off` | 任何能访问 Web 端口的人（包括本机上的 AI agent）都能阅读、回答卡片并修改设置 |
 
 ---

@@ -6,6 +6,8 @@
 - `verdict.by` of `get_card` shows who answered from Slack.
 - Cards that are already answered (or on hold, returned, or closed) open in a read-only view with a banner colored by the verdict (approve green, reject red, returned blue, hold orange, closed gray). "Change answer" opens the form. The list shows the same colored label on each row.
 - The zoom view of comparison cards (side-by-side zoom and wipe) now keeps the two labels at fixed positions (left and right). Each label is a dropdown that switches the image, the close button is centered, and a select button sits on each side so either image can be chosen directly.
+- When the app is open, notifications of cards that are already answered (or no longer open) are cleared from this device. The digest notification is cleared when no card is waiting.
+- New startup option `--wait-command` (`CARDS_WAIT_COMMAND=1`, off by default). `create_card` then also returns `wait_command`: a command the agent runs in the background, which ends when the card is answered, so the agent is woken without polling or tokens while waiting. It is also available as `swipe-decision-cards-mcp wait --card <id> [--timeout <minutes>]` (exit 0 answered, 2 time limit).
 
 ## 0.11.1
 

@@ -9,11 +9,14 @@ import { UserError } from '../src/errors.mjs';
 import { openQr, registerUrl } from '../src/setup-qr.mjs';
 import { createStore } from '../src/store.mjs';
 import { translator } from '../src/web/i18n.js';
+import { waitForCard } from '../src/wait.mjs';
 
 const HELP = `Usage: swipe-decision-cards-mcp --api-key-file <path> [options]
        swipe-decision-cards-mcp auth code [--data-dir <path>] [--open]
            Show a code and a QR code to register the first device. --open also shows the QR code in the browser
        swipe-decision-cards-mcp auth reset [--data-dir <path>]   Remove every registered device and login
+       swipe-decision-cards-mcp wait --card <id> [--timeout <minutes>] [--data-dir <path>]
+           Wait until the card is answered, then print the result as JSON. Exit 0 answered, 2 time limit, 1 error
 
   --api-key-file <path>    File with one API key per line (CARDS_API_KEY_FILE)
   --mcp-port <port>        MCP port, default ${defaults.mcpPort} (CARDS_MCP_PORT)
@@ -32,6 +35,8 @@ const HELP = `Usage: swipe-decision-cards-mcp --api-key-file <path> [options]
                            CARDS_SLACK_BOT_TOKEN and CARDS_SLACK_APP_TOKEN. See docs/slack.md
   --allow-high-risk-slack  Risky: allow approving high-risk cards from Slack, without a passkey
                            (CARDS_ALLOW_HIGH_RISK_SLACK=1)
+  --wait-command           Return wait_command from create_card, a command the agent runs in the background to be
+                           woken when the card is answered (CARDS_WAIT_COMMAND=1)
   -h, --help               Show this help
 
 Both listeners bind to 127.0.0.1.`;
@@ -59,6 +64,9 @@ try {
       'allow-high-risk-swipe': { type: 'boolean' },
       'allow-high-risk-slack': { type: 'boolean' },
       'slack-config': { type: 'string' },
+      'wait-command': { type: 'boolean' },
+      card: { type: 'string' },
+      timeout: { type: 'string' },
       lang: { type: 'string' }, // ja / en / zh-CN / ko
       help: { type: 'boolean', short: 'h' },
       open: { type: 'boolean' },
@@ -107,6 +115,32 @@ async function runAuth(command) {
   }
 }
 
+// カードの回答を待つ。サーバーは動かしたまま、同じコンピューターから、データを読むだけ
+async function runWait() {
+  const dataDir = values['data-dir'] ?? env.CARDS_DATA_DIR ?? defaults.dataDir;
+  if (!values.card) exitWithUsage('wait needs --card <id>');
+  const minutes = Number(values.timeout ?? 30);
+  if (!Number.isFinite(minutes) || minutes <= 0) exitWithUsage('--timeout must be a number of minutes');
+  if (!fs.existsSync(path.join(dataDir, 'system.sqlite'))) exitWithUsage(`No data in ${dataDir}. Pass --data-dir`);
+  const store = createStore({ dataDir, lang: startLanguage(values.lang ?? env.CARDS_LANG) });
+  try {
+    const result = await waitForCard({ store, cardId: values.card, timeoutMs: minutes * 60_000 });
+    console.log(JSON.stringify(result));
+    process.exitCode = result.done ? 0 : 2;
+  } catch (error) {
+    console.error(error instanceof UserError ? translator(store.language())(error.key, error.params) : error.message);
+    process.exitCode = 1;
+  } finally {
+    store.close();
+  }
+}
+
+if (positionals[0] === 'wait' && positionals.length === 1) {
+  await runWait();
+  process.exit();
+}
+if (values.card || values.timeout) exitWithUsage('--card and --timeout are only for wait');
+
 if (positionals.length) {
   const [group, command, ...extra] = positionals;
   if (group !== 'auth' || !['code', 'reset'].includes(command) || extra.length) exitWithUsage(`Unknown command: ${positionals.join(' ')}`);
@@ -139,6 +173,7 @@ const app = await startApp({
     configPath: values['slack-config'] ?? env.CARDS_SLACK_CONFIG,
   },
   allowHighRiskSlack: values['allow-high-risk-slack'] ?? env.CARDS_ALLOW_HIGH_RISK_SLACK === '1',
+  waitCommand: values['wait-command'] ?? env.CARDS_WAIT_COMMAND === '1',
   lang: values.lang ?? env.CARDS_LANG,
   auth: values.auth ?? env.CARDS_AUTH ?? defaults.auth,
 });

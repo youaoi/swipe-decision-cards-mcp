@@ -1,0 +1,78 @@
+import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { startApp } from '../src/app.mjs';
+import { waitForCard } from '../src/wait.mjs';
+
+async function setup(t, options = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cards-wait-'));
+  const apiKeyFile = path.join(dir, 'keys');
+  fs.writeFileSync(apiKeyFile, 'test-key\n');
+  const app = await startApp({ dataDir: path.join(dir, 'data'), apiKeyFile, mcpPort: 0, webPort: 0, undoSeconds: 0, lang: 'en', auth: 'off', ...options });
+  const client = new Client({ name: 'test', version: '0' });
+  await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${app.mcpPort}/mcp`), {
+    requestInit: { headers: { authorization: 'Bearer test-key' } },
+  }));
+  t.after(async () => {
+    await client.close();
+    await app.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const call = async (name, args = {}) => JSON.parse((await client.callTool({ name, arguments: args })).content[0].text);
+  const create = async () => {
+    await call('update_project', { project: 'game', name: 'Game' });
+    return call('create_card', {
+      project: 'game', guidelines_rev: 1, asker: 'a', title: 'T', question: 'Build it?', yes_label: 'Build', no_label: 'Skip', yes_reason: 'ok',
+    });
+  };
+  return { app, call, create };
+}
+
+test('wait_command は、指定したときだけ create_card が返す', async (t) => {
+  const off = await setup(t);
+  assert.equal((await off.create()).wait_command, undefined);
+  assert.equal((await off.call('get_settings')).server.wait_command_available, undefined);
+
+  const on = await setup(t, { waitCommand: true });
+  const created = await on.create();
+  assert.match(created.wait_command, /bin\/cli\.mjs' wait --card '[^']+' --data-dir '/);
+  assert.equal((await on.call('get_settings')).server.wait_command_available, true);
+});
+
+test('waitForCard は回答で返り、時間切れも伝える', async () => {
+  let status = 'open';
+  const store = { getCard: () => ({ id: 'c_x', rev: 1, status, verdict: status === 'open' ? null : { approved: true } }) };
+  let clock = 0;
+  const sleep = async (ms) => { clock += ms; if (clock >= 4000) status = 'answered'; };
+  const answered = await waitForCard({ store, cardId: 'c_x', timeoutMs: 60_000, intervalMs: 2000, sleep, now: () => clock });
+  assert.deepEqual([answered.done, answered.status, answered.verdict.approved], [true, 'answered', true]);
+
+  status = 'open'; clock = 0;
+  const late = await waitForCard({ store, cardId: 'c_x', timeoutMs: 3000, intervalMs: 2000, sleep: async (ms) => { clock += ms; }, now: () => clock });
+  assert.deepEqual([late.done, late.status], [false, 'open']);
+});
+
+test('wait コマンドは、別のプロセスから回答を待って終了する', async (t) => {
+  const { app, create } = await setup(t, { waitCommand: true });
+  const { card_id: id, wait_command: command } = await create();
+  const child = spawn('/bin/sh', ['-c', command], { stdio: ['ignore', 'pipe', 'pipe'] });
+  let out = '';
+  child.stdout.on('data', (d) => { out += d; });
+  const exited = new Promise((resolve) => child.on('exit', resolve));
+  await new Promise((r) => setTimeout(r, 1500));
+  app.store.answer(id, { rev: 1, decision: 'approve' });
+  assert.equal(await exited, 0);
+  const result = JSON.parse(out);
+  assert.deepEqual([result.done, result.card_id, result.status, result.verdict.approved], [true, id, 'answered', true]);
+
+  // 待つ時間を過ぎたら、終了コード 2
+  const second = (await create()).wait_command.replace(" wait ", " wait --timeout 0.01 ");
+  const timedOut = spawnSync('/bin/sh', ['-c', second], { encoding: 'utf8' });
+  assert.equal(timedOut.status, 2);
+  assert.equal(JSON.parse(timedOut.stdout).done, false);
+});

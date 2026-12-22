@@ -295,6 +295,7 @@ The cards of the projects you choose can be posted to Slack channels, where only
 | --- | --- | --- |
 | `--allow-high-risk-swipe` | `CARDS_ALLOW_HIGH_RISK_SWIPE=1` | With the project setting `allow_swipe_high_risk`, high-risk cards can be approved with a single swipe |
 | `--allow-high-risk-slack` | `CARDS_ALLOW_HIGH_RISK_SLACK=1` | Administrators and high-risk approvers can approve high-risk cards from Slack, without a passkey |
+| `--wait-command` | `CARDS_WAIT_COMMAND=1` | `create_card` also returns `wait_command`. The agent runs it in the background and is woken when the card is answered (needs the agent to run on the same computer; it reads the data directory, no key) |
 | `--auth off` | `CARDS_AUTH=off` | Anyone who can reach the web port, including an agent on this computer, can read and answer cards and change settings |
 
 ---

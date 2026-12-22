@@ -140,7 +140,7 @@ function toolsFor(lang, guarded) {
     },
     {
       name: 'create_card',
-      description: `Create a card for the user to decide.\n${englishRules(lang)}`,
+      description: `Create a card for the user to decide. If the result has wait_command, run it in the background: it ends when the card is answered, then read the answer with get_card (exit 0 answered, 2 still waiting after the time limit).\n${englishRules(lang)}`,
       inputSchema: object({
         project: str('Project'),
         guidelines_rev: { type: 'integer', description: 'The revision read with get_project' },
@@ -186,7 +186,7 @@ const summary = (c) => ({
 });
 
 // changes があれば（認証が有効なら）、安全に関わる設定の変更は承認待ちにする
-export function createToolHandler({ store, notifier, changes, webUrl, serverInfo, needsDevice = () => false, sharedToSlack = () => false }) {
+export function createToolHandler({ store, notifier, changes, webUrl, serverInfo, needsDevice = () => false, sharedToSlack = () => false, waitCommand = null }) {
   const cardUrl = (id) => (webUrl ? `${webUrl}/#card=${id}` : undefined);
   const t = (key, params) => translator(store.language())(key, params);
   // カードを書く言語、その言語の固定ルールと文字数の上限
@@ -242,7 +242,11 @@ export function createToolHandler({ store, notifier, changes, webUrl, serverInfo
       const notice = store.getProject(card.project).paused
         ? t('notice.pausedProject')
         : undefined;
-      return { card_id: card.id, rev: card.rev, status: card.status, url: cardUrl(card.id), notice, ...setup() };
+      return {
+        card_id: card.id, rev: card.rev, status: card.status, url: cardUrl(card.id), notice,
+        ...(waitCommand ? { wait_command: waitCommand(card.id) } : {}),
+        ...setup(),
+      };
     },
     get_card: ({ card_id }) => (changes && String(card_id).startsWith('r_') ? changes.get(card_id) : store.getCard(card_id)),
     list_cards: (args) => ({ cards: store.listCards(args).map(summary) }),
@@ -328,9 +332,9 @@ export function baseUrlFrom(headers, publicUrl) {
   return `${local ? 'http' : 'https'}://${host}`;
 }
 
-export function createMcpHttpServer({ store, notifier, changes, serverInfo, apiKeyFile, webUrl, publicMcpUrl, needsDevice, sharedToSlack, version, log = console.error }) {
+export function createMcpHttpServer({ store, notifier, changes, serverInfo, apiKeyFile, webUrl, publicMcpUrl, needsDevice, sharedToSlack, waitCommand, version, log = console.error }) {
   const verify = createKeyVerifier(apiKeyFile);
-  const handle = createToolHandler({ store, notifier, changes, webUrl, serverInfo, needsDevice, sharedToSlack });
+  const handle = createToolHandler({ store, notifier, changes, webUrl, serverInfo, needsDevice, sharedToSlack, waitCommand });
 
   function createServer() {
     const server = new Server(

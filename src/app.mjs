@@ -10,6 +10,7 @@ import { createNotifier } from './notify.mjs';
 import { createPush } from './push.mjs';
 import { createSlack, readSlackConfig } from './slack.mjs';
 import { createStore } from './store.mjs';
+import { waitCommandFor } from './wait.mjs';
 import { matchLanguage } from './web/i18n.js';
 import { createWebHttpServer } from './web.mjs';
 
@@ -113,11 +114,13 @@ export async function startApp(options) {
     default_language: lang,
     auth: config.auth,
     get push_public_key() { return push.publicKey; },
+    ...(config.waitCommand ? { wait_command_available: true } : {}),
     ...(slack ? { slack_configured: true, high_risk_slack_available: allowHighRiskSlack } : {}),
   };
   const mcp = createMcpHttpServer({
     store, notifier, changes, serverInfo, apiKeyFile: config.apiKeyFile, webUrl,
     publicMcpUrl: config.publicMcpUrl?.replace(/\/+$/, ''), version,
+    waitCommand: config.waitCommand ? (cardId) => waitCommandFor({ cardId, dataDir: config.dataDir }) : null,
     needsDevice: () => Boolean(auth) && auth.count() === 0,
     sharedToSlack: (project) => Boolean(slack?.shares(project)),
   });
