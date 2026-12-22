@@ -16,7 +16,9 @@ const WORDS = [
   ['delete', word('rm|rmdir|shred|unlink|dd|truncate|wipefs|fdisk|parted|dropdb|mkfs(?:\\.\\w+)?|rmtree|rmSync|unlinkSync|rmdirSync|flushall|flushdb|unpublish')],
   ['delete', /(?<![\w-])(?:-delete|--delete(?:-[\w-]+)?)(?![\w-])/g],
   ['delete', /(?<![\w-])crontab[ \t]+-r(?![\w-])/g],
-  ['overwrite', word('mv|cp|tee|rsync|install')],
+  ['overwrite', word('mv|cp|tee|rsync')],
+  // install.sh のようなファイル名は、コマンドではない
+  ['overwrite', /(?<![\w-])install(?![\w-]|\.\w)/gi],
   ['sql', /(?<![\w-])(?:DROP|TRUNCATE)(?![\w-])/gi],
   ['sql', /(?<![\w-])DELETE\s+FROM(?![\w-])/gi],
   ['sudo', word('sudo|doas')],

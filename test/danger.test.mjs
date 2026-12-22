@@ -22,7 +22,7 @@ test('追記や複製、ふつうのコマンドには印を付けない', () =>
   for (const command of [
     'npm test 2>&1', 'echo a >> log', 'node -e "const f = (a) => a"', 'ls > /dev/null', 'git push origin main',
     'git log --oneline', 'sed -n 1p file', 'docker run --rm -it node', 'curl https://x.test || shasum x', 'printf "a\\nb"\necho 完了',
-    'git push -u origin main', 'docker compose down', 'echo "a -> b" 2>/dev/null',
+    'git push -u origin main', 'ls https://example.invalid/install.sh', 'docker compose down', 'echo "a -> b" 2>/dev/null',
     'echo "don\'t"', 'git log --grep="a"', 'curl -s https://x.test | jq .', 'base64 file',
   ]) assert.deepEqual(reasons(command), [], command);
 });

@@ -224,6 +224,8 @@ nav svg { width: 20px; height: 20px; stroke-width: 2; }
 .row, .field.row { display: flex; flex-direction: row; align-items: center; justify-content: space-between; gap: 12px; min-height: 36px; }
 label.row > span { white-space: nowrap; }
 .row select { min-width: 0; }
+/* 長い選択肢は、次の行に回して切れないようにする */
+label.row { flex-wrap: wrap; }
 /* 入力欄は、iPhone が自動で拡大しないように 16px にする */
 .field input, .field textarea, .field select { min-width: 0; padding: 4px 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text); font: inherit; font-size: 16px; }
 .field textarea { width: 100%; resize: vertical; }
@@ -333,7 +335,7 @@ main.login > :last-child { margin-bottom: auto; }
 #toast > * { grid-area: 1 / 1; }
 #toast > .notice { z-index: 1; }
 .toast { display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 8px 16px; line-height: 1.4; border-radius: 12px; background: var(--text); color: var(--bg); font-size: 13px; font-weight: 700; }
-.toast .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.toast .grow { flex: 1; min-width: 0; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .toast button { flex: none; color: inherit; font-weight: 700; padding: 4px 8px; text-decoration: underline; }
 
 /* 背の低い画面（小型の iPhone など）は、余白とボタンを詰めて本文の場所を作る */

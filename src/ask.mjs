@@ -130,6 +130,15 @@ export function resolveCommand(name, { cwd = process.cwd(), pathEnv = process.en
 }
 
 // gate のカードはここで組み立てる。質問文は固定で、呼び出し側は変えられない
+// gate を動かしたコンピューターの時刻で、時差を付けて書く
+export function localTime(iso) {
+  const date = new Date(iso);
+  const offset = -date.getTimezoneOffset();
+  const two = (n) => String(Math.floor(Math.abs(n))).padStart(2, '0');
+  const local = new Date(date.getTime() + offset * 60_000).toISOString().slice(0, 16).replace('T', ' ');
+  return `${local} (UTC${offset < 0 ? '-' : '+'}${two(offset / 60)}:${two(offset % 60)})`;
+}
+
 export function buildGateCard({ t, limits, argv, file, cwd, host, dueAt, title, supplement, urgency = 'urgent' }) {
   // 全部を見せられないコマンドは承認させない。切らずに断る
   const command = displayCommand(argv);
@@ -139,7 +148,7 @@ export function buildGateCard({ t, limits, argv, file, cwd, host, dueAt, title, 
   const details = [
     t('gate.file', { file: oneLine(file) }),
     t('gate.host', { host: oneLine(host) }),
-    t('gate.due', { at: dueAt }),
+    t('gate.due', { at: localTime(dueAt) }),
     ...(supplement?.trim() ? ['', t('gate.caller'), visible(supplement.replace(/\r\n/g, '\n')).trim()] : []),
   ].join('\n');
   if ([...details].length > limits.supplement) throw new Error(t('cli.gate.supplementTooLong', { max: limits.supplement }));
