@@ -300,6 +300,101 @@ npx -y swipe-decision-cards-mcp auth code    # --data-dir を指定して起動�
 
 ---
 
+## 更新とバックアップ
+
+次のコマンドは、サーバーと同じコンピューターで、**データの持ち主のユーザー**（`sudo` は使わない）で実行します。`--data-dir` を指定して起動している場合は、同じものを付けてください。表示は4言語です（画面で選んだ言語、または `--lang`）。
+
+### 控えを取る・戻す
+
+```bash
+npx -y swipe-decision-cards-mcp backup                      # サーバーは動かしたままでよい
+npx -y swipe-decision-cards-mcp restore <控えのフォルダ>       # 内容を確認するだけ（終了コード 2）
+npx -y swipe-decision-cards-mcp restore <控えのフォルダ> --yes # 復元する（先にサーバーを停止する）
+```
+
+- 控えは `<data-dir>-backups/cards-backup-YYYYMMDD-HHMMSS/` に作ります（`--out` で控えのフォルダを指定できます）。カード、添付、設定、登録端末を含みます。圧縮しないフォルダで、古い控えは自動では消しません。
+- 控えには **秘密（Push の鍵と購読など）が入る** ので、人に見せないでください。API キーのファイルと Slack の設定は入らないので、別に保管してください。
+- `data-dir` と `files/`・`projects/` の下にシンボリックリンクがあると、控えは作りません。添付ファイルが見つからない場合は、控えを作ったうえで一覧を表示します。失敗した控えは残しません。
+- `restore` は、控えを検証し（manifest と sha256、データベースの破損と trigger・view の有無、版が新しすぎないか）、データが使われていれば拒否します。常駐を停止し、自動で起動し直す設定は解除してから実行してください。
+- 復元先（`--data-dir`）は、存在しないか空のフォルダ、または `system.sqlite` があるフォルダだけです。控えのフォルダや、控えと重なる場所は拒否します。`--yes` なしで実行すると、復元先を確認できます。
+- 今のデータベースが壊れていて開けない場合は、サーバーの停止を確認できないので、自分で停止を確かめて `--yes --force-damaged` を付けます。
+- 今のデータは削除せず、`<data-dir>/.before-restore-<日時>/` に退避します。
+- 控えより後の回答は失われ、控えの後に削除した端末は復活します。
+- ログインはすべて消えるので、パスキーでログインし直します（`--keep-sessions` で残せます）。未送信の古い通知（Slack への投稿と更新を含む）は送りません。
+
+#### 手で元に戻す
+
+先にサーバーを停止します。`<data-dir>` は自分の場所、`<日時>` は退避先の名前に置き換えてください。
+
+**復元した後に、復元前の状態へ戻す**（`<data-dir>/.restore-in-progress` がない場合）：今のデータを別の場所へ移してから、退避先の中身をすべて戻します。`system.sqlite-wal` などの補助ファイルは、今のものを残すと壊れるので、必ず一緒に移してください。
+
+```bash
+cd <data-dir>
+mkdir .undo-restore
+for f in system.sqlite system.sqlite-wal system.sqlite-shm system.sqlite-journal projects files incoming; do
+  [ -e "$f" ] && mv "$f" .undo-restore/
+done
+mv .before-restore-<日時>/* ./
+```
+
+**復元が途中で止まった場合**（`.restore-in-progress` が残り、サーバーが起動しない）：**退避先にある名前だけ**を戻します。退避先にないものは、元のまま `<data-dir>` に残っているので動かしません。
+
+```bash
+cd <data-dir>
+cat .restore-in-progress          # 退避先を確認する
+mkdir .undo-restore
+for f in .before-restore-<日時>/*; do
+  name=${f##*/}
+  [ -e "$name" ] && mv "$name" .undo-restore/
+  mv "$f" "$name"
+done
+rm -rf .restore-in-progress .restore-tmp
+```
+
+戻したら `doctor` で確認してから、サーバーを起動します。
+
+### 調べる
+
+```bash
+npx -y swipe-decision-cards-mcp doctor --api-key-file api.key
+```
+
+実行環境、設定、API キーのファイル、データベース、待受口、稼働中の版、通知先、登録端末を調べ、`[OK|WARN|NG]` と直し方を表示します。何も書き換えず、通知の URL や API キーは表示しません。終了コードは、問題なしか警告だけなら 0、`NG` があれば 2 です。
+
+設定の項目は、**このコマンドを実行した環境**の引数と環境変数を調べます。常駐の設定ファイルに書いた値は読めないので、同じ値を指定してください。`--send-test` は通知先へテストを1通送り、`--check-latest` は npm の最新版も確認します（指定したときだけ外に問い合わせます）。
+
+### 更新する
+
+```bash
+npm install -g swipe-decision-cards-mcp@latest   # 0.x の版は npm update では上がらないことがある
+```
+
+手で更新する代わりに、控え、更新、再起動、確認をまとめて実行できます。再起動の方法は環境ごとに違うので、コマンドを指定します（`CARDS_UPDATE_CMD`、`CARDS_RESTART_CMD` でも指定できます）。`<ラベル>` と `<ユニット>` は自分の名前に置き換えてください。
+
+```bash
+# グローバルに入れている場合（macOS の launchd）
+swipe-decision-cards-mcp upgrade --api-key-file api.key \
+  --update-cmd 'npm install -g swipe-decision-cards-mcp@latest' \
+  --restart-cmd 'launchctl kickstart -k gui/$(id -u)/<ラベル>'
+
+# フォルダに入れている場合（Linux の systemd）
+npx swipe-decision-cards-mcp upgrade --api-key-file api.key \
+  --update-cmd 'npm install swipe-decision-cards-mcp@latest' \
+  --restart-cmd 'systemctl --user restart <ユニット>'
+
+# 常駐が npx -y swipe-decision-cards-mcp@latest で起動している場合（再起動だけで上がる。上がる版を指定する）
+npx -y swipe-decision-cards-mcp@latest upgrade --api-key-file api.key --expect-version <版> \
+  --restart-cmd 'systemctl --user restart <ユニット>'
+```
+
+- 指定の `--data-dir` を稼働中のサーバーが使っていることを確かめ、場所を表示します。使っていなければ何もせず終了コード 1 です。
+- 控え（`backup` と同じ。版には稼働中の版を記録します）を取ってから、`--update-cmd`（省略可）と `--restart-cmd` を実行し、サーバーが期待する版で応答するまで待ちます（`--health-timeout`、既定60秒）。期待する版は `--expect-version` で、省略すると更新後のこのコマンドの版です。
+- 終了コード：0 成功、1 前提の確認か控えに失敗（何も変えていない）、2 更新コマンドが失敗（再起動しない）、3 再起動か確認に失敗。
+- **失敗しても自動では戻しません。** 終了コード 2 はサーバーを再起動していないので、データは変わっておらず、復元は不要です。3 は、データに問題がある場合だけ、表示される控えを `restore` してください（控えより後の回答は失われます）。版を戻す作業は、導入の形に合わせて自分で行います。
+- [安全な導入ガイド](docs/secure-install.ja.md)の構成（別の OS ユーザー）では `upgrade` を使わず、ガイドの手順で更新してください。
+
+---
+
 ## 守れること・守れないこと
 
 どちらの待受口も、このコンピューターの中（`127.0.0.1`）からの接続だけを受けます。画面のポートは `::1` でも待ち受けるので、別のプログラムに `localhost` を取られません。
