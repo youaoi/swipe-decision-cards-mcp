@@ -2603,8 +2603,14 @@ if ('serviceWorker' in navigator) {
   // 操作中は待って、落ち着いたときに読み込み直す
   const hadController = Boolean(navigator.serviceWorker.controller);
   let updated = false;
+  // 回答し直すために戻しただけで、直していない行コメントは、下書きとして数えない
+  const unsentComments = () => [...state.comments].some(([key, drafts]) => {
+    const sent = state.cards.find((c) => commentKey(c) === key)?.verdict?.comments ?? [];
+    return [...drafts.values()].some((d) => d.text.trim()
+      && !sent.some((s) => s.file === d.file && s.line === d.line && s.side === d.side && s.text === d.text));
+  });
   const busy = () => state.sheet || state.dragging || state.pressing || state.login
-    || state.drafts.size || state.comments.size || state.undo.length || codeActive() || editing();
+    || state.drafts.size || unsentComments() || state.undo.length || codeActive() || editing();
   const applyUpdate = () => {
     if (updated && !busy()) location.reload();
   };

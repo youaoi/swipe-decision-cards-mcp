@@ -224,6 +224,14 @@ function waitMinutes() {
 
 const serverConnection = (url) => connect({ url, apiKeyFile: values['api-key-file'] ?? env.CARDS_API_KEY_FILE });
 
+// サーバーを呼ぶ先。--url がなければ、--mcp-port で動かしているこのコンピューターのサーバー
+function serverUrl() {
+  const url = values.url ?? (env.CARDS_URL || undefined);
+  if (url) return url;
+  const custom = values['mcp-port'] ?? env.CARDS_MCP_PORT;
+  return custom ? `http://127.0.0.1:${custom}` : undefined;
+}
+
 // 1枚だけのときは、そのカードの結果だけを出す。終了コードは 0 回答待ちでなくなった、2 時間切れ
 function printWait(query, result) {
   const { pending_cards: _, ...rest } = result;
@@ -277,7 +285,7 @@ async function runCreate() {
   if (values.mode !== undefined && !['all', 'any'].includes(values.mode)) exitWithUsage('--mode must be all or any');
   const timeoutMs = values.wait ? waitMinutes() * 60_000 : 0;
   try {
-    const conn = serverConnection(values.url ?? (env.CARDS_URL || undefined));
+    const conn = serverConnection(serverUrl());
     const input = JSON.parse(fs.readFileSync(values.file ?? 0, 'utf8'));
     if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('The input must be a JSON object');
     const created = await createCards(conn, input);
@@ -297,7 +305,7 @@ async function runCreate() {
 }
 
 const apiOptions = () => ({
-  url: values.url ?? (env.CARDS_URL || undefined),
+  url: serverUrl(),
   apiKeyFile: values['api-key-file'] ?? env.CARDS_API_KEY_FILE,
   timeoutMs: waitMinutes() * 60_000,
 });

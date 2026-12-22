@@ -918,8 +918,13 @@ export function createStore({
     const insert = system.prepare('INSERT OR IGNORE INTO card_index VALUES(?,?)');
     for (const { slug } of system.prepare('SELECT slug FROM projects').all()) {
       if (!fs.existsSync(path.join(projectsDir, `${slug}.sqlite`))) continue;
-      for (const { id } of projectDb(slug).prepare('SELECT id FROM cards').all()) {
-        if (!indexed.has(id)) insert.run(id, slug);
+      // 1つのプロジェクトの DB が壊れていても、ほかは使えるように起動を続ける
+      try {
+        for (const { id } of projectDb(slug).prepare('SELECT id FROM cards').all()) {
+          if (!indexed.has(id)) insert.run(id, slug);
+        }
+      } catch (error) {
+        console.error(`[swipe-decision-cards] cannot read the project database "${slug}": ${error.message}`);
       }
     }
   }

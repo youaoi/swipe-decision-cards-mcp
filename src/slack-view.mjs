@@ -89,6 +89,10 @@ const preformatted = (text) => ({
   elements: [{ type: 'rich_text_preformatted', elements: [{ type: 'text', text }] }],
 });
 
+// 画面で見せて、そのまま送る値。承認済みなら人が承認した値で、そうでなければ予想
+export const shownValues = (card) => (card.verdict?.approved && card.verdict.selected?.length ? card.verdict.selected : card.predicted);
+const predictedMark = (card, t) => (shownValues(card).join('\n') === card.predicted.join('\n') ? t('predicted') : '');
+
 // 種類ごとの中身（command・number・datetime・rank・diff）
 function kindBlocks(card, lang, t) {
   if (card.kind === 'command') {
@@ -109,15 +113,16 @@ function kindBlocks(card, lang, t) {
     }).join('\n'))];
   }
   if (card.kind === 'number' || card.kind === 'datetime') {
-    const value = card.kind === 'number' ? numberText(card, card.predicted[0]) : dateTimeText(card.predicted[0], lang);
+    const [shown] = shownValues(card);
+    const value = card.kind === 'number' ? numberText(card, shown) : dateTimeText(shown, lang);
     const constraints = constraintTexts(card, t, lang);
     return [
-      section(`${value}${t('predicted')}`),
+      section(`${value}${predictedMark(card, t)}`),
       ...(constraints.length ? [context(constraints.join('\n'))] : []),
     ];
   }
   if (card.kind === 'rank') {
-    return [section(card.predicted
+    return [section(shownValues(card)
       .map((v, i) => {
         const found = card.options.find((o) => o.value === v);
         return `${i + 1}. ${found?.label ?? v}${found?.desc ? ` — ${found.desc}` : ''}`;
@@ -273,7 +278,7 @@ export function modalFor(card, project, { lang, allowHighRisk, decision, meta })
       const desc = [!blind && o.meta ? o.meta : '', o.desc].filter(Boolean).join(' · ');
       return option(o.value, label, desc);
     });
-    const initial = blind ? [] : options.filter((o) => card.predicted.includes(o.value));
+    const initial = blind && !card.verdict?.approved ? [] : options.filter((o) => shownValues(card).includes(o.value));
     blocks.push({
       type: 'input', block_id: 'selected', label: plain(t('slack.choices')),
       element: card.multi
@@ -288,7 +293,7 @@ export function modalFor(card, project, { lang, allowHighRisk, decision, meta })
       element: {
         type: 'number_input', action_id: 'value', is_decimal_allowed: true,
         // 指数表記の値は渡さない（Slack が数として読めないおそれがある）
-        ...Object.fromEntries(Object.entries({ initial_value: card.predicted[0], min_value: String(min), max_value: String(max) })
+        ...Object.fromEntries(Object.entries({ initial_value: shownValues(card)[0], min_value: String(min), max_value: String(max) })
           .filter(([, value]) => !value.includes('e'))),
       },
     });
@@ -296,7 +301,7 @@ export function modalFor(card, project, { lang, allowHighRisk, decision, meta })
   if (initialDecision?.value === 'approve' && card.kind === 'datetime') {
     blocks.push({
       type: 'input', block_id: 'selected', label: plain(t('slack.value')),
-      element: { type: 'datetimepicker', action_id: 'value', initial_date_time: Math.floor(Date.parse(card.predicted[0]) / 1000) },
+      element: { type: 'datetimepicker', action_id: 'value', initial_date_time: Math.floor(Date.parse(shownValues(card)[0]) / 1000) },
     });
   }
   if (initialDecision && ['approve', 'reject', 'other'].includes(initialDecision.value)) {

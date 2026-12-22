@@ -9,6 +9,7 @@ import { cliTranslator, compareVersions, dataDirFrom, hasTable, ownedByOther, pa
 import { authorizedFetch, connect } from './client.mjs';
 import { readKeys } from './mcp.mjs';
 import { notifyRequest } from './notify.mjs';
+import { WAIT_COMMAND_FORMATS } from './wait.mjs';
 import { interruptedRestore } from './restore-marker.mjs';
 import { readSlackConfig } from './slack.mjs';
 import { checkWebhook } from './webhook.mjs';
@@ -94,6 +95,12 @@ export async function diagnose({ values, env = process.env, fetchImpl = fetch })
   const ntfyValid = valid(() => checkNtfyUrl(ntfyUrl));
   if (!ntfyValid) add('NG', 'cli.doctor.ntfyBad', {}, 'cli.doctor.ntfyFix');
   if (!valid(() => startLanguage(values.lang ?? env.CARDS_LANG))) add('NG', 'cli.doctor.langBad', {}, 'cli.doctor.langFix');
+  // 起動時に拒否される値
+  const badSetting = (name, value) => add('NG', 'cli.doctor.badSetting', { name, value }, 'cli.doctor.badSettingFix');
+  const undo = values['undo-seconds'] ?? env.CARDS_UNDO_SECONDS;
+  if (undo !== undefined && !(/^\d+$/.test(undo) && Number(undo) <= 60)) badSetting('CARDS_UNDO_SECONDS', undo);
+  const format = values['wait-command-format'] ?? env.CARDS_WAIT_COMMAND_FORMAT;
+  if (format && !WAIT_COMMAND_FORMATS.includes(format)) badSetting('CARDS_WAIT_COMMAND_FORMAT', format);
   const slack = {
     botToken: env.CARDS_SLACK_BOT_TOKEN,
     appToken: env.CARDS_SLACK_APP_TOKEN,

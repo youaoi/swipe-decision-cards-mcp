@@ -26,6 +26,9 @@
 - A high-risk `command` card can only be approved on the details sheet, even where swiping or Slack approval of high-risk cards is allowed.
 - `doctor` also checks the answer webhook settings and send errors.
 - Answer webhook, off by default: `--answer-webhook-url` with `CARDS_ANSWER_WEBHOOK_SECRET`. Events are signed in the Standard Webhooks format and hold IDs and the status only.
+- `create_card`, `create_cards` and `update_card` now reject unknown fields, and `command`, `cwd`, `diff`, `number` or `datetime` on a card of another kind, instead of dropping them.
+- Changing an answer from Slack starts from the approved value, not from the prediction.
+- A damaged project database no longer stops the server from starting.
 
 ## 0.12.0
 

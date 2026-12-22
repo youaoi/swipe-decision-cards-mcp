@@ -25,3 +25,17 @@ test('CLI からの接続は、https かこのコンピューター宛てだけ�
   assert.equal((await callTool(conn, 'update_project', { project: 'game', name: 'Game' })).project.slug, 'game');
   await assert.rejects(callTool(conn, 'get_card', { card_id: 'c_none' }));
 });
+
+test('期限の直前の1回の失敗は、エラーではなく時間切れにする', async (t) => {
+  const { waitRemote: wait } = await import('../src/client.mjs');
+  let calls = 0;
+  t.mock.method(globalThis, 'fetch', async () => {
+    calls += 1;
+    return calls === 1
+      ? new Response(JSON.stringify({ done: false, cards: [] }))
+      : new Response('{}', { status: 502 });
+  });
+  const result = await wait({ base: 'http://127.0.0.1:1', key: 'k' }, { cardIds: ['c_x'] }, { timeoutMs: 1100, retryMs: 100 });
+  assert.equal(result.done, false);
+  assert.ok(calls >= 2);
+});

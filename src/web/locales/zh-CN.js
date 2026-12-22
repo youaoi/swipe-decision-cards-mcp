@@ -187,6 +187,8 @@ export default {
 
   'error.internal': '发生内部错误',
   'error.cardAt': ({ n, message }) => `第 ${n} 张卡片：${message}`,
+  'error.unknownField': ({ name }) => `未知的项目：${name}`,
+  'error.fieldKind': ({ name, kind }) => `${name} 只能用于 kind 为 ${kind} 的卡片`,
   'error.cards': ({ max }) => `cards 必须是包含 1 到 ${max} 张卡片的数组`,
   'error.waitTarget': '请在 card 和 project 中指定其中一个',
   'error.waitCards': ({ max }) => `最多可以等待 ${max} 张卡片`,
@@ -434,6 +436,8 @@ export default {
   'cli.doctor.sendErrors': ({ count }) => `发送出错的通知：${count} 条`,
   'cli.doctor.sendErrorsFix': '请用 --send-test 等方式检查通知目标',
   'cli.doctor.devices': ({ count }) => `已注册设备：${count} 台`,
+  'cli.doctor.badSetting': ({ name, value }) => `该值会导致服务器无法启动：${name}=${value}`,
+  'cli.doctor.badSettingFix': '请改正该值后再启动服务器',
   'cli.doctor.noDevice': '没有已注册的设备',
   'cli.doctor.noDeviceFix': '请运行“auth code”注册设备',
   'cli.doctor.listening': ({ name, address }) => `${name} 在 ${address} 上响应正常`,

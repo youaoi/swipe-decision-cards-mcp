@@ -225,6 +225,21 @@ function toolsFor(lang, guarded, waitCommand = false) {
 
 const MAX_CREATE_CARDS = MAX_WAIT_CARDS;
 
+// 知らない項目や、その種類では表示しない項目を黙って捨てると、人が中身を見ないまま承認できてしまう
+const CREATE_FIELDS = Object.keys(toolsFor('en').find((tool) => tool.name === 'create_card').inputSchema.properties);
+const PATCH_FIELDS = Object.keys(toolsFor('en').find((tool) => tool.name === 'update_card').inputSchema.properties.patch.properties);
+const KIND_FIELDS = { command: 'command', cwd: 'command', diff: 'diff', number: 'number', datetime: 'datetime' };
+const given = (value) => value !== undefined && value !== null && value !== ''
+  && !(typeof value === 'object' && !Object.keys(value).length);
+
+function checkFields(input, allowed, kind) {
+  for (const [name, value] of Object.entries(input)) {
+    if (!given(value)) continue;
+    if (!allowed.includes(name)) fail('error.unknownField', { name });
+    if (Object.hasOwn(KIND_FIELDS, name) && KIND_FIELDS[name] !== kind) fail('error.fieldKind', { name, kind: KIND_FIELDS[name] });
+  }
+}
+
 const summary = (c) => ({
   card_id: c.id, project: c.project, asker: c.asker, title: c.title, status: c.status, rev: c.rev,
   urgency: c.urgency, verdict: c.verdict && { approved: c.verdict.approved, decision: c.verdict.decision, has_conditions: c.verdict.has_conditions, modified: c.verdict.modified, changing: c.verdict.changing },
@@ -293,6 +308,7 @@ export function createToolHandler({ store, notifier, changes, webUrl, serverInfo
       return { ...upload, upload_url: url, curl: `curl -fsS -T <FILE> '${url}'`, expires_in_seconds: 600 };
     },
     create_card: (args) => {
+      checkFields(args, CREATE_FIELDS, args.kind || 'yesno');
       const card = store.createCard(args);
       return { ...announce([card])[0], ...afterCreate([card]) };
     },
@@ -301,6 +317,14 @@ export function createToolHandler({ store, notifier, changes, webUrl, serverInfo
       if (!Array.isArray(cards) || !cards.length || cards.length > MAX_CREATE_CARDS || !cards.every(isObject)) {
         fail('error.cards', { max: MAX_CREATE_CARDS });
       }
+      cards.forEach((card, i) => {
+        try {
+          checkFields(card, CREATE_FIELDS, card.kind || 'yesno');
+        } catch (error) {
+          error.cardAt = i + 1;
+          throw error;
+        }
+      });
       const created = store.createCards(cards.map((card) => (
         { ...card, asker: card.asker ?? asker, tag: card.tag ?? tag, project, guidelines_rev })));
       return { cards: announce(created), ...afterCreate(created) };
@@ -309,6 +333,10 @@ export function createToolHandler({ store, notifier, changes, webUrl, serverInfo
     list_cards: (args) => ({ cards: store.listCards(args).map(summary) }),
     search_cards: (args) => searchCards(store, args),
     update_card: (args) => {
+      const { patch, close_reason: closing } = args;
+      if (closing === undefined && patch && typeof patch === 'object') {
+        checkFields(patch, PATCH_FIELDS, patch.kind || store.getCard(args.card_id).kind);
+      }
       const card = store.updateCard(args);
       if (card.status === 'open') notifier.schedule(card);
       return { card_id: card.id, rev: card.rev, status: card.status };

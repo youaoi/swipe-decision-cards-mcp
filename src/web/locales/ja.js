@@ -189,6 +189,8 @@ export default {
 
   'error.internal': '内部エラーが発生しました',
   'error.cardAt': ({ n, message }) => `${n}枚目: ${message}`,
+  'error.unknownField': ({ name }) => `知らない項目です: ${name}`,
+  'error.fieldKind': ({ name, kind }) => `${name} は kind が ${kind} のカードだけで使えます`,
   'error.cards': ({ max }) => `cards は1〜${max}件のカードの配列です`,
   'error.waitTarget': 'card か project の、どちらか一方を指定してください',
   'error.waitCards': ({ max }) => `待てるカードは${max}枚までです`,
@@ -436,6 +438,8 @@ export default {
   'cli.doctor.sendErrors': ({ count }) => `送信に失敗した通知: ${count} 件`,
   'cli.doctor.sendErrorsFix': '--send-test などで通知先を確認してください',
   'cli.doctor.devices': ({ count }) => `登録端末: ${count} 台`,
+  'cli.doctor.badSetting': ({ name, value }) => `設定の値が正しくないため、サーバーは起動しません: ${name}=${value}`,
+  'cli.doctor.badSettingFix': '値を直してから起動してください',
   'cli.doctor.noDevice': '登録した端末がありません',
   'cli.doctor.noDeviceFix': '「auth code」を実行して、端末を登録してください',
   'cli.doctor.listening': ({ name, address }) => `${name} は ${address} で応答しています`,

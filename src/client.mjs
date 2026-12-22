@@ -58,6 +58,8 @@ export async function createCards(conn, input) {
 // 読み取りだけなので、サーバーやプロキシの側の失敗（5xx。Cloudflare の 520〜530 を含む）は全部再試行する
 const isRetryable = (status) => status === 429 || status >= 500;
 const HOLD_SECONDS = 25;
+// 期限の直前の失敗は、この時間内に応答があれば、エラーではなく時間切れとする
+const RECENT_MS = 60_000;
 
 // GET /wait を繰り返して待つ。戻り値は checkWait と同じ。待つだけなので、接続の失敗は時間内で再試行する。
 // 最後まで接続できなければ、時間切れではなくエラーにする。stopWhen が true を返したら、回答待ちのままでも返る
@@ -65,6 +67,7 @@ export async function waitRemote(conn, query, { timeoutMs, signal, retryMs = 500
   const request = authorizedFetch(conn);
   const until = Date.now() + timeoutMs;
   let since = query.since;
+  let last;
   for (;;) {
     signal?.throwIfAborted();
     // プロジェクトを待つときは、まずサーバーの時刻の cursor を受け取る（接続が切れた間の回答を落とさないように）
@@ -87,6 +90,7 @@ export async function waitRemote(conn, query, { timeoutMs, signal, retryMs = 500
         const result = await res.json();
         since = result.cursor ?? since;
         if (result.done || Date.now() >= until || stopWhen?.(result)) return result;
+        last = { result, at: Date.now() };
       } else {
         const body = await res.json().catch(() => ({}));
         failure = new Error(body.error ?? `HTTP ${res.status}`);
@@ -97,6 +101,7 @@ export async function waitRemote(conn, query, { timeoutMs, signal, retryMs = 500
       failure = new Error(`Cannot reach ${conn.base}: ${error.cause?.message ?? error.message}`);
       if (error.cause?.message === 'unexpected redirect') failure.fatal = true;
     }
+    if (failure && !failure.fatal && Date.now() >= until && last && Date.now() - last.at <= RECENT_MS) return last.result;
     // 起点の cursor を受け取る前に再試行すると、その間の回答を落とすので、初回の失敗はエラーにする
     if (failure && (failure.fatal || probe || Date.now() >= until)) {
       // プロジェクトを待っていたら、続きから待てるように返す

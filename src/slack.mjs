@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { UserError, fail } from './errors.mjs';
 import { slackText } from './notify.mjs';
-import { clip, compareChunks, messageFor, modalFor, parseValue, supplementChunks } from './slack-view.mjs';
+import { clip, compareChunks, messageFor, modalFor, parseValue, shownValues, supplementChunks } from './slack-view.mjs';
 import { translator } from './web/i18n.js';
 
 const ID = {
@@ -385,9 +385,10 @@ export function createSlack({
     if (card.kind === 'datetime') {
       if (!Number.isInteger(picks.selected_date_time)) return [];
       const picked = picks.selected_date_time * 1000;
-      // 分の単位が変わっていなければ、予想の値（秒を含む）のままとする
-      const same = Math.floor(picked / 60_000) === Math.floor(Date.parse(card.predicted[0]) / 60_000);
-      return [same ? card.predicted[0] : new Date(picked).toISOString()];
+      // 分の単位が変わっていなければ、見せていた値（秒を含む）のままとする
+      const [shown] = shownValues(card);
+      const same = Math.floor(picked / 60_000) === Math.floor(Date.parse(shown) / 60_000);
+      return [same ? shown : new Date(picked).toISOString()];
     }
     return (picks.selected_options ?? [picks.selected_option].filter(Boolean)).map((o) => o.value);
   }
@@ -412,7 +413,8 @@ export function createSlack({
         method: 'sheet',
         reasons: (values[`reasons_${decision}`]?.value?.selected_options ?? []).map((o) => o.value),
         note: values.note?.value?.value ?? '',
-        selected: picks ? selectedFrom(card, picks) : undefined,
+        // 入力欄がない場合（rank など）は、承認済みの値を予想に戻さない
+        selected: picks ? selectedFrom(card, picks) : card.verdict?.approved ? card.verdict.selected : undefined,
       }, 'slack', { actor, expected: meta.response });
       return undefined;
     } catch (error) {

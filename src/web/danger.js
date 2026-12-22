@@ -23,6 +23,12 @@ const WORDS = [
   ['sql', /(?<![\w-])DELETE\s+FROM(?![\w-])/gi],
   ['sudo', word('sudo|doas')],
   ['obscure', word('eval')],
+  // 文字コードで書いた語（$'\x72\x6d'）、語の途中の展開（r$@m）、16進からの復元
+  ['obscure', /\$'[^']{0,200}?\\[0-7xuU]/g],
+  ['obscure', /(?<=[A-Za-z])\$(?:[@*]|\{[^}\n]{0,100}\})(?=[A-Za-z])/g],
+  ['obscure', /(?<![\w-])xxd[ \t]+(?:-[a-zA-Z]+[ \t]+)*-r(?![\w-])/g],
+  // 別のコマンドの出力を、そのままシェルで実行する
+  ['obscure', /(?<!\|)\|(?!\|)&?[ \t]*(?:(?:sudo|env|exec|command|nohup)[ \t]+)*(?:[\w./]*\/)?(?:sh|bash|zsh|dash|ksh|fish)(?![\w-])/g],
 ];
 
 // 1つのコマンドの中に、すべてがそろったら印を付ける（語ごとに調べて、後戻りを避ける）
@@ -42,6 +48,7 @@ const TOGETHER = [
   ['git', ['git', 'push'], /(?<!\S)(?:-[a-zA-Z]*[fd][a-zA-Z]*(?![\w-])|--force|--delete|--mirror|--prune|\+[^\s]|:[^\s])/],
   ['git', ['git', 'branch'], /(?<!\S)(?:-[a-zA-Z]*[dDfM]|--delete|--force)/],
   ['git', ['git', 'checkout'], /(?<!\S)(?:--|\.|-f|-B|--force)(?!\S)/],
+  ['git', ['git', 'checkout'], /(?<!\S)(?:HEAD[~^\d]*|origin\/\S+)[ \t]+[^\s-]/],
   ['git', ['git', 'switch'], /(?<!\S)(?:-f|-C|--force|--discard-changes)(?!\S)/],
   ['git', ['git', 'restore'], /(?<!\S)\S/],
   ['git', ['git', 'stash'], /(?<!\S)(?:drop|clear)(?![\w-])/],
@@ -63,6 +70,9 @@ const TOGETHER = [
   ['infra', ['docker-compose', 'down'], /(?<!\S)(?:-v|--volumes)(?![\w-])/],
   ['infra', ['gcloud'], /(?<![\w-])delete(?![\w-])/],
   ['infra', ['aws'], /(?<![\w-])(?:delete-[\w-]+|terminate-[\w-]+)/],
+  ['infra', ['aws', 's3'], /(?<![\w-])rb(?![\w-])/],
+  ['delete', ['curl'], /(?<!\S)(?:-[a-zA-Z]*X[ \t=]*|--request[ \t=]+)['"]?DELETE(?![\w-])/i],
+  ['delete', ['gh', 'api'], /(?<!\S)(?:-X|--method)[ \t=]*['"]?DELETE(?![\w-])/i],
   ['infra', ['az'], /(?<![\w-])delete(?![\w-])/],
   ['delete', ['gh'], /(?<![\w-])delete(?![\w-])/],
   ['delete', ['diskutil'], /(?<![\w-])(?:erase\w*|partitionDisk|apfs\s+delete\w*)/i],

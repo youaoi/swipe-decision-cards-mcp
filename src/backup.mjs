@@ -308,7 +308,12 @@ export function lockState(system) {
 function assertStopped(t, system, { yes, forceDamaged }) {
   if (!fs.existsSync(system)) return;
   const state = lockState(system);
-  if (state === 'busy') fail('cli.restoreRunning');
+  if (state === 'busy') {
+    // 控えの中身を見るだけなら、サーバーを止めなくてよい
+    if (yes) fail('cli.restoreRunning');
+    console.error(t('cli.restoreRunning'));
+    return;
+  }
   if (state !== 'damaged') return;
   if (yes && !forceDamaged) fail('cli.restoreDamaged');
   console.error(t('cli.restoreCurrentBroken'));

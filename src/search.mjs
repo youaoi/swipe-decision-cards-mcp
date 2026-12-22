@@ -33,6 +33,10 @@ export function tokenize(text) {
   return tokens;
 }
 
+const SINGLE_CJK = new RegExp(`^[${CJK}]$`, 'u');
+// 本文は2文字ずつに分けるので、1文字の検索語は部分一致で探す
+const includes = (tokens, word) => tokens.has(word) || (SINGLE_CJK.test(word) && [...tokens].some((token) => token.includes(word)));
+
 // 承認か否認が確定しているカードだけ。対応の後で閉じたカードも含める
 const isDecided = (card) => ['answered', 'closed'].includes(card.status) && ['approve', 'reject'].includes(card.verdict?.decision);
 
@@ -84,12 +88,12 @@ export function searchCards(store, { query, project, tag, limit = DEFAULT_RESULT
   }));
   // 珍しい語ほど重くする
   const weights = words.map((word) => {
-    const found = docs.filter((doc) => doc.main.has(word) || doc.extra.has(word)).length;
+    const found = docs.filter((doc) => includes(doc.main, word) || includes(doc.extra, word)).length;
     return Math.log(1 + docs.length / (found + 0.5)) * (HIRAGANA.test(word) ? HIRAGANA_WEIGHT : 1);
   });
   const total = weights.reduce((sum, w) => sum + w, 0);
   const score = ({ main, extra }) => words.reduce((sum, word, i) => (
-    sum + weights[i] * (main.has(word) ? 1 : extra.has(word) ? SUPPLEMENT_WEIGHT : 0)), 0) / total;
+    sum + weights[i] * (includes(main, word) ? 1 : includes(extra, word) ? SUPPLEMENT_WEIGHT : 0)), 0) / total;
 
   const cards = docs.map((doc) => ({ card: doc.card, score: total ? score(doc) : 0 }))
     .filter((entry) => entry.score >= THRESHOLD)

@@ -187,6 +187,8 @@ export default {
 
   'error.internal': 'Internal error',
   'error.cardAt': ({ n, message }) => `Card ${n}: ${message}`,
+  'error.unknownField': ({ name }) => `Unknown field: ${name}`,
+  'error.fieldKind': ({ name, kind }) => `${name} is only for cards of kind ${kind}`,
   'error.cards': ({ max }) => `cards must be an array of 1 to ${max} cards`,
   'error.waitTarget': 'Specify either card or project',
   'error.waitCards': ({ max }) => `Up to ${max} cards can be waited for`,
@@ -434,6 +436,8 @@ export default {
   'cli.doctor.sendErrors': ({ count }) => `Notifications with a send error: ${count}`,
   'cli.doctor.sendErrorsFix': 'Check the destination, for example with --send-test',
   'cli.doctor.devices': ({ count }) => `Registered devices: ${count}`,
+  'cli.doctor.badSetting': ({ name, value }) => `The server does not start with this value: ${name}=${value}`,
+  'cli.doctor.badSettingFix': 'Fix the value, then start the server',
   'cli.doctor.noDevice': 'No registered device',
   'cli.doctor.noDeviceFix': 'Run "auth code" and register a device',
   'cli.doctor.listening': ({ name, address }) => `${name} answers on ${address}`,

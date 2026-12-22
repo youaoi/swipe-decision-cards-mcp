@@ -187,6 +187,8 @@ export default {
 
   'error.internal': '내부 오류가 발생했습니다',
   'error.cardAt': ({ n, message }) => `${n}번째 카드: ${message}`,
+  'error.unknownField': ({ name }) => `알 수 없는 항목입니다: ${name}`,
+  'error.fieldKind': ({ name, kind }) => `${name} 항목은 kind 가 ${kind} 인 카드에서만 쓸 수 있습니다`,
   'error.cards': ({ max }) => `cards는 1~${max}개의 카드 배열이어야 합니다`,
   'error.waitTarget': 'card와 project 중 하나만 지정하세요',
   'error.waitCards': ({ max }) => `기다릴 수 있는 카드는 ${max}장까지입니다`,
@@ -434,6 +436,8 @@ export default {
   'cli.doctor.sendErrors': ({ count }) => `전송에 실패한 알림: ${count}건`,
   'cli.doctor.sendErrorsFix': '--send-test 등으로 알림 대상을 확인하세요',
   'cli.doctor.devices': ({ count }) => `등록 기기: ${count}대`,
+  'cli.doctor.badSetting': ({ name, value }) => `이 값으로는 서버가 시작되지 않습니다: ${name}=${value}`,
+  'cli.doctor.badSettingFix': '값을 고친 뒤 서버를 시작하세요',
   'cli.doctor.noDevice': '등록한 기기가 없습니다',
   'cli.doctor.noDeviceFix': '"auth code" 를 실행해 기기를 등록하세요',
   'cli.doctor.listening': ({ name, address }) => `${name} 이(가) ${address} 에서 응답합니다`,
