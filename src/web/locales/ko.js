@@ -234,6 +234,8 @@ export default {
   'compare.recommended': '예상',
   'compare.modeSync': '나란히 확대',
   'compare.modeWipe': '전후 슬라이더',
+  'compare.left': '왼쪽 이미지',
+  'compare.right': '오른쪽 이미지',
   'compare.zoomLevel': '배율',
   'compare.panHint': '드래그하면 양쪽 이미지가 함께 이동합니다',
   'compare.tabCriteria': '비교 기준',

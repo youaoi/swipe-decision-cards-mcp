@@ -503,6 +503,8 @@ main.login > :last-child { margin-bottom: auto; }
 .zoom-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .zoom-head strong { font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .zoom-base-switch { display: flex; flex-wrap: wrap; gap: 6px; }
+.zoom-slots { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.zoom-select { min-width: 0; width: 100%; padding: 5px 8px; border: 1px solid var(--border); border-radius: 99px; background: var(--sunken); color: var(--text); font: inherit; font-size: 13px; font-weight: 700; }
 .chip-btn { padding: 4px 10px; border-radius: 99px; background: var(--sunken); color: var(--text2); font-size: 11px; font-weight: 700; }
 .chip-btn[aria-pressed='true'] { background: var(--accent); color: var(--on-accent); }
 .zoom-stage { flex: 1; min-height: 0; display: flex; flex-direction: column; }
@@ -511,7 +513,6 @@ main.login > :last-child { margin-bottom: auto; }
 .zoom-pane { position: relative; min-height: 0; overflow: hidden; border-radius: 10px; border: 1px solid var(--border); background: var(--sunken); touch-action: none; cursor: grab; display: grid; place-items: center; }
 .zoom-pane:active { cursor: grabbing; }
 .zoom-pane img { width: 100%; height: 100%; object-fit: contain; transform-origin: center; pointer-events: none; will-change: transform; }
-.zoom-pane-label { position: absolute; left: 6px; bottom: 6px; padding: 2px 8px; border-radius: 99px; background: rgb(17 20 24 / .82); color: #fff; font-size: 11px; font-weight: 700; max-width: calc(100% - 12px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .zoom-controls { display: flex; flex-direction: column; gap: 4px; }
 .zoom-slider-row { display: flex; align-items: center; gap: 8px; font-size: 12px; }
 .zoom-slider { flex: 1; accent-color: var(--other); }
@@ -522,11 +523,13 @@ main.login > :last-child { margin-bottom: auto; }
 .wipe-overlay { position: absolute; inset: 0; clip-path: inset(0 calc(100% - var(--pos, 50%)) 0 0); pointer-events: none; }
 .wipe-handle { position: absolute; top: 0; bottom: 0; left: var(--pos, 50%); width: 2px; background: #fff; box-shadow: 0 0 6px rgb(0 0 0 / .45); transform: translateX(-50%); pointer-events: none; z-index: 2; }
 .wipe-handle span { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 32px; height: 32px; border-radius: 50%; background: var(--surface); color: var(--text); border: 2px solid #fff; box-shadow: 0 2px 8px rgb(0 0 0 / .35); display: grid; place-items: center; font-size: 13px; font-weight: 800; }
-.wipe-label { position: absolute; top: 8px; padding: 2px 8px; border-radius: 99px; background: rgb(17 20 24 / .82); color: #fff; font-size: 11px; font-weight: 700; pointer-events: none; max-width: 44%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.wipe-label.left { left: 8px; }
-.wipe-label.right { right: 8px; }
 .wipe-range { width: 100%; accent-color: var(--other); }
-.zoom-foot { display: flex; justify-content: flex-end; gap: 8px; }
+.zoom-foot { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 8px; }
+.zoom-foot-side { display: flex; min-width: 0; }
+.zoom-foot-side.left { justify-content: flex-start; }
+.zoom-foot-side.right { justify-content: flex-end; }
+.zoom-foot .pick[hidden] { display: none; }
+.zoom-foot .pick { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* ---- 回答済み・保留・差し戻し・終了の視覚表示 ---- */
 [data-verdict='approve'] { --verdict: var(--yes); }

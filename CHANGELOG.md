@@ -4,6 +4,8 @@
 
 - Cards can be posted to Slack and answered there (including comparison cards with `kind: "compare"`, blind mode hiding, and thread details). Each project has its own channel and approvers, with three roles: administrators, high-risk approvers and approvers. The server connects with Socket Mode, so nothing is exposed to the internet, and no dependency was added. High-risk cards can be approved from Slack only with `--allow-high-risk-slack`. See [docs/slack.md](docs/slack.md).
 - `verdict.by` of `get_card` shows who answered from Slack.
+- Cards that are already answered (or on hold, returned, or closed) open in a read-only view with a banner colored by the verdict (approve green, reject red, returned blue, hold orange, closed gray). "Change answer" opens the form. The list shows the same colored label on each row.
+- The zoom view of comparison cards (side-by-side zoom and wipe) now keeps the two labels at fixed positions (left and right). Each label is a dropdown that switches the image, the close button is centered, and a select button sits on each side so either image can be chosen directly.
 
 ## 0.11.1
 

@@ -1599,15 +1599,20 @@ function focusCrop(url, box, label, badgeText, onclick) {
 
 function openZoomModal(card, opt, sheet, onSelect) {
   closeZoomModal();
-  const imgRefs = (card.references ?? []).filter((r) => attachmentOf(card, r.attachment_id)?.kind === 'image');
-  const otherImgOpt = card.options.find((o) => o.value !== opt.value && attachmentOf(card, o.attachment_id)?.kind === 'image');
-  const bases = imgRefs.length
-    ? imgRefs.map((r) => ({ label: r.label, url: attachmentUrl(card, r.attachment_id) }))
-    : (otherImgOpt ? [{ label: `${otherImgOpt.badge} ${otherImgOpt.label}`, url: attachmentUrl(card, otherImgOpt.attachment_id) }] : []);
-  const targetUrl = attachmentUrl(card, opt.attachment_id);
-  if (!targetUrl) return;
-
-  let baseIdx = 0;
+  const isImage = (id) => attachmentOf(card, id)?.kind === 'image';
+  // 左右に出せる画像：画像のある候補と、画像の参照（基準）。左右とも、ラベルのドロップダウンで切り替える
+  const sources = [
+    ...card.options.filter((o) => isImage(o.attachment_id))
+      .map((o) => ({ label: `${o.badge} ${o.label}`.trim(), url: attachmentUrl(card, o.attachment_id), value: o.value, badge: o.badge })),
+    ...(card.references ?? []).filter((r) => isImage(r.attachment_id))
+      .map((r) => ({ label: r.label, url: attachmentUrl(card, r.attachment_id) })),
+  ];
+  let leftIdx = sources.findIndex((src) => src.value === opt.value);
+  if (leftIdx < 0 || !sources[leftIdx].url) return;
+  // 右の初期値は、基準の参照があればその先頭、なければ別の候補
+  let rightIdx = sources.findIndex((src) => src.value === undefined);
+  if (rightIdx < 0) rightIdx = sources.findIndex((src, i) => i !== leftIdx);
+  const paired = rightIdx >= 0;
   let mode = 'sync';
   let zoom = 1.6;
   let panX = 0;
@@ -1635,13 +1640,14 @@ function openZoomModal(card, opt, sheet, onSelect) {
   };
 
   const renderStage = () => {
-    const base = bases[baseIdx];
+    const left = sources[leftIdx];
+    const right = paired ? sources[rightIdx] : null;
     const items = [];
-    if (mode === 'wipe' && base) {
+    if (mode === 'wipe' && right) {
       const wipeStage = h('div', { class: 'wipe-stage' });
       wipeStage.style.setProperty('--pos', `${wipePos}%`);
-      const baseImg = h('img', { class: 'wipe-img base', src: base.url, alt: base.label, draggable: 'false' });
-      const targetImg = h('img', { class: 'wipe-img target', src: targetUrl, alt: opt.label, draggable: 'false' });
+      const baseImg = h('img', { class: 'wipe-img base', src: right.url, alt: right.label, draggable: 'false' });
+      const targetImg = h('img', { class: 'wipe-img target', src: left.url, alt: left.label, draggable: 'false' });
       const handle = h('div', { class: 'wipe-handle', 'aria-hidden': 'true' }, h('span', {}, '⇄'));
       const range = h('input', {
         type: 'range', class: 'wipe-range', min: '0', max: '100', value: String(wipePos),
@@ -1671,8 +1677,6 @@ function openZoomModal(card, opt, sheet, onSelect) {
         baseImg,
         h('div', { class: 'wipe-overlay' }, targetImg),
         handle,
-        h('span', { class: 'wipe-label left' }, `${opt.badge} ${opt.label}`),
-        h('span', { class: 'wipe-label right' }, base.label),
       );
       stage.replaceChildren(wipeStage);
       controls.replaceChildren(range);
@@ -1705,12 +1709,12 @@ function openZoomModal(card, opt, sheet, onSelect) {
       });
       pane.addEventListener('pointerup', () => { dragging = false; });
       pane.addEventListener('pointercancel', () => { dragging = false; });
-      pane.append(img, h('span', { class: 'zoom-pane-label' }, caption));
+      pane.append(img);
       return pane;
     };
-    if (base) items.push(makePane(base.url, base.label));
-    items.push(makePane(targetUrl, `${opt.badge} ${opt.label}`));
-    stage.replaceChildren(h('div', { class: `zoom-grid${base ? '' : ' single'}` }, items));
+    items.push(makePane(left.url, left.label));
+    if (right) items.push(makePane(right.url, right.label));
+    stage.replaceChildren(h('div', { class: `zoom-grid${right ? '' : ' single'}` }, items));
     const zoomInput = h('input', {
       type: 'range', class: 'zoom-slider', min: '1', max: '3', step: '0.1', value: String(zoom),
       'aria-label': t('compare.zoomLevel'),
@@ -1730,7 +1734,7 @@ function openZoomModal(card, opt, sheet, onSelect) {
     syncTransforms();
   };
 
-  const modeTabs = bases.length > 0 && h('div', { class: 'compare-tabs zoom-mode-tabs', role: 'tablist' },
+  const modeTabs = paired && h('div', { class: 'compare-tabs zoom-mode-tabs', role: 'tablist' },
     [['sync', t('compare.modeSync')], ['wipe', t('compare.modeWipe')]].map(([key, label]) => {
       const btn = h('button', {
         role: 'tab',
@@ -1744,39 +1748,59 @@ function openZoomModal(card, opt, sheet, onSelect) {
       return btn;
     }));
 
-  const baseSwitch = bases.length > 1 && h('div', { class: 'zoom-base-switch' },
-    bases.map((b, i) => {
-      const btn = h('button', {
-        class: 'chip-btn',
-        'aria-pressed': String(i === baseIdx),
-        onclick: () => {
-          baseIdx = i;
-          for (const el of baseSwitch.children) el.setAttribute('aria-pressed', String(el === btn));
-          renderStage();
-        },
-      }, b.label);
-      return btn;
-    }));
+  // 左右のラベル。どちらのモードでも同じ位置に置き、ドロップダウンで画像を切り替える
+  const slot = (side) => {
+    const el = h('select', {
+      class: `zoom-select ${side}`, 'data-key': `zoom-${side}`, 'aria-label': t(`compare.${side}`),
+      onchange: (e) => {
+        if (side === 'left') leftIdx = Number(e.target.value);
+        else rightIdx = Number(e.target.value);
+        renderStage();
+        updatePick();
+      },
+    }, sources.map((src, i) => h('option', { value: String(i) }, src.label)));
+    el.value = String(side === 'left' ? leftIdx : rightIdx);
+    return el;
+  };
+  const slots = paired && h('div', { class: 'zoom-slots' }, slot('left'), slot('right'));
 
-  const modal = h('div', { class: 'zoom-modal', role: 'dialog', 'aria-modal': 'true', tabindex: '-1', 'aria-label': `${opt.badge} ${opt.label}` },
+  // 選ぶボタンは、左右それぞれの画像の側に置く。参照（基準）は選べない
+  const canPick = card.status !== 'closed' && sheet.editing;
+  const pickButton = (side) => h('button', {
+    class: `button primary pick ${side}`, 'data-key': `pick-${side}`,
+    onclick: () => {
+      const src = sources[side === 'left' ? leftIdx : rightIdx];
+      if (src?.value === undefined) return;
+      onSelect(src.value);
+      close();
+    },
+  });
+  const pickLeft = canPick && pickButton('left');
+  const pickRight = canPick && paired && pickButton('right');
+  function updatePick() {
+    for (const [btn, idx] of [[pickLeft, leftIdx], [pickRight, rightIdx]]) {
+      if (!btn) continue;
+      const src = sources[idx];
+      btn.hidden = src?.value === undefined;
+      btn.textContent = t('compare.pickOption', { label: src?.badge || src?.label || '' });
+    }
+  }
+
+  const modal = h('div', { class: 'zoom-modal', role: 'dialog', 'aria-modal': 'true', tabindex: '-1', 'aria-label': t('compare.zoom') },
     h('div', { class: 'zoom-head' },
-      h('strong', {}, `${opt.badge} · ${opt.label}`),
+      h('strong', {}, t('compare.zoom')),
       h('button', { class: 'close', 'aria-label': t('close'), onclick: close }, icon('cross'))),
     modeTabs,
-    baseSwitch,
+    slots,
     stage,
     controls,
     h('div', { class: 'zoom-foot' },
+      h('div', { class: 'zoom-foot-side left' }, pickLeft),
       h('button', { class: 'button', onclick: close }, t('close')),
-      card.status !== 'closed' && sheet.editing && h('button', {
-        class: 'button primary',
-        onclick: () => {
-          onSelect(opt.value);
-          close();
-        },
-      }, t('compare.pickOption', { label: opt.badge || opt.label }))));
+      h('div', { class: 'zoom-foot-side right' }, pickRight)));
 
   renderStage();
+  updatePick();
   $('sheet').append(backdrop, modal);
   modal.focus();
 }

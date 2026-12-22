@@ -234,6 +234,8 @@ export default {
   'compare.recommended': '预测',
   'compare.modeSync': '并排缩放',
   'compare.modeWipe': '滑动对比',
+  'compare.left': '左侧图片',
+  'compare.right': '右侧图片',
   'compare.zoomLevel': '倍率',
   'compare.panHint': '拖动可同时移动两侧图片',
   'compare.tabCriteria': '对比维度',

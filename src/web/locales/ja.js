@@ -236,6 +236,8 @@ export default {
   'compare.recommended': '予想',
   'compare.modeSync': '並列ズーム',
   'compare.modeWipe': 'ワイプ比較',
+  'compare.left': '左の画像',
+  'compare.right': '右の画像',
   'compare.zoomLevel': '倍率',
   'compare.panHint': 'ドラッグすると両方を同時に動かせます',
   'compare.tabCriteria': '比較軸',

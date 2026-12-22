@@ -234,6 +234,8 @@ export default {
   'compare.recommended': 'Predicted',
   'compare.modeSync': 'Side by side',
   'compare.modeWipe': 'Before / After slider',
+  'compare.left': 'Left image',
+  'compare.right': 'Right image',
   'compare.zoomLevel': 'Zoom',
   'compare.panHint': 'Drag to pan both images together',
   'compare.tabCriteria': 'Criteria',
