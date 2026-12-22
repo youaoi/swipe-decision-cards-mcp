@@ -4,6 +4,7 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { renderANSI } from 'uqr';
 import { defaults, startApp, startLanguage } from '../src/app.mjs';
+import { GATE_EXIT, runAsk, runGate } from '../src/ask.mjs';
 import { createAuth } from '../src/auth.mjs';
 import { runBackup, runRestore } from '../src/backup.mjs';
 import { runDoctor } from '../src/doctor.mjs';
@@ -36,6 +37,20 @@ const HELP = `Usage: swipe-decision-cards-mcp --api-key-file <path> [options]
                               http://127.0.0.1:${defaults.mcpPort}. wait reads the data directory unless --url or CARDS_URL is set
       --api-key-file <path>   API key file (CARDS_API_KEY_FILE)
       --data-dir <path>       wait only: read this data directory (CARDS_DATA_DIR)
+       swipe-decision-cards-mcp ask --project <name> --title <text> --question <text> --yes <label> --no <label>
+                                    [--yes-reason <text>] [--supplement <text>]
+                                    [--option <value=label> ... --predicted <value> ... [--multi]]
+                                    [--risk high] [--urgency urgent|normal|low] [--tag <tag>] [--asker <name>]
+                                    [--timeout <minutes>]
+           Create a card and wait for the answer, printed as one line of JSON. Exit 0 approved without conditions,
+           3 rejected, 4 approved with conditions, 5 on hold or returned, 6 closed or changed, 2 time limit
+           (default 30 minutes; the card stays), 1 error. ask must be the first argument
+       swipe-decision-cards-mcp gate --project <name> [--title <text>] [--supplement <text>]
+                                     [--urgency urgent|normal] [--timeout <minutes>] -- <command> [args...]
+           Run the command only after the user approves it on a high-risk card. It runs without a shell. The exit
+           code is that of the command; 124 time limit, 125 not approved or gate error, 126 cannot run,
+           127 not found. Not a sandbox: it cannot stop an agent that runs the command without gate
+    ask and gate also connect with --url and --api-key-file.
        swipe-decision-cards-mcp backup [--data-dir <path>] [--out <dir>]
            Copy the cards, attachments and settings to a new folder. The server can keep running
        swipe-decision-cards-mcp restore <backup-dir> [--data-dir <path>] [--yes] [--keep-sessions] [--force-damaged]
@@ -64,6 +79,10 @@ const HELP = `Usage: swipe-decision-cards-mcp --api-key-file <path> [options]
                            CARDS_SLACK_BOT_TOKEN and CARDS_SLACK_APP_TOKEN. See docs/slack.md
   --allow-high-risk-slack  Risky: allow approving high-risk cards from Slack, without a passkey
                            (CARDS_ALLOW_HIGH_RISK_SLACK=1)
+  --answer-webhook-url <url>
+                           POST a signed event when an answer is final, https or http on this computer; prefer the
+                           variable (CARDS_ANSWER_WEBHOOK_URL). Also needs CARDS_ANSWER_WEBHOOK_SECRET
+                           (whsec_ and the base64 of 24 to 64 bytes)
   --wait-command           Return wait_command from create_card, a command the agent runs in the background to be
                            woken when the card is answered (CARDS_WAIT_COMMAND=1)
   --wait-command-format <path|npx|name>
@@ -76,16 +95,22 @@ const HELP = `Usage: swipe-decision-cards-mcp --api-key-file <path> [options]
 
 Both listeners bind to 127.0.0.1.`;
 
+const argv = process.argv.slice(2);
+// gate は、実行しないときは必ず 0 以外で終わる。使い方の誤りも 125 にする
+const gating = argv.slice(0, argv.indexOf('--') >>> 0).includes('gate');
+
 function exitWithUsage(message) {
   console.error(`${message}\n\n${HELP}`);
-  process.exit(1);
+  process.exit(gating ? GATE_EXIT.notRun : 1);
 }
 
 let values;
 let positionals;
+let tokens;
 try {
-  ({ values, positionals } = parseArgs({
+  ({ values, positionals, tokens } = parseArgs({
     allowPositionals: true,
+    tokens: true,
     options: {
       auth: { type: 'string' },
       'mcp-port': { type: 'string' },
@@ -101,7 +126,21 @@ try {
       'slack-config': { type: 'string' },
       'wait-command': { type: 'boolean' },
       out: { type: 'string' },
-      yes: { type: 'boolean' },
+      // ask では Yes のラベル、restore では確認
+      yes: { type: argv[0] === 'ask' ? 'string' : 'boolean' },
+      no: { type: 'string' },
+      title: { type: 'string' },
+      question: { type: 'string' },
+      supplement: { type: 'string' },
+      'yes-reason': { type: 'string' },
+      option: { type: 'string', multiple: true },
+      predicted: { type: 'string', multiple: true },
+      multi: { type: 'boolean' },
+      risk: { type: 'string' },
+      urgency: { type: 'string' },
+      tag: { type: 'string' },
+      asker: { type: 'string' },
+      'answer-webhook-url': { type: 'string' },
       'keep-sessions': { type: 'boolean' },
       'force-damaged': { type: 'boolean' },
       'send-test': { type: 'boolean' },
@@ -131,7 +170,15 @@ try {
 
 if (values.help) {
   console.log(HELP);
-  process.exit(0);
+  process.exit(gating ? GATE_EXIT.notRun : 0);
+}
+
+// gate で実行するコマンドは、-- より後ろをそのまま使う
+let gateCommand;
+const terminator = tokens.find((token) => token.kind === 'option-terminator');
+if (positionals[0] === 'gate' && terminator) {
+  gateCommand = argv.slice(terminator.index + 1);
+  positionals = tokens.filter((token) => token.kind === 'positional' && token.index < terminator.index).map((token) => token.value);
 }
 
 const env = process.env;
@@ -248,6 +295,27 @@ async function runCreate() {
   }
 }
 
+const apiOptions = () => ({
+  url: values.url ?? (env.CARDS_URL || undefined),
+  apiKeyFile: values['api-key-file'] ?? env.CARDS_API_KEY_FILE,
+  timeoutMs: waitMinutes() * 60_000,
+});
+
+async function ask() {
+  if (argv[0] !== 'ask') exitWithUsage('ask must be the first argument');
+  const missing = ['project', 'title', 'question', 'yes', 'no'].find((key) => !values[key]);
+  if (missing) exitWithUsage(`ask needs --${missing}`);
+  if (!values.option && (values.predicted || values.multi)) exitWithUsage('--predicted and --multi need --option');
+  await runAsk(values, apiOptions());
+}
+
+async function gate() {
+  if (!values.project) exitWithUsage('gate needs --project <name>');
+  if (!gateCommand?.length) exitWithUsage('gate needs -- <command>');
+  if (values.urgency !== undefined && !['urgent', 'normal'].includes(values.urgency)) exitWithUsage('--urgency must be urgent or normal');
+  await runGate(values, gateCommand, apiOptions());
+}
+
 // コマンドごとの処理。args は名前の後ろに取る引数の数、options はそのコマンドだけで使える指定。
 // ほかのコマンドの options は拒否する
 const COMMANDS = {
@@ -255,6 +323,12 @@ const COMMANDS = {
   'auth reset': { options: [], run: () => runAuth('reset') },
   wait: { options: ['card', 'mode', 'project', 'since', 'timeout', 'url'], run: runWait },
   create: { options: ['file', 'wait', 'mode', 'timeout', 'url'], run: runCreate },
+  ask: {
+    options: ['project', 'title', 'question', 'yes', 'no', 'yes-reason', 'supplement', 'option', 'predicted', 'multi',
+      'risk', 'urgency', 'tag', 'asker', 'timeout', 'url'],
+    run: ask,
+  },
+  gate: { options: ['project', 'title', 'supplement', 'urgency', 'timeout', 'url'], run: gate },
   backup: { options: ['out'], run: () => runBackup(values) },
   restore: { options: ['yes', 'keep-sessions', 'force-damaged'], args: 1, run: ([dir]) => runRestore(values, dir) },
   doctor: { options: ['send-test', 'check-latest'], run: () => runDoctor(values) },
@@ -310,6 +384,11 @@ const app = await startApp({
     configPath: values['slack-config'] ?? env.CARDS_SLACK_CONFIG,
   },
   allowHighRiskSlack: values['allow-high-risk-slack'] ?? env.CARDS_ALLOW_HIGH_RISK_SLACK === '1',
+  // 秘密は、プロセス一覧に出ないように、環境変数だけで受け取る
+  answerWebhook: {
+    url: values['answer-webhook-url'] ?? env.CARDS_ANSWER_WEBHOOK_URL,
+    secret: env.CARDS_ANSWER_WEBHOOK_SECRET,
+  },
   waitCommand: values['wait-command'] ?? env.CARDS_WAIT_COMMAND === '1',
   waitCommandFormat,
   ...(undo === undefined ? {} : { undoSeconds: Number(undo) }),

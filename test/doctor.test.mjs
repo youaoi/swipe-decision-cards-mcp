@@ -60,5 +60,5 @@ test('doctor は、停止中・鍵なし・壊れたデータで 2', async (t) =
 test('ほかのコマンドの指定は拒否する', async () => {
   const result = await cli(['doctor', '--yes']);
   assert.equal(result.status, 1);
-  assert.match(result.out, /--yes is only for restore/);
+  assert.match(result.out, /--yes is only for ask and restore/);
 });

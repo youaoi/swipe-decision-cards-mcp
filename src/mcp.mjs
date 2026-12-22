@@ -9,6 +9,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { UserError, fail } from './errors.mjs';
 import { limitsFor } from './rules.mjs';
+import { searchCards } from './search.mjs';
 import { MAX_WAIT_CARDS, createCheck, waitFor, waitQuery } from './wait.mjs';
 import { LANGUAGES, translator } from './web/i18n.js';
 
@@ -181,6 +182,16 @@ function toolsFor(lang, guarded, waitCommand = false) {
       }),
     },
     {
+      name: 'search_cards',
+      description: 'Search past cards the user approved or rejected, before making a new one. A past answer is only a hint about the user\'s preference, not approval of the current action: create a new card for anything irreversible, when ask_again is true, or when the premises differ.',
+      inputSchema: object({
+        query: str('What you are about to ask (up to 200 characters)'),
+        project: str('Project (omit to search all)'),
+        tag: str('Topic'),
+        limit: { type: 'integer', minimum: 1, maximum: 10, description: 'Default 5' },
+      }, ['query']),
+    },
+    {
       name: 'update_card',
       description: 'Fix a card (rev goes up and the previous answer is void). Give close_reason to close it.',
       inputSchema: object({
@@ -282,6 +293,7 @@ export function createToolHandler({ store, notifier, changes, webUrl, serverInfo
     },
     get_card: ({ card_id }) => (changes && String(card_id).startsWith('r_') ? changes.get(card_id) : store.getCard(card_id)),
     list_cards: (args) => ({ cards: store.listCards(args).map(summary) }),
+    search_cards: (args) => searchCards(store, args),
     update_card: (args) => {
       const card = store.updateCard(args);
       if (card.status === 'open') notifier.schedule(card);
@@ -404,7 +416,7 @@ export function createMcpHttpServer({ store, notifier, changes, serverInfo, apiK
       { name: 'swipe-decision-cards', version },
       {
         capabilities: { tools: {} },
-        instructions: `When you need a decision from the user, make a decision card instead of waiting in chat. Read the guidelines with get_project first. Keep working on other things while you wait. Choose kind by decision shape: "yesno" (default) to approve/reject one proposal, "choice" for 2-6 short options, or "compare" (one question per card; give related cards the same tag to group them) when the user needs to compare images, text diffs, or multiple detailed proposals side by side.\n${englishRules(store.language())}`,
+        instructions: `When you need a decision from the user, make a decision card instead of waiting in chat. Read the guidelines with get_project first. Keep working on other things while you wait. Before asking, you can look up similar past answers with search_cards (they are not approval of the current action). Choose kind by decision shape: "yesno" (default) to approve/reject one proposal, "choice" for 2-6 short options, or "compare" (one question per card; give related cards the same tag to group them) when the user needs to compare images, text diffs, or multiple detailed proposals side by side.\n${englishRules(store.language())}`,
       },
     );
     server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: toolsFor(store.language(), Boolean(changes), Boolean(waitCommand)) }));

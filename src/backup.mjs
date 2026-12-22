@@ -343,7 +343,7 @@ function cleanUp(staging, { keepSessions }) {
         if (hasTable(db, table)) db.exec(`DELETE FROM ${table}`);
       }
     }
-    for (const table of ['outbox', 'notices']) {
+    for (const table of ['outbox', 'notices', 'answer_events']) {
       if (hasTable(db, table)) db.prepare(`UPDATE ${table} SET sent_at = ? WHERE sent_at IS NULL`).run(Date.now());
     }
     if (hasTable(db, 'slack_posts')) {

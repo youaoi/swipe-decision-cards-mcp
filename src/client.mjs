@@ -3,7 +3,7 @@ import { readKeys } from './mcp.mjs';
 
 // CLI から動作中のサーバーを呼ぶ。カードの作成は、通知と Slack への投稿が行われるように、必ずサーバー経由にする
 
-const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]']);
+export const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]']);
 
 // 鍵を平文で外へ送らないように、https か、このコンピューター宛ての http だけを受ける。鍵は引数で受け取らない
 export function connect({ url = 'http://127.0.0.1:8792', apiKeyFile }) {
@@ -60,8 +60,8 @@ const isRetryable = (status) => status === 429 || status >= 500;
 const HOLD_SECONDS = 25;
 
 // GET /wait を繰り返して待つ。戻り値は checkWait と同じ。待つだけなので、接続の失敗は時間内で再試行する。
-// 最後まで接続できなければ、時間切れではなくエラーにする
-export async function waitRemote(conn, query, { timeoutMs, signal, retryMs = 5000 }) {
+// 最後まで接続できなければ、時間切れではなくエラーにする。stopWhen が true を返したら、回答待ちのままでも返る
+export async function waitRemote(conn, query, { timeoutMs, signal, retryMs = 5000, stopWhen }) {
   const request = authorizedFetch(conn);
   const until = Date.now() + timeoutMs;
   let since = query.since;
@@ -86,7 +86,7 @@ export async function waitRemote(conn, query, { timeoutMs, signal, retryMs = 500
       if (res.ok) {
         const result = await res.json();
         since = result.cursor ?? since;
-        if (result.done || Date.now() >= until) return result;
+        if (result.done || Date.now() >= until || stopWhen?.(result)) return result;
       } else {
         const body = await res.json().catch(() => ({}));
         failure = new Error(body.error ?? `HTTP ${res.status}`);

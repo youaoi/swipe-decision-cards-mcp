@@ -11,6 +11,7 @@ import { createPush } from './push.mjs';
 import { interruptedRestore } from './restore-marker.mjs';
 import { createSlack, readSlackConfig } from './slack.mjs';
 import { createStore } from './store.mjs';
+import { checkWebhook, createAnswerWebhook } from './webhook.mjs';
 import { WAIT_COMMAND_FORMATS, waitCommandFor } from './wait.mjs';
 import { matchLanguage } from './web/i18n.js';
 import { createWebHttpServer } from './web.mjs';
@@ -106,6 +107,7 @@ export async function startApp(options) {
   // strict では、重要カードは毎回パスキーで承認するので、スワイプ承認は使えない
   const allowHighRiskSwipe = Boolean(config.allowHighRiskSwipe) && !strict;
   const slackConfig = readSlackConfig(config.slack ?? {});
+  const webhookConfig = checkWebhook(config.answerWebhook);
   // Web を誰でも開ける状態では、Slack で承認者を絞っても意味がない
   if (slackConfig && config.auth === 'off') throw new Error('Not starting: Slack needs --auth on or strict');
   // Slack にはパスキーの確認がないので、strict では重要カードを承認できない
@@ -120,6 +122,7 @@ export async function startApp(options) {
   const changes = auth ? createChanges({ store }) : null;
   const push = createPush({ store });
   const notifier = createNotifier({ store, ntfyUrl: config.ntfyUrl, webUrl, push });
+  const webhook = webhookConfig ? createAnswerWebhook({ store, ...webhookConfig }) : null;
   const slack = slackConfig
     ? createSlack({ store, config: slackConfig, webUrl, allowHighRisk: allowHighRiskSlack, ...config.slackIo }) // slackIo はテスト用
     : null;
@@ -130,6 +133,7 @@ export async function startApp(options) {
     auth: config.auth,
     get push_public_key() { return push.publicKey; },
     ...(waitFormat ? { wait_command_available: true } : {}),
+    ...(webhook ? { answer_webhook_configured: true } : {}),
     ...(slack ? { slack_configured: true, high_risk_slack_available: allowHighRiskSlack } : {}),
   };
   const mcp = createMcpHttpServer({
@@ -149,6 +153,7 @@ export async function startApp(options) {
     web6 = await listenLoopback6(web, webPort);
   } catch (error) {
     for (const server of [mcp, web]) server.close();
+    await webhook?.close();
     store.close();
     throw error;
   }
@@ -161,11 +166,14 @@ export async function startApp(options) {
       console.error(`[swipe-decision-cards] cleanup failed: ${error.message}`);
     }
     void notifier.flush();
+    void webhook?.flush();
     void slack?.tick();
   }, 60_000);
   timer.unref();
   // Slack につながらなくても、サーバーは起動する（接続はやり直し続ける）
   slack?.start();
+  // 前回の起動で送れなかった分
+  void webhook?.flush();
 
   return {
     store,
@@ -175,6 +183,7 @@ export async function startApp(options) {
     async close() {
       clearInterval(timer);
       await slack?.stop();
+      await webhook?.close();
       for (const server of [mcp, web]) server.closeAllConnections();
       for (const server of [mcp, web, web6]) {
         if (server) await new Promise((resolve) => server.close(resolve));
