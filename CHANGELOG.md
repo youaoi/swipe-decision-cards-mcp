@@ -6,6 +6,14 @@
 - New command `backup [--out <dir>]` copies the cards, attachments and settings into a folder with a manifest and SHA-256 checksums while the server keeps running. `restore <dir> [--yes]` verifies the backup, refuses while the data is in use, moves the current data aside instead of deleting it, clears logins (`--keep-sessions` keeps them) and unsent notifications (including Slack posts). It only restores into a new, empty or data directory, needs `--force-damaged` when the current database cannot be checked, and leaves a marker so that the server does not start after an interrupted restore. Without `--yes` it only shows what would be restored (exit 2). Backups contain push keys and registered devices; the API key file and the Slack config are not included.
 - New command `doctor` checks the settings, the API key file, the databases, the listeners and the running version without changing anything, and prints `[OK|WARN|NG]` with how to fix it (exit 2 on `NG`). No secret is printed. `--send-test` sends a test notification and `--check-latest` asks npm for the latest version.
 - New command `upgrade --restart-cmd <cmd> [--update-cmd <cmd>]` takes a backup, runs the update and restart commands, then waits until the server answers with the new version (exit 1 nothing changed, 2 update failed, 3 restart or check failed). It refuses when the running server does not use the given data directory. Nothing is rolled back automatically.
+- `wait` can wait for several cards (`--card` repeated, up to 20, `--mode all|any`) or for the next answer in a project (`--project`, `--since <cursor>`). With one card, the output and exit codes are unchanged.
+- `wait --url` (`CARDS_URL`) waits over HTTP with an API key, through the new `GET /wait` on the MCP port, so agents on another computer or in a container can wait.
+- `wait` opens the data read-only and no longer migrates it. With data in an older format it asks to start the server once.
+- New MCP tool `create_cards` and command `create [--file] [--wait]`: create 1 to 20 cards at once (all or none), and optionally wait for the answers.
+- New startup option `--wait-command-format path|npx|name` (`CARDS_WAIT_COMMAND_FORMAT`), so `wait_command` does not have to contain local paths.
+- New startup option `--undo-seconds 0-60` (`CARDS_UNDO_SECONDS`, default 5). Shorter values leave less time to notice a wrong answer; with 0 it cannot be undone (the web screen still offers to add a reason to a rejection).
+- At startup, cards missing from the card index (left by an interrupted creation) are added back to it.
+- Commands no longer cut off large output written to a pipe.
 
 ## 0.12.0
 

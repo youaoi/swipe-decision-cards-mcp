@@ -11,7 +11,7 @@ import { createPush } from './push.mjs';
 import { interruptedRestore } from './restore-marker.mjs';
 import { createSlack, readSlackConfig } from './slack.mjs';
 import { createStore } from './store.mjs';
-import { waitCommandFor } from './wait.mjs';
+import { WAIT_COMMAND_FORMATS, waitCommandFor } from './wait.mjs';
 import { matchLanguage } from './web/i18n.js';
 import { createWebHttpServer } from './web.mjs';
 
@@ -94,6 +94,14 @@ export async function startApp(options) {
   checkNtfyUrl(config.ntfyUrl);
   const webUrl = config.webUrl?.replace(/\/+$/, '');
   checkAuth(config.auth, webUrl);
+  if (!Number.isInteger(config.undoSeconds) || config.undoSeconds < 0 || config.undoSeconds > 60) {
+    throw new Error('Not starting: undo seconds must be an integer from 0 to 60');
+  }
+  // 形を指定すれば wait_command も有効にする
+  const waitFormat = config.waitCommandFormat || (config.waitCommand ? 'path' : null);
+  if (waitFormat && !WAIT_COMMAND_FORMATS.includes(waitFormat)) {
+    throw new Error(`Unsupported wait command format: ${waitFormat} (use ${WAIT_COMMAND_FORMATS.join(', ')})`);
+  }
   const strict = config.auth === 'strict';
   // strict では、重要カードは毎回パスキーで承認するので、スワイプ承認は使えない
   const allowHighRiskSwipe = Boolean(config.allowHighRiskSwipe) && !strict;
@@ -106,6 +114,8 @@ export async function startApp(options) {
   const store = createStore({
     dataDir: config.dataDir, undoSeconds: config.undoSeconds, allowHighRiskSwipe, allowHighRiskSlack, strict, lang,
   });
+  // 作成の途中で止まると、索引がないカードが残ることがある
+  store.repairCardIndex();
   const auth = config.auth === 'off' ? null : createAuth({ store });
   const changes = auth ? createChanges({ store }) : null;
   const push = createPush({ store });
@@ -119,13 +129,13 @@ export async function startApp(options) {
     default_language: lang,
     auth: config.auth,
     get push_public_key() { return push.publicKey; },
-    ...(config.waitCommand ? { wait_command_available: true } : {}),
+    ...(waitFormat ? { wait_command_available: true } : {}),
     ...(slack ? { slack_configured: true, high_risk_slack_available: allowHighRiskSlack } : {}),
   };
   const mcp = createMcpHttpServer({
     store, notifier, changes, serverInfo, apiKeyFile: config.apiKeyFile, webUrl,
     publicMcpUrl: config.publicMcpUrl?.replace(/\/+$/, ''), version,
-    waitCommand: config.waitCommand ? (cardId) => waitCommandFor({ cardId, dataDir: config.dataDir }) : null,
+    waitCommand: waitFormat ? (cardIds) => waitCommandFor({ cardIds, dataDir: config.dataDir, format: waitFormat, version }) : null,
     needsDevice: () => Boolean(auth) && auth.count() === 0,
     sharedToSlack: (project) => Boolean(slack?.shares(project)),
   });

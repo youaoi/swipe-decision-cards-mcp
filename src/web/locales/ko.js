@@ -162,7 +162,7 @@ export default {
   'notify.digestTitle': ({ count }) => `판단을 기다리는 카드 ${count}건`,
   'card.reselect': '다시 고르기',
   'rules.writeIn': '카드의 제목, 질문, 버튼 문구, 이유는 한국어로 작성하세요.',
-  'rules.waitCommand': 'create_card 결과에 wait_command가 있으면 백그라운드에서 실행하세요. 카드에 답이 달리면 끝나므로, 그 뒤 get_card로 답을 읽으세요(종료 코드 0은 더 이상 대기 중이 아님, 2는 대기 시간 초과이므로 다시 실행, 1은 오류이므로 get_card로 확인).',
+  'rules.waitCommand': 'create_card / create_cards 결과에 wait_command가 있으면 백그라운드에서 실행하세요. 기다리는 모든 카드에 답이 달리면 끝나므로, 그 뒤 get_card로 답을 읽으세요(종료 코드 0은 더 이상 대기 중이 아님, 2는 대기 시간 초과이므로 다시 실행, 1은 오류이므로 get_card로 확인).',
   'rules.fixed': ({ label }) => [
     '카드 한 장에는 질문 하나만 씁니다. 질문이 여러 개면 카드를 나눕니다 (관련 카드에 같은 tag 를 붙이면 tag X/Y 로 묶여 이어서 보입니다).',
     '판단 형태에 맞게 kind 를 고릅니다: 한 안의 승인/반려는 "yesno"(기본), 짧은 2~6개 선택지는 "choice", 이미지·텍스트 차이·여러 안의 나란한 비교는 "compare"(이미지는 options[].upload_id / references[].upload_id 로 넘기고 필요하면 focus_box·blind·criteria/metrics 를 사용).',
@@ -184,6 +184,12 @@ export default {
   'defaults.hold': '보류',
 
   'error.internal': '내부 오류가 발생했습니다',
+  'error.cardAt': ({ n, message }) => `${n}번째 카드: ${message}`,
+  'error.cards': ({ max }) => `cards는 1~${max}개의 카드 배열이어야 합니다`,
+  'error.waitTarget': 'card와 project 중 하나만 지정하세요',
+  'error.waitCards': ({ max }) => `기다릴 수 있는 카드는 ${max}장까지입니다`,
+  'error.waitSince': 'since에는 이전 결과의 cursor(정수)를 지정하세요',
+  'error.oldData': '데이터 형식이 오래되어 읽을 수 없습니다. 서버를 한 번 시작해 업데이트하세요',
   'error.required': ({ name }) => `${name} 은(는) 필수입니다`,
   'error.string': ({ name }) => `${name} 은(는) 문자열이어야 합니다`,
   'error.tooLong': ({ name, max, length }) => `${name} 은(는) ${max}자까지입니다 (현재 ${length}자)`,

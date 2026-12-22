@@ -162,7 +162,7 @@ export default {
   'notify.digestTitle': ({ count }) => `有 ${count} 项待决策`,
   'card.reselect': '重新选择',
   'rules.writeIn': '卡片的标题、问题、按钮文字和理由请用简体中文书写。',
-  'rules.waitCommand': '如果 create_card 的结果里有 wait_command，请在后台运行它。卡片被回答后它会结束，然后用 get_card 读取回答（退出码 0 表示不再等待，2 表示超时需再次运行，1 表示出错，请用 get_card 确认）。',
+  'rules.waitCommand': '如果 create_card / create_cards 的结果里有 wait_command，请在后台运行它。所等待的卡片全部被回答后它会结束，然后用 get_card 读取回答（退出码 0 表示不再等待，2 表示超时需再次运行，1 表示出错，请用 get_card 确认）。',
   'rules.fixed': ({ label }) => [
     '一张卡片只写一个问题。有多个问题时请分成多张卡片（相关卡片使用相同的 tag，会按 tag X/Y 连续显示）。',
     '根据决策形式选择 kind：单个方案的批准/否决用 "yesno"（默认），简短的 2–6 项选择用 "choice"，图片、文本差异或多个方案并排比较用 "compare"（图片传入 options[].upload_id / references[].upload_id，可按需使用 focus_box、blind、criteria/metrics）。',
@@ -184,6 +184,12 @@ export default {
   'defaults.hold': '搁置',
 
   'error.internal': '发生内部错误',
+  'error.cardAt': ({ n, message }) => `第 ${n} 张卡片：${message}`,
+  'error.cards': ({ max }) => `cards 必须是包含 1 到 ${max} 张卡片的数组`,
+  'error.waitTarget': '请在 card 和 project 中指定其中一个',
+  'error.waitCards': ({ max }) => `最多可以等待 ${max} 张卡片`,
+  'error.waitSince': 'since 必须是之前结果中的 cursor（整数）',
+  'error.oldData': '数据格式过旧，无法读取。请先启动一次服务器进行更新',
   'error.required': ({ name }) => `${name} 为必填项`,
   'error.string': ({ name }) => `${name} 必须是字符串`,
   'error.tooLong': ({ name, max, length }) => `${name} 最多 ${max} 个字符（当前 ${length}）`,

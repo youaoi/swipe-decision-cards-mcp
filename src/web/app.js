@@ -628,12 +628,14 @@ function notify(message) {
   noticeTimer = setTimeout(() => dismiss(box), 4000);
 }
 
-const latestUndo = () => state.undo.filter((u) => u.until > Date.now()).at(-1);
+// final は、取り消せる時間が 0 秒の回答。お知らせ（理由の追加）だけを出し、元に戻すことはできない
+const latestAnswered = () => state.undo.filter((u) => u.until > Date.now()).at(-1);
+const latestUndo = () => state.undo.filter((u) => !u.final && u.until > Date.now()).at(-1);
 
 // 秒数の表示だけを書き換える（作り直すと、押している最中のボタンが消える）
 function tickUndo() {
   state.undo = state.undo.filter((u) => u.until > Date.now());
-  const entry = latestUndo();
+  const entry = latestAnswered();
   let box = $('toast').querySelector('.answered');
   const id = entry && `${entry.cardId}:${entry.responseId}`;
   if (box && box.dataset.id !== id) {
@@ -644,12 +646,12 @@ function tickUndo() {
     box = h('div', { class: 'toast answered', 'data-id': id },
       h('span', { class: 'grow' }, t('toast.answered', { label: entry.label })),
       entry.decision === 'reject' && h('button', { onclick: () => openSheet(entry.cardId, 'reject', '', true) }, t('toast.addReason')),
-      h('button', { onclick: () => undo(entry) }, `${t('undo')} `, h('span', { class: 'count' })),
+      !entry.final && h('button', { onclick: () => undo(entry) }, `${t('undo')} `, h('span', { class: 'count' })),
     );
     $('toast').append(box);
   }
-  if (box) box.querySelector('.count').textContent = String(Math.ceil((entry.until - Date.now()) / 1000));
-  document.querySelectorAll('[data-undo]').forEach((button) => { button.disabled = !entry; });
+  if (box && !entry.final) box.querySelector('.count').textContent = String(Math.ceil((entry.until - Date.now()) / 1000));
+  document.querySelectorAll('[data-undo]').forEach((button) => { button.disabled = !latestUndo(); });
 }
 
 // ---- 回答 ----
@@ -662,7 +664,8 @@ async function submit(card, body, label) {
     const res = await send(`/api/cards/${card.id}/answer`, { rev: card.rev, ...body }, body.decision === 'approve' && card.risk === 'high');
     if (!res) return false;
     replaceCard(res.card);
-    state.undo.push({ cardId: card.id, responseId: res.response_id, until: Date.now() + res.undo_seconds * 1000, label, decision: body.decision });
+    const final = !res.undo_seconds;
+    state.undo.push({ cardId: card.id, responseId: res.response_id, until: Date.now() + (final ? 5 : res.undo_seconds) * 1000, label, decision: body.decision, final });
     return true;
   } catch (error) {
     notify(error.message);
