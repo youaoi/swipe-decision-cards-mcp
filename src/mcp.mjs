@@ -29,7 +29,7 @@ const englishRules = (lang) => [
 ].map((rule) => `- ${rule}`).join('\n');
 
 // 文字数の上限は言語で変わるので、接続のたびに組み立てる
-function toolsFor(lang, guarded) {
+function toolsFor(lang, guarded, waitCommand = false) {
   const limits = limitsFor(lang);
   const cardProperties = {
     asker: str('Fixed name of the asking agent (spell it the same every time)'),
@@ -140,7 +140,7 @@ function toolsFor(lang, guarded) {
     },
     {
       name: 'create_card',
-      description: `Create a card for the user to decide. If the result has wait_command, run it in the background: it ends when the card is answered, then read the answer with get_card (exit 0 answered, 2 still waiting after the time limit).\n${englishRules(lang)}`,
+      description: `Create a card for the user to decide.${waitCommand ? ' If the result has wait_command, run it in the background: it ends when the card is answered, then read the answer with get_card (exit 0 no longer waiting, 2 time limit passed so run it again, 1 error).' : ''}\n${englishRules(lang)}`,
       inputSchema: object({
         project: str('Project'),
         guidelines_rev: { type: 'integer', description: 'The revision read with get_project' },
@@ -195,7 +195,7 @@ export function createToolHandler({ store, notifier, changes, webUrl, serverInfo
     const limits = limitsFor(code);
     return {
       language: { code, name: LANGUAGES[code] },
-      fixed_rules: [t('rules.writeIn'), ...t('rules.fixed', limits)],
+      fixed_rules: [t('rules.writeIn'), ...t('rules.fixed', limits), ...(waitCommand ? [t('rules.waitCommand')] : [])],
       limits: { title: limits.title, question: limits.question, label: limits.label, yes_reason: limits.yesReason },
     };
   };
@@ -344,7 +344,7 @@ export function createMcpHttpServer({ store, notifier, changes, serverInfo, apiK
         instructions: `When you need a decision from the user, make a decision card instead of waiting in chat. Read the guidelines with get_project first. Keep working on other things while you wait. Choose kind by decision shape: "yesno" (default) to approve/reject one proposal, "choice" for 2-6 short options, or "compare" (one question per card; give related cards the same tag to group them) when the user needs to compare images, text diffs, or multiple detailed proposals side by side.\n${englishRules(store.language())}`,
       },
     );
-    server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: toolsFor(store.language(), Boolean(changes)) }));
+    server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: toolsFor(store.language(), Boolean(changes), Boolean(waitCommand)) }));
     server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
       try {
         const result = handle(request.params.name, request.params.arguments, {

@@ -164,6 +164,7 @@ export default {
   'notify.digestTitle': ({ count }) => `判断待ちが${count}件あります`,
   'card.reselect': '選び直す',
   'rules.writeIn': 'カードの件名、質問、ラベル、理由は日本語で書く。',
+  'rules.waitCommand': 'create_card の結果に wait_command があれば、バックグラウンドで実行する。カードに回答が付くと終了するので、そのあと get_card で回答を読む（終了コード 0 は回答待ちでなくなった、2 は待ち時間切れなのでもう一度実行する、1 はエラーなので get_card で確かめる）。',
   'rules.fixed': ({ label }) => [
     '1枚のカードには質問を1つだけ書く。質問が複数あるならカードを分ける（関連するカードに同じ tag を付けると「tag X/Y」として連続表示される）。',
     '判断の形に合わせて kind を選ぶ：1案の承認・否認は "yesno"（既定）、短い2〜6択は "choice"、画像・文章差分・複数案の比較は "compare"（画像は options[].upload_id / references[].upload_id に渡し、必要に応じて focus_box・blind・criteria/metrics を使う）。',

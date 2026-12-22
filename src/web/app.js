@@ -321,7 +321,7 @@ async function refresh() {
     // 開いている詳細シートも、新しい言語で作り直す
     if (switched && state.sheet?.cardId) openSheet(state.sheet.cardId, state.sheet.decision, state.sheet.note, state.sheet.editing);
     if (state.sheet?.requests && state.sheet.requests !== requestKey()) openRequests();
-    updateBadge();
+    updateBadge({ fresh: true });
     render();
   } catch (error) {
     if (!state.login) notify(t('loadFailed', { message: error.message }));
@@ -366,22 +366,25 @@ async function manualRefresh() {
 // ---- アプリのバッジとプッシュ通知 ----
 
 // ホーム画面のアイコンに、回答待ちの枚数を出す
-function updateBadge() {
-  void closeAnsweredNotifications();
+function updateBadge(options) {
+  void closeAnsweredNotifications(options);
   if (!('setAppBadge' in navigator)) return;
   const count = activeCards().filter((c) => c.status === 'open').length;
   (count > 0 ? navigator.setAppBadge(count) : navigator.clearAppBadge()).catch(() => {});
 }
 
-// 回答済みのカードの通知を、この端末の通知センターから消す（まとめ通知は、回答待ちがなくなったとき）
-async function closeAnsweredNotifications() {
+// 回答待ちでなくなったカードの通知を、この端末の通知センターから消す。
+// 画面が知っているカードだけを調べる（届いたばかりの通知を、古い一覧で消さない）。
+// まとめ通知は、一覧を取り直した直後に、回答待ちが 0 件のときだけ消す
+async function closeAnsweredNotifications({ fresh = false } = {}) {
   if (!('serviceWorker' in navigator) || !state.loaded) return;
   try {
     const reg = await navigator.serviceWorker.getRegistration();
     const notes = (await reg?.getNotifications?.()) ?? [];
-    const open = new Set(activeCards().filter((c) => c.status === 'open').map((c) => c.id));
+    const known = new Map(state.cards.map((c) => [c.id, c.status]));
+    const waiting = state.cards.some((c) => c.status === 'open');
     for (const n of notes) {
-      if (n.tag === 'digest' ? open.size === 0 : n.tag && !open.has(n.tag)) n.close();
+      if (n.tag === 'digest' ? fresh && !waiting : known.has(n.tag) && known.get(n.tag) !== 'open') n.close();
     }
   } catch {
     // 通知を閉じられなくても、画面の動作には影響しない

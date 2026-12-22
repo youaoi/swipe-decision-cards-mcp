@@ -162,6 +162,7 @@ export default {
   'notify.digestTitle': ({ count }) => `有 ${count} 项待决策`,
   'card.reselect': '重新选择',
   'rules.writeIn': '卡片的标题、问题、按钮文字和理由请用简体中文书写。',
+  'rules.waitCommand': '如果 create_card 的结果里有 wait_command，请在后台运行它。卡片被回答后它会结束，然后用 get_card 读取回答（退出码 0 表示不再等待，2 表示超时需再次运行，1 表示出错，请用 get_card 确认）。',
   'rules.fixed': ({ label }) => [
     '一张卡片只写一个问题。有多个问题时请分成多张卡片（相关卡片使用相同的 tag，会按 tag X/Y 连续显示）。',
     '根据决策形式选择 kind：单个方案的批准/否决用 "yesno"（默认），简短的 2–6 项选择用 "choice"，图片、文本差异或多个方案并排比较用 "compare"（图片传入 options[].upload_id / references[].upload_id，可按需使用 focus_box、blind、criteria/metrics）。',

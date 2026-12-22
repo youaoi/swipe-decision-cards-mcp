@@ -295,7 +295,7 @@ npx -y swipe-decision-cards-mcp auth code    # --data-dir을 지정해 시작했
 | --- | --- | --- |
 | `--allow-high-risk-swipe` | `CARDS_ALLOW_HIGH_RISK_SWIPE=1` | 프로젝트 설정 `allow_swipe_high_risk`와 함께, 중요 카드를 한 번의 스와이프로 승인할 수 있게 됩니다 |
 | `--allow-high-risk-slack` | `CARDS_ALLOW_HIGH_RISK_SLACK=1` | 관리자와 고위험 승인자가 패스키 확인 없이 Slack에서 고위험 카드를 승인할 수 있게 됩니다 |
-| `--wait-command` | `CARDS_WAIT_COMMAND=1` | `create_card`가 `wait_command`도 반환합니다. 에이전트가 백그라운드에서 실행하면 카드에 답이 달릴 때 다시 시작됩니다(에이전트가 같은 컴퓨터에서 실행되어야 하며, 데이터 폴더만 읽고 키는 필요 없습니다) |
+| `--wait-command` | `CARDS_WAIT_COMMAND=1` | `create_card`가 `wait_command`도 반환합니다. 에이전트가 백그라운드에서 실행하면 카드에 답이 달릴 때 다시 시작됩니다(에이전트가 같은 컴퓨터에서 실행되어야 하며, 데이터 폴더만 열고 키는 필요 없습니다) |
 | `--auth off` | `CARDS_AUTH=off` | 이 컴퓨터의 AI 에이전트를 포함해 웹 포트에 접속할 수 있는 누구나 카드를 읽고 답하며 설정을 바꿀 수 있습니다 |
 
 ---

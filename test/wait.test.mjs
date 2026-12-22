@@ -30,7 +30,7 @@ async function setup(t, options = {}) {
       project: 'game', guidelines_rev: 1, asker: 'a', title: 'T', question: 'Build it?', yes_label: 'Build', no_label: 'Skip', yes_reason: 'ok',
     });
   };
-  return { app, call, create };
+  return { app, call, create, client };
 }
 
 test('wait_command は、指定したときだけ create_card が返す', async (t) => {
@@ -63,8 +63,11 @@ test('wait コマンドは、別のプロセスから回答を待って終了す
   const child = spawn('/bin/sh', ['-c', command], { stdio: ['ignore', 'pipe', 'pipe'] });
   let out = '';
   child.stdout.on('data', (d) => { out += d; });
-  const exited = new Promise((resolve) => child.on('exit', resolve));
+  const exited = new Promise((resolve) => child.on('close', resolve));
+  const guard = setTimeout(() => child.kill(), 20_000);
+  t.after(() => clearTimeout(guard));
   await new Promise((r) => setTimeout(r, 1500));
+  assert.equal(child.exitCode, null, '回答前は待ち続ける');
   app.store.answer(id, { rev: 1, decision: 'approve' });
   assert.equal(await exited, 0);
   const result = JSON.parse(out);
@@ -75,4 +78,17 @@ test('wait コマンドは、別のプロセスから回答を待って終了す
   const timedOut = spawnSync('/bin/sh', ['-c', second], { encoding: 'utf8' });
   assert.equal(timedOut.status, 2);
   assert.equal(JSON.parse(timedOut.stdout).done, false);
+});
+
+test('wait_command の案内は、オプションが有効なときだけ載せる', async (t) => {
+  const off = await setup(t);
+  const on = await setup(t, { waitCommand: true });
+  const rules = async (s) => (await s.call('get_project', { project: 'game' })).fixed_rules.join('\n');
+  await off.call('update_project', { project: 'game', name: 'G' });
+  await on.call('update_project', { project: 'game', name: 'G' });
+  assert.doesNotMatch(await rules(off), /wait_command/);
+  assert.match(await rules(on), /wait_command/);
+  const desc = async (s) => (await s.client.listTools()).tools.find((x) => x.name === 'create_card').description;
+  assert.doesNotMatch(await desc(off), /wait_command/);
+  assert.match(await desc(on), /wait_command/);
 });

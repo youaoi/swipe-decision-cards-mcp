@@ -162,6 +162,7 @@ export default {
   'notify.digestTitle': ({ count }) => `${count} decisions are waiting`,
   'card.reselect': 'Change',
   'rules.writeIn': 'Write the card title, question, labels and reasons in English.',
+  'rules.waitCommand': 'If the result of create_card has wait_command, run it in the background. It ends when the card is answered; then read the answer with get_card (exit code 0: no longer waiting, 2: the time limit passed so run it again, 1: error, so use get_card).',
   'rules.fixed': ({ label }) => [
     'Put exactly one question on a card. Split multiple questions into multiple cards (give related cards the same tag so they appear together as tag X/Y).',
     'Choose kind by decision shape: "yesno" (default) to approve/reject one proposal, "choice" for 2-6 short options, or "compare" to compare images, text diffs, or detailed proposals side by side (pass upload_id in options[].upload_id / references[].upload_id; optional focus_box, blind, criteria/metrics).',

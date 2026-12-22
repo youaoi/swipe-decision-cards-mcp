@@ -16,7 +16,7 @@ const HELP = `Usage: swipe-decision-cards-mcp --api-key-file <path> [options]
            Show a code and a QR code to register the first device. --open also shows the QR code in the browser
        swipe-decision-cards-mcp auth reset [--data-dir <path>]   Remove every registered device and login
        swipe-decision-cards-mcp wait --card <id> [--timeout <minutes>] [--data-dir <path>]
-           Wait until the card is answered, then print the result as JSON. Exit 0 answered, 2 time limit, 1 error
+           Wait until the card is answered, then print the result as JSON. Exit 0 resolved (answered, on hold, returned or closed), 2 time limit, 1 error
 
   --api-key-file <path>    File with one API key per line (CARDS_API_KEY_FILE)
   --mcp-port <port>        MCP port, default ${defaults.mcpPort} (CARDS_MCP_PORT)
@@ -115,7 +115,7 @@ async function runAuth(command) {
   }
 }
 
-// カードの回答を待つ。サーバーは動かしたまま、同じコンピューターから、データを読むだけ
+// カードの回答を待つ。サーバーは動かしたまま、同じコンピューターから、カードを変えずに読む（データの形が古ければ、開くときに更新される）
 async function runWait() {
   const dataDir = values['data-dir'] ?? env.CARDS_DATA_DIR ?? defaults.dataDir;
   if (!values.card) exitWithUsage('wait needs --card <id>');
