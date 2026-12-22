@@ -155,6 +155,7 @@ export default {
   'sheet.version': ({ rev, decision }) => `v${rev}: ${decision}`,
   'sheet.quote': ({ text }) => `“${text}”`,
   'sheet.closed': ({ reason }) => `This card is closed: ${reason}`,
+  'sheet.changeAnswer': 'Change answer',
 
   'notify.testTitle': 'Test notification',
   'notify.testBody': 'This is a test from Decision Cards',

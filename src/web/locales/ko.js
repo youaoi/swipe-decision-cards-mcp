@@ -155,6 +155,7 @@ export default {
   'sheet.version': ({ rev, decision }) => `${rev}판: ${decision}`,
   'sheet.quote': ({ text }) => `“${text}”`,
   'sheet.closed': ({ reason }) => `종료된 카드입니다: ${reason}`,
+  'sheet.changeAnswer': '답변 바꾸기',
 
   'notify.testTitle': '테스트 알림',
   'notify.testBody': '판단 카드의 알림 테스트입니다',

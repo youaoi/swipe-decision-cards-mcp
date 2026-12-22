@@ -156,6 +156,7 @@ export default {
   'sheet.version': ({ rev, decision }) => `第${rev}版：${decision}`,
   'sheet.quote': ({ text }) => `「${text}」`,
   'sheet.closed': ({ reason }) => `このカードは終了しました：${reason}`,
+  'sheet.changeAnswer': '回答を変える',
 
   // ここから下は、サーバーが返す文面
   'notify.testTitle': 'テスト通知',

@@ -182,6 +182,24 @@ const optionLabels = (card, values) => values.map((v) => card.options.find((o) =
 const yesLabel = (card) => (card.kind === 'choice' ? optionLabels(card, selectedOf(card)) || card.yes_label : card.yes_label);
 const dateText = (iso) => new Date(iso).toLocaleString(state.lang, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 
+function verdictTone(card) {
+  if (card.status === 'open') return null;
+  if (card.status === 'hold') return 'hold';
+  if (card.status === 'returned') return 'other';
+  if (card.verdict?.decision === 'approve') return 'approve';
+  if (card.verdict?.decision === 'reject') return 'reject';
+  if (card.verdict?.decision === 'other') return 'other';
+  return 'closed';
+}
+
+function verdictLabel(card) {
+  if (card.status === 'answered' && card.verdict) return t(`decision.${card.verdict.decision}`);
+  if (card.status === 'closed' && card.verdict) return `${t('status.closed')} · ${t(`decision.${card.verdict.decision}`)}`;
+  return t(`status.${card.status}`);
+}
+
+const verdictIcon = (tone) => ({ approve: 'check', reject: 'cross', other: 'up', hold: 'undo', closed: 'info' }[tone] ?? 'info');
+
 function tagGroup(card) {
   if (!card.tag || card.status !== 'open') return null;
   const peers = activeCards()
@@ -301,7 +319,7 @@ async function refresh() {
       openLinkedCard();
     }
     // 開いている詳細シートも、新しい言語で作り直す
-    if (switched && state.sheet?.cardId) openSheet(state.sheet.cardId, state.sheet.decision, state.sheet.note);
+    if (switched && state.sheet?.cardId) openSheet(state.sheet.cardId, state.sheet.decision, state.sheet.note, state.sheet.editing);
     if (state.sheet?.requests && state.sheet.requests !== requestKey()) openRequests();
     updateBadge();
     render();
@@ -606,7 +624,7 @@ function tickUndo() {
   if (entry && !box) {
     box = h('div', { class: 'toast answered', 'data-id': id },
       h('span', { class: 'grow' }, t('toast.answered', { label: entry.label })),
-      entry.decision === 'reject' && h('button', { onclick: () => openSheet(entry.cardId, 'reject') }, t('toast.addReason')),
+      entry.decision === 'reject' && h('button', { onclick: () => openSheet(entry.cardId, 'reject', '', true) }, t('toast.addReason')),
       h('button', { onclick: () => undo(entry) }, `${t('undo')} `, h('span', { class: 'count' })),
     );
     $('toast').append(box);
@@ -769,15 +787,20 @@ function projectFilters() {
   );
 }
 
-function optionList(card, selected, onToggle) {
-  return h('div', { class: 'options', role: card.multi ? 'group' : 'radiogroup' },
+function optionList(card, selected, onToggle, readonly = false) {
+  return h('div', { class: `options${readonly ? ' readonly' : ''}`, role: card.multi ? 'group' : 'radiogroup' },
     card.options.map((o) => h('button', {
       class: 'option',
       role: card.multi ? 'checkbox' : 'radio',
       'aria-checked': String(selected.includes(o.value)),
-      onclick: () => onToggle(card.multi
-        ? (selected.includes(o.value) ? selected.filter((v) => v !== o.value) : [...selected, o.value])
-        : [o.value]),
+      'aria-disabled': readonly ? 'true' : null,
+      onclick: () => {
+        if (!readonly) {
+          onToggle(card.multi
+            ? (selected.includes(o.value) ? selected.filter((v) => v !== o.value) : [...selected, o.value])
+            : [o.value]);
+        }
+      },
     },
     h('span', {}, o.label, card.predicted.includes(o.value) && t('predicted')),
     o.desc && h('small', {}, o.desc))),
@@ -963,16 +986,19 @@ function listView() {
       select(t('filter.complexity'), state.complexity, ['1', '2', '3'], (v) => { state.complexity = v; render(); })),
     h('ul', { class: 'rows' }, rows.map((c) => {
       const project = projectOf(c.project);
+      const tone = verdictTone(c);
       const meta = [
         c.asker,
-        t(c.status === 'open' ? `urgency.${c.urgency}` : `status.${c.status}`),
-        c.verdict && c.status === 'answered' && t(`decision.${c.verdict.decision}`),
+        c.status === 'open' && t(`urgency.${c.urgency}`),
         c.blocking && c.status === 'open' && t('blockedShort'),
         c.risk === 'high' && t('important'),
+        c.status !== 'open' && c.verdict?.answered_at && dateText(c.verdict.answered_at),
       ].filter(Boolean).join(' · ');
-      return h('li', {}, h('button', { accent: project.color, onclick: () => openSheet(c.id, 'other') },
+      return h('li', {}, h('button', { accent: project.color, onclick: () => openSheet(c.id, c.verdict?.decision ?? 'other') },
         h('span', { class: 'dot', 'aria-label': project.name }, project.emoji),
-        h('span', {}, h('strong', {}, c.title), h('small', {}, meta))));
+        h('span', { class: 'row-main' }, h('strong', {}, c.title), h('small', {}, meta)),
+        tone && h('span', { class: 'verdict-pill', 'data-verdict': tone },
+          icon(verdictIcon(tone), 'inline'), verdictLabel(c))));
     })),
     !rows.length && h('p', { class: 'empty' }, t('noCards')),
   ];
@@ -1742,7 +1768,7 @@ function openZoomModal(card, opt, sheet, onSelect) {
     controls,
     h('div', { class: 'zoom-foot' },
       h('button', { class: 'button', onclick: close }, t('close')),
-      card.status !== 'closed' && h('button', {
+      card.status !== 'closed' && sheet.editing && h('button', {
         class: 'button primary',
         onclick: () => {
           onSelect(opt.value);
@@ -1762,9 +1788,10 @@ function compareView(card, sheet, onChange) {
   const textRefs = (card.references ?? []).filter((r) => r.text);
   const hasDiff = textRefs.length > 0 && card.options.some((o) => o.detail);
   const imgRefs = (card.references ?? []).filter((r) => attachmentOf(card, r.attachment_id)?.kind === 'image');
-  const box = h('div', { class: 'compare-view' });
+  const box = h('div', { class: `compare-view${sheet.editing ? '' : ' readonly'}` });
 
   const toggleValue = (value) => {
+    if (!sheet.editing) return;
     sheet.selected = card.multi
       ? (sheet.selected.includes(value) ? sheet.selected.filter((v) => v !== value) : [...sheet.selected, value])
       : [value];
@@ -1772,6 +1799,7 @@ function compareView(card, sheet, onChange) {
     draw();
   };
   const pickValue = (value) => {
+    if (!sheet.editing) return;
     sheet.selected = card.multi
       ? (sheet.selected.includes(value) ? sheet.selected : [...sheet.selected, value])
       : [value];
@@ -2018,7 +2046,7 @@ function answerPanel(card, sheet) {
     if (await submit(card, body, label)) {
       closeSheet();
     } else if (state.sheet === sheet) {
-      if (cardById(card.id)?.rev !== card.rev) openSheet(card.id, sheet.decision, sheet.note);
+      if (cardById(card.id)?.rev !== card.rev) openSheet(card.id, sheet.decision, sheet.note, true);
       else updateSend();
     }
   });
@@ -2026,7 +2054,33 @@ function answerPanel(card, sheet) {
   return panel;
 }
 
-function openSheet(cardId, decision, draft = '') {
+function verdictBanner(card, tone) {
+  if (!tone) return null;
+  const picked = card.verdict
+    ? ((card.kind === 'choice' || card.kind === 'compare') && card.verdict.decision === 'approve'
+      ? optionLabels(card, card.verdict.selected)
+      : { approve: card.yes_label, reject: card.no_label }[card.verdict.decision])
+    : '';
+  const headline = card.status === 'answered' && card.verdict
+    ? `${t('status.answered')} · ${t(`decision.${card.verdict.decision}`)}${picked ? ` — ${picked}` : ''}`
+    : card.status === 'hold' || card.status === 'returned'
+      ? t(`status.${card.status}`)
+      : `${t('status.closed')}${card.verdict ? ` · ${t(`decision.${card.verdict.decision}`)}${picked ? ` — ${picked}` : ''}` : ''}`;
+  const details = [
+    card.verdict?.reasons?.length ? card.verdict.reasons.join(t('listSeparator')) : '',
+    card.verdict?.note ? t('sheet.quote', { text: card.verdict.note }) : '',
+    card.verdict?.by ? `Slack: ${card.verdict.by.name}` : '',
+    card.status === 'closed' && card.closed_reason ? card.closed_reason : '',
+    card.verdict?.answered_at ? dateText(card.verdict.answered_at) : '',
+  ].filter(Boolean).join(' ／ ');
+  return h('div', { class: 'verdict-banner', 'data-verdict': tone },
+    h('span', { class: 'verdict-icon' }, icon(verdictIcon(tone))),
+    h('div', { class: 'verdict-info' },
+      h('strong', {}, headline),
+      details && h('small', {}, details)));
+}
+
+function openSheet(cardId, decision, draft = '', forceEdit = false) {
   const card = cardById(cardId);
   if (!card) return;
   closeZoomModal();
@@ -2036,6 +2090,7 @@ function openSheet(cardId, decision, draft = '') {
     decision,
     reason: null,
     note: draft,
+    editing: card.status === 'open' || Boolean(forceEdit),
     selected: card.kind === 'compare'
       ? (card.status === 'open' ? [] : [...(card.verdict?.selected ?? [])])
       : [...selectedOf(card)],
@@ -2048,7 +2103,7 @@ function openSheet(cardId, decision, draft = '') {
   const options = h('div');
   const drawOptions = () => options.replaceChildren(...(
     card.kind === 'choice'
-      ? [optionList(card, sheet.selected, (values) => { sheet.selected = values; drawOptions(); })]
+      ? [optionList(card, sheet.selected, (values) => { sheet.selected = values; drawOptions(); }, !sheet.editing)]
       : card.kind === 'compare'
         ? [compareView(card, sheet, () => sheet.updatePanel?.())]
         : []
@@ -2078,32 +2133,59 @@ function openSheet(cardId, decision, draft = '') {
   });
   grab.addEventListener('pointercancel', () => release(false));
 
+  const tone = verdictTone(card);
   const usedAttachments = card.kind === 'compare'
     ? new Set([...card.options.map((o) => o.attachment_id), ...(card.references ?? []).map((r) => r.attachment_id)].filter(Boolean))
     : null;
   const extraAttachments = usedAttachments ? card.attachments.filter((a) => !usedAttachments.has(a.id)) : card.attachments;
-  const past = card.history.filter((r) => r.rev !== card.rev || card.status !== 'open');
-  const dialog = h('div', { class: `dialog${card.kind === 'compare' ? ' compare-dialog' : ''}`, role: 'dialog', 'aria-modal': 'true', tabindex: '-1', 'aria-label': card.title, accent: project.color },
-    grab,
-    h('div', { class: 'dialog-head' },
-      h('h2', {}, card.title),
-      h('button', { class: 'close', 'aria-label': t('close'), onclick: closeSheet }, icon('cross'))),
-    h('div', { class: 'dialog-body' },
-      h('div', { class: 'card-head' }, h('span', { class: 'badge' }, `${project.emoji} ${project.name}`), h('span', { class: 'asker' }, askerText(card))),
-      chips(card),
-      h('p', { class: 'question' }, card.question),
-      options,
-      card.supplement && h('p', { class: 'supplement' }, card.supplement),
-      extraAttachments.length > 0 && h('div', { class: 'grid' }, extraAttachments.map((a) => h('figure', { class: a.kind },
-        a.kind === 'image'
-          ? h('a', { href: fileUrl(card, a), target: '_blank', rel: 'noopener' }, media(card, a))
-          : media(card, a),
-        h('figcaption', {}, a.caption || a.name)))),
-      card.kind !== 'compare' && h('p', { class: 'reason' }, `${t('yesArrow', { label: card.yes_label })} ／ ${t('yesReason', { reason: card.yes_reason })}`),
-      card.messages.map((m) => h('p', { class: 'message' }, t('sheet.message', { date: dateText(m.created_at), text: m.text }))),
-      past.map((r) => h('p', { class: 'history' }, t('sheet.history', { text: verdictText(card, r) }))),
-      card.status === 'closed' && h('p', { class: 'guard' }, t('sheet.closed', { reason: card.closed_reason }))),
-    card.status !== 'closed' && answerPanel(card, sheet));
+  const past = card.history.filter((r) => (r.rev !== card.rev || card.status !== 'open') && r.id !== card.verdict?.response_id);
+  let footEl = null;
+  if (card.status !== 'closed') {
+    if (sheet.editing) {
+      footEl = answerPanel(card, sheet);
+    } else {
+      footEl = h('div', { class: 'panel answered-foot' },
+        h('button', {
+          class: 'button wide change-answer',
+          onclick: () => {
+            sheet.editing = true;
+            drawOptions();
+            const next = answerPanel(card, sheet);
+            footEl.replaceWith(next);
+            footEl = next;
+          },
+        }, t('sheet.changeAnswer')));
+    }
+  }
+  const dialog = h('div', {
+    class: `dialog${card.kind === 'compare' ? ' compare-dialog' : ''}`,
+    role: 'dialog',
+    'aria-modal': 'true',
+    tabindex: '-1',
+    'aria-label': card.title,
+    accent: project.color,
+    'data-verdict': tone,
+  },
+  grab,
+  h('div', { class: 'dialog-head' },
+    h('h2', {}, card.title),
+    h('button', { class: 'close', 'aria-label': t('close'), onclick: closeSheet }, icon('cross'))),
+  h('div', { class: 'dialog-body' },
+    verdictBanner(card, tone),
+    h('div', { class: 'card-head' }, h('span', { class: 'badge' }, `${project.emoji} ${project.name}`), h('span', { class: 'asker' }, askerText(card))),
+    chips(card),
+    h('p', { class: 'question' }, card.question),
+    options,
+    card.supplement && h('p', { class: 'supplement' }, card.supplement),
+    extraAttachments.length > 0 && h('div', { class: 'grid' }, extraAttachments.map((a) => h('figure', { class: a.kind },
+      a.kind === 'image'
+        ? h('a', { href: fileUrl(card, a), target: '_blank', rel: 'noopener' }, media(card, a))
+        : media(card, a),
+      h('figcaption', {}, a.caption || a.name)))),
+    card.kind !== 'compare' && h('p', { class: 'reason' }, `${t('yesArrow', { label: card.yes_label })} ／ ${t('yesReason', { reason: card.yes_reason })}`),
+    card.messages.map((m) => h('p', { class: 'message' }, t('sheet.message', { date: dateText(m.created_at), text: m.text }))),
+    past.map((r) => h('p', { class: 'history' }, t('sheet.history', { text: verdictText(card, r) })))),
+  footEl);
   const backdrop = h('div', { class: 'backdrop', onclick: closeSheet });
   // 開いたまま作り直すときは、出現の動きを繰り返さない
   if ($('sheet').querySelector('.dialog:not(.closing)')) for (const node of [dialog, backdrop]) node.classList.add('still');
@@ -2129,7 +2211,7 @@ function openLinkedCard() {
   state.project = null;
   state.focusId = id;
   render();
-  if (card.status !== 'open' || projectOf(card.project)?.paused) openSheet(id, 'other');
+  if (card.status !== 'open' || projectOf(card.project)?.paused) openSheet(id, card.verdict?.decision ?? 'other');
 }
 
 window.addEventListener('hashchange', async () => {

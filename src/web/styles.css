@@ -527,3 +527,57 @@ main.login > :last-child { margin-bottom: auto; }
 .wipe-label.right { right: 8px; }
 .wipe-range { width: 100%; accent-color: var(--other); }
 .zoom-foot { display: flex; justify-content: flex-end; gap: 8px; }
+
+/* ---- 回答済み・保留・差し戻し・終了の視覚表示 ---- */
+[data-verdict='approve'] { --verdict: var(--yes); }
+[data-verdict='reject'] { --verdict: var(--no); }
+[data-verdict='other'] { --verdict: var(--other); }
+[data-verdict='hold'] { --verdict: var(--undo); }
+[data-verdict='closed'] { --verdict: var(--muted); }
+[data-verdict] {
+  --verdict-fg: color-mix(in srgb, var(--verdict) 72%, var(--text));
+  --verdict-bg: color-mix(in srgb, var(--verdict) 14%, var(--surface));
+  --verdict-wash: color-mix(in srgb, var(--verdict) 7%, var(--surface));
+  --verdict-border: color-mix(in srgb, var(--verdict) 42%, var(--border));
+}
+.dialog[data-verdict] {
+  background: var(--verdict-wash);
+  border-top: 4px solid var(--verdict);
+}
+.dialog[data-verdict] .grab { background: var(--verdict-bg); border-radius: 14px 14px 0 0; }
+.dialog[data-verdict] .grab i { background: color-mix(in srgb, var(--verdict) 45%, var(--border)); }
+.dialog[data-verdict] .dialog-head {
+  background: var(--verdict-bg);
+  border-bottom: 1px solid color-mix(in srgb, var(--verdict) 22%, var(--border));
+  padding-bottom: 8px;
+  margin-bottom: 8px;
+}
+.verdict-banner {
+  display: flex; align-items: flex-start; gap: 10px;
+  padding: 10px 12px; border-radius: 12px;
+  background: var(--verdict-bg);
+  border: 1.5px solid var(--verdict-border);
+}
+.verdict-icon {
+  flex: none; display: grid; place-items: center;
+  width: 28px; height: 28px; border-radius: 50%;
+  background: var(--verdict); color: #fff;
+}
+.verdict-icon svg { width: 16px; height: 16px; stroke-width: 2.8; }
+.verdict-info { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.verdict-info strong { font-size: 14px; line-height: 1.4; color: var(--verdict-fg); overflow-wrap: anywhere; }
+.verdict-info small { font-size: 12px; line-height: 1.45; color: var(--text2); overflow-wrap: anywhere; }
+.panel.answered-foot { padding: 10px 16px 12px; border-top-color: color-mix(in srgb, var(--verdict, var(--border)) 28%, var(--border)); }
+.change-answer { border-color: var(--verdict-border); color: var(--verdict-fg); background: var(--surface); }
+.options.readonly .option, .compare-view.readonly .compare-opt-main, .compare-view.readonly .compare-text-card, .compare-view.readonly .diff-card-head { cursor: default; }
+.options.readonly .option:active { transform: none; }
+.rows .row-main { flex: 1; min-width: 0; }
+.rows .row-main strong, .rows .row-main small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.verdict-pill {
+  flex: none; display: inline-flex; align-items: center; gap: 3px;
+  padding: 3px 8px; border-radius: 99px;
+  background: var(--verdict-bg); color: var(--verdict-fg);
+  border: 1px solid var(--verdict-border);
+  font-size: 11px; font-weight: 700; white-space: nowrap;
+}
+.verdict-pill svg.inline { width: 12px; height: 12px; margin-right: 0; vertical-align: 0; stroke-width: 2.6; }

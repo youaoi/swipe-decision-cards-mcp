@@ -155,6 +155,7 @@ export default {
   'sheet.version': ({ rev, decision }) => `第 ${rev} 版：${decision}`,
   'sheet.quote': ({ text }) => `“${text}”`,
   'sheet.closed': ({ reason }) => `此卡片已关闭：${reason}`,
+  'sheet.changeAnswer': '修改回答',
 
   'notify.testTitle': '测试通知',
   'notify.testBody': '这是决策卡片的测试通知',
