@@ -699,3 +699,68 @@ async function mcpClient(app) {
   }));
   return client;
 }
+
+test('新しい種類：直接の承認ボタンと入力画面は、中身を出せるものだけ', async (t) => {
+  const { create, press, buttons, lastMessage, slackApi, store } = await setup(t);
+  const actions = () => buttons().map((b) => b.action_id);
+  const modal = () => slackApi.of('views.open').at(-1).view;
+  const decisions = (view) => view.blocks.find((b) => b.block_id === 'decision').element.options.map((o) => o.value);
+
+  await create({ kind: 'diff', diff: 'diff --git a/a.js b/a.js\n--- a/a.js\n+++ b/a.js\n@@ -1 +1 @@\n-secret-old\n+secret-new\n' });
+  assert.ok(!actions().includes('approve'));
+  assert.ok(!JSON.stringify(lastMessage().blocks).includes('secret-new'), '本文はファイル一覧と行数だけ');
+  await press('details', 'UNORMAL');
+  assert.deepEqual(decisions(modal()), ['reject', 'other']);
+
+  await create({ kind: 'command', command: 'rm -rf <!channel>' });
+  assert.ok(!actions().includes('approve'));
+  const rich = lastMessage().blocks.find((b) => b.type === 'rich_text');
+  assert.equal(rich.elements[0].elements[0].text, 'rm -rf <!channel>');
+  await create({ kind: 'command', command: `echo ${'a'.repeat(3500)}` });
+  assert.ok(!actions().includes('approve'));
+
+  const safe = await create({ kind: 'command', command: 'npm test' });
+  await press('approve', 'UNORMAL');
+  assert.equal(store.getCard(safe.id, 'human').verdict.approved, true);
+});
+
+test('新しい種類：数値と日時は入力画面の値で承認し、順位は予想の順で承認する', async (t) => {
+  const { create, press, submit, slackApi, store } = await setup(t);
+  const open = async () => {
+    await press('details', 'UNORMAL');
+    const view = slackApi.of('views.open').at(-1).view;
+    const approve = view.blocks.find((b) => b.block_id === 'decision').element.options.find((o) => o.value === 'approve');
+    assert.ok(approve);
+    return view;
+  };
+  const decision = { decision: { selected_option: { value: 'approve' } } };
+
+  const number = await create({ kind: 'number', number: { min: 0, max: 100 }, predicted: ['50'] });
+  await submit('UNORMAL', await open(), { decision, selected: { value: { type: 'number_input', value: '70' } } });
+  assert.equal(store.getCard(number.id, 'human').verdict.value, 70);
+
+  const iso = '2099-01-02T03:04:30.000Z';
+  const when = await create({ kind: 'datetime', predicted: [iso] });
+  const seconds = Math.floor(Date.parse(iso) / 60_000) * 60;
+  await submit('UNORMAL', await open(), { decision, selected: { value: { type: 'datetimepicker', selected_date_time: seconds } } });
+  assert.deepEqual([store.getCard(when.id, 'human').verdict.value, store.getCard(when.id, 'human').verdict.modified], [iso, false]);
+
+  const rank = await create({ kind: 'rank', options: [{ value: 'a', label: 'A' }, { value: 'b', label: 'B' }], predicted: ['b', 'a'] });
+  await press('approve', 'UNORMAL');
+  assert.deepEqual(store.getCard(rank.id, 'human').verdict.selected, ['b', 'a']);
+});
+
+test('Slack：差分の状態、コマンドの注意書き、刻み、絵文字の置き換えなし、指数表記を渡さない', async (t) => {
+  const { create, lastMessage, store } = await setup(t);
+  await create({ kind: 'diff', diff: 'diff --git a/logo.png b/logo.png\ndeleted file mode 100644\nBinary files a/logo.png and /dev/null differ\n' });
+  assert.match(JSON.stringify(lastMessage().blocks), /削除 · 中身を表示できません/);
+  await create({ kind: 'command', command: 'ls' });
+  assert.match(JSON.stringify(lastMessage().blocks), /印は目安です/);
+  const number = await create({ kind: 'number', title: ':tada:', number: { min: 0, max: 1, step: 1e-7 }, predicted: ['1e-7'] });
+  const { blocks } = lastMessage();
+  assert.equal(blocks[0].text.emoji, false);
+  assert.match(JSON.stringify(blocks), /刻み/);
+  const view = modalFor(number, store.getProject('game'), { lang: 'ja', decision: 'approve', meta: {} });
+  const input = view.blocks.find((b) => b.block_id === 'selected').element;
+  assert.deepEqual([input.initial_value, input.min_value, input.max_value], [undefined, '0', '1']);
+});

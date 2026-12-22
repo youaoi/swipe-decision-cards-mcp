@@ -379,6 +379,19 @@ export function createSlack({
     });
   }
 
+  // 入力画面の値を、回答の selected の形にする
+  function selectedFrom(card, picks) {
+    if (card.kind === 'number') return [picks.value ?? ''];
+    if (card.kind === 'datetime') {
+      if (!Number.isInteger(picks.selected_date_time)) return [];
+      const picked = picks.selected_date_time * 1000;
+      // 分の単位が変わっていなければ、予想の値（秒を含む）のままとする
+      const same = Math.floor(picked / 60_000) === Math.floor(Date.parse(card.predicted[0]) / 60_000);
+      return [same ? card.predicted[0] : new Date(picked).toISOString()];
+    }
+    return (picks.selected_options ?? [picks.selected_option].filter(Boolean)).map((o) => o.value);
+  }
+
   // 戻り値は、ack に載せる応答。エラーは入力画面の中に出す
   async function submitted(payload) {
     const received = now();
@@ -399,7 +412,7 @@ export function createSlack({
         method: 'sheet',
         reasons: (values[`reasons_${decision}`]?.value?.selected_options ?? []).map((o) => o.value),
         note: values.note?.value?.value ?? '',
-        selected: picks ? (picks.selected_options ?? [picks.selected_option].filter(Boolean)).map((o) => o.value) : undefined,
+        selected: picks ? selectedFrom(card, picks) : undefined,
       }, 'slack', { actor, expected: meta.response });
       return undefined;
     } catch (error) {

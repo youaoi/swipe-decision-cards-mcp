@@ -14,6 +14,9 @@ import {
   limitsFor,
 } from './rules.mjs';
 import { LANGUAGES, LOCALES, translator } from './web/i18n.js';
+import { findLine, parseDiff } from './web/diff.js';
+import { hasInvisible } from './web/danger.js';
+import { KINDS, VALUE_KINDS, commandWarnings, dateTimeProblem, needsDetail, parseDateTime, parseNumber, slackApprovable } from './web/kinds.js';
 
 const SYSTEM_SCHEMA = `
 CREATE TABLE IF NOT EXISTS projects(
@@ -163,12 +166,127 @@ function normalizeReasons(value, fallback) {
   return out;
 }
 
+// コマンドと差分は原文のまま保存する（改行の表記を直すと、承認した内容と実行する内容がずれる）
+function raw(value, name, max) {
+  if (value === undefined || value === null || value === '') fail('error.required', { name });
+  if (typeof value !== 'string') fail('error.string', { name });
+  if (!value.trim()) fail('error.required', { name });
+  if (length(value) > max) fail('error.tooLong', { name, max, length: length(value) });
+  return value;
+}
+
+const COMMAND_MAX = 4_000;
+const DIFF_MAX = 50_000;
+const DIFF_MAX_FILES = 30;
+const MAX_COMMENTS = 20;
+const COMMENT_MAX = 500;
+
+const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
+
+// 種類ごとの項目（command・number・datetime・rank・diff）
+function kindData(kind, input, data, limits, limit) {
+  if (kind === 'command') {
+    data.command = raw(input.command, 'command', COMMAND_MAX);
+    data.cwd = text(input.cwd, 'cwd', 500);
+  }
+  if (kind === 'diff') {
+    data.diff = raw(input.diff, 'diff', DIFF_MAX);
+    const files = parseDiff(data.diff);
+    if (!files) fail('error.diff');
+    if (files.length > DIFF_MAX_FILES) fail('error.diffFiles', { max: DIFF_MAX_FILES });
+  }
+  if (kind === 'number') {
+    const spec = input.number;
+    if (!isObject(spec) || !Number.isFinite(spec.min) || !Number.isFinite(spec.max) || spec.min >= spec.max
+      || (spec.step !== undefined && spec.step !== null && !(Number.isFinite(spec.step) && spec.step > 0))
+      || [spec.min, spec.max, spec.step ?? 0].some((n) => Math.abs(n) > Number.MAX_SAFE_INTEGER)) {
+      fail('error.numberSpec');
+    }
+    // 数字で始まる単位は、値の一部に読めてしまう
+    if (typeof spec.unit === 'string' && (hasInvisible(spec.unit) || /^\s*\p{N}/u.test(spec.unit))) fail('error.unit');
+    data.number = {
+      min: spec.min,
+      max: spec.max,
+      ...(spec.step === undefined || spec.step === null ? {} : { step: spec.step }),
+      unit: text(spec.unit, 'number.unit', 20),
+    };
+    const predicted = stringList(input.predicted, 'predicted', 1, limits.shortText).map((v) => parseNumber(data.number, v));
+    if (predicted.length !== 1 || predicted[0] === null) fail('error.numberValue');
+    data.predicted = predicted;
+  }
+  if (kind === 'datetime') {
+    const spec = input.datetime ?? {};
+    if (!isObject(spec)) fail('error.datetimeFormat');
+    data.datetime = {};
+    for (const key of ['min', 'max']) {
+      if (spec[key] === undefined || spec[key] === null || spec[key] === '') continue;
+      data.datetime[key] = parseDateTime(spec[key]) ?? fail('error.datetimeFormat');
+    }
+    const predicted = stringList(input.predicted, 'predicted', 1, limits.shortText).map(parseDateTime);
+    if (predicted.length !== 1 || predicted[0] === null) fail('error.datetimeFormat');
+    const { min, max } = data.datetime;
+    if ((min && predicted[0] < min) || (max && predicted[0] > max) || (min && max && min > max)) fail('error.datetimeRange');
+    data.predicted = predicted;
+  }
+  if (kind === 'rank') {
+    const options = input.options;
+    if (!Array.isArray(options) || options.length < 2 || options.length > 6) fail('error.options');
+    data.options = options.map((o) => ({
+      value: text(o?.value, 'options.value', limits.shortText, { required: true }),
+      label: text(o?.label, 'options.label', limits.shortText, { required: true }),
+      desc: text(o?.desc, 'options.desc', limit('options', 'yesReason')),
+    }));
+    const values = data.options.map((o) => o.value);
+    if (new Set(values).size !== values.length) fail('error.optionValueDuplicate');
+    data.predicted = stringList(input.predicted, 'predicted', 6, limits.shortText);
+    if (!isPermutation(data.predicted, values)) fail('error.rank');
+  }
+}
+
+const isPermutation = (list, values) => list.length === values.length && new Set(list).size === values.length
+  && list.every((v) => values.includes(v));
+
+// number・datetime・rank の承認の値を確かめて、そろえる。省略したら予想の値
+function answeredValue(data, input, at) {
+  const given = input === undefined ? data.predicted : stringList(input, 'selected', 6, MAX_LIMITS.shortText);
+  if (data.kind === 'rank') {
+    if (!isPermutation(given, data.options.map((o) => o.value))) fail('error.rank');
+    return given;
+  }
+  if (given.length !== 1) fail('notice.choose');
+  if (data.kind === 'number') return [parseNumber(data.number, given[0]) ?? fail('error.numberValue')];
+  const problem = dateTimeProblem(data.datetime, given[0], at);
+  if (problem) fail({ format: 'error.datetimeFormat', past: 'error.datetimePast', range: 'error.datetimeRange' }[problem]);
+  return [parseDateTime(given[0])];
+}
+
+// 行コメント。位置は差分を解析し直して確かめ、該当の行はサーバー側で写し取る
+function lineComments(data, input) {
+  if (input === undefined || input === null) return [];
+  if (!Array.isArray(input) || input.length > MAX_COMMENTS) fail('error.list', { name: 'comments', max: MAX_COMMENTS });
+  if (!input.length) return [];
+  if (data.kind !== 'diff') fail('error.commentPosition');
+  const files = parseDiff(data.diff);
+  return input.map((comment) => {
+    const side = oneOf(comment?.side, 'comments.side', ['old', 'new'], 'new');
+    const line = findLine(files, comment?.file, side, comment?.line);
+    if (!Number.isInteger(comment?.line) || !line) fail('error.commentPosition');
+    return {
+      file: comment.file,
+      line: comment.line,
+      side,
+      code: line.text,
+      text: text(comment.text, 'comments.text', COMMENT_MAX, { required: true, multiline: true }),
+    };
+  });
+}
+
 // カードの内容を検証して保存用の形にする
 // changed があれば、そこに含まれる項目だけを今の言語の上限で検査する
 function cardData(input, current, t, changed) {
   const limit = (field, key) => (changed && !(field in changed) ? MAX_LIMITS : current)[key];
   const limits = current;
-  const kind = oneOf(input.kind, 'kind', ['yesno', 'choice', 'compare'], 'yesno');
+  const kind = oneOf(input.kind, 'kind', KINDS, 'yesno');
   const data = {
     asker: text(input.asker, 'asker', limits.shortText, { required: true }),
     source: text(input.source, 'source', limits.shortText),
@@ -178,7 +296,7 @@ function cardData(input, current, t, changed) {
     supplement: text(input.supplement, 'supplement', limits.supplement, { multiline: true }),
     kind,
     yes_label: text(input.yes_label, 'yes_label', limit('yes_label', 'label'), { required: kind !== 'compare' }) || t('compare.choose'),
-    no_label: text(input.no_label, 'no_label', limit('no_label', 'label'), { required: kind === 'yesno' }) || t('card.reselect'),
+    no_label: text(input.no_label, 'no_label', limit('no_label', 'label'), { required: kind !== 'choice' && kind !== 'compare' }) || t('card.reselect'),
     yes_reason: text(input.yes_reason, 'yes_reason', limit('yes_reason', 'yesReason'), { required: kind !== 'compare' }),
     urgency: oneOf(input.urgency, 'urgency', ['urgent', 'normal', 'low'], 'normal'),
     complexity: oneOf(input.complexity, 'complexity', [1, 2, 3], 1),
@@ -266,6 +384,8 @@ function cardData(input, current, t, changed) {
     }
   }
 
+  kindData(kind, input, data, limits, limit);
+
   if (input.extra_reasons) {
     let total = 0;
     for (const key of ['approve', 'reject', 'other']) {
@@ -321,6 +441,10 @@ export function createStore({
       // 0.12.0 で足した列。回答した人（Slack から答えた場合）を残す
       if (!db.prepare('PRAGMA table_info(responses)').all().some((c) => c.name === 'actor')) {
         db.exec('ALTER TABLE responses ADD COLUMN actor TEXT');
+      }
+      // 差分カードの行コメント
+      if (!db.prepare('PRAGMA table_info(responses)').all().some((c) => c.name === 'comments')) {
+        db.exec('ALTER TABLE responses ADD COLUMN comments TEXT');
       }
       projectDbs.set(slug, db);
     }
@@ -611,6 +735,7 @@ export function createStore({
         reasons: JSON.parse(r.reasons),
         note: r.note,
         selected: JSON.parse(r.selected),
+        comments: r.comments ? JSON.parse(r.comments) : undefined,
         via: r.via,
         by: r.actor ? JSON.parse(r.actor) : undefined,
         created_at: r.created_at,
@@ -626,10 +751,12 @@ export function createStore({
     const verdict = current && {
       approved: current.decision === 'approve',
       decision: current.decision,
-      has_conditions: current.decision === 'approve' && (current.reasons.length > 0 || current.note !== ''),
+      has_conditions: current.decision === 'approve'
+        && (current.reasons.length > 0 || current.note !== '' || Boolean(current.comments)),
       reasons: current.reasons,
       note: current.note,
       selected: current.selected,
+      comments: current.comments,
       answered_rev: current.rev,
       answered_at: current.created_at,
       via: current.via,
@@ -644,6 +771,18 @@ export function createStore({
       verdict.selected_labels = verdict.selected.map((v, i) => chosen[i]?.label ?? v);
       if (chosen.some((o) => o?.meta)) {
         verdict.selected_meta = chosen.map((o) => o?.meta ?? '');
+      }
+    }
+    if (verdict?.approved && VALUE_KINDS.includes(data.kind)) {
+      // 予想と違う値で承認された。エージェントは予想ではなく、この値に従う
+      verdict.modified = JSON.stringify(verdict.selected) !== JSON.stringify(data.predicted);
+      if (data.kind === 'number') {
+        verdict.value = Number(verdict.selected[0]);
+        verdict.unit = data.number.unit;
+      }
+      if (data.kind === 'datetime') verdict.value = verdict.selected[0];
+      if (data.kind === 'rank') {
+        verdict.selected_labels = verdict.selected.map((v) => data.options.find((o) => o.value === v)?.label ?? v);
       }
     }
     const normalizedOptions = data.kind === 'compare'
@@ -769,8 +908,25 @@ export function createStore({
     }
     if (reasons.some((r) => !allowed.includes(r))) fail('error.reasonUnknown');
     const note = text(input.note, 'note', MAX_LIMITS.note);
-    if (decision === 'other' && !reasons.length && !note) fail('error.otherNeedsReason');
+    const comments = lineComments(data, input.comments);
+    if (decision === 'other' && !reasons.length && !note && !comments.length) fail('error.otherNeedsReason');
     let selected = [];
+    if (decision === 'approve' && via === 'web') {
+      // 更新前から開いている画面は、中身や値を出さないまま承認できてしまう
+      if ((data.kind === 'command' || data.kind === 'diff') && input.shown !== data.kind
+        && !(needsDetail(data) && method !== 'sheet')) fail('error.reload', {}, 409);
+      if (VALUE_KINDS.includes(data.kind) && input.selected === undefined) fail('error.reload', {}, 409);
+    }
+    if (decision === 'approve') {
+      // 中身を見ないと判断できないカードは、回答画面の詳細シートだけで承認する（通知と Slack は不可）
+      const onSheet = via === 'web' && method === 'sheet';
+      if (data.kind === 'diff' && !onSheet) fail('error.diffNeedsSheet', {}, 403);
+      if (data.kind === 'command') {
+        if (commandWarnings(data).length && !onSheet) fail('error.dangerNeedsSheet', {}, 403);
+        if (via === 'slack' && !slackApprovable(data)) fail('error.commandSlack', {}, 403);
+      }
+      if (VALUE_KINDS.includes(data.kind)) selected = answeredValue(data, input.selected, now());
+    }
     if (data.kind === 'choice' && decision === 'approve') {
       selected = input.selected === undefined ? data.predicted : stringList(input.selected, 'selected', 6, MAX_LIMITS.shortText);
       const values = data.options.map((o) => o.value);
@@ -796,10 +952,11 @@ export function createStore({
     const at = now();
     // Slack には取り消しの秒読みがないので、回答はその場で確定する
     const effectiveAt = via === 'slack' ? at : at + undoSeconds * 1000;
-    const result = db.prepare(`INSERT INTO responses(card_id, card_rev, decision, reasons, note, selected, via, created_at, effective_at, actor)
-      VALUES(?,?,?,?,?,?,?,?,?,?)`)
+    const result = db.prepare(`INSERT INTO responses(card_id, card_rev, decision, reasons, note, selected, via, created_at, effective_at, actor, comments)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?)`)
       .run(cardId, row.rev, decision, JSON.stringify(reasons), note, JSON.stringify(selected), via,
-        new Date(at).toISOString(), effectiveAt, actor ? JSON.stringify(actor) : null);
+        new Date(at).toISOString(), effectiveAt, actor ? JSON.stringify(actor) : null,
+        comments.length ? JSON.stringify(comments) : null);
     changed(cardId);
     return { response_id: Number(result.lastInsertRowid), undo_seconds: via === 'slack' ? 0 : undoSeconds, card: getCard(cardId, 'human') };
   }

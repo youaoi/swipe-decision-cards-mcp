@@ -212,6 +212,27 @@ npx -y swipe-decision-cards-mcp auth code    # --data-dir を指定して起動�
 - 理由や入力つきの承認は `has_conditions: true`（条件つき承認）になります
 - 「その他」は差し戻し（`returned`）、理由が「保留」なら `hold` です
 
+## カードの種類（コマンド・数値・日時・順位・差分）
+
+`yesno`・`choice`・`compare` のほかに、次の `kind` があります。どれも `yes_label`・`no_label`・`yes_reason` が必須で、左スワイプは否認です。
+
+| `kind` | 渡すもの | 承認のしかた | 回答（`verdict`） |
+| --- | --- | --- | --- |
+| `command` | `command`（4,000字まで）、`cwd`（任意） | 危険な操作の印がなければスワイプ可。あれば詳細を開く | `get_card` の `command` をそのまま実行する |
+| `number` | `number: {min, max, step?, unit?}`、`predicted: ["5000"]` | 予想の値をスワイプで承認。変えるときは詳細 | `value`、`unit`、`modified` |
+| `datetime` | `predicted: ["2026-12-24T09:00:00+09:00"]`（時差が必須）、`datetime: {min?, max?}` | 同上。過去と範囲外は承認できない | `value`（UTC の ISO 8601）、`modified` |
+| `rank` | `options`（2〜6件）、`predicted`（全件を並べた順） | 同上。並べ替えは上へ・下へのボタン | `selected`、`selected_labels`、`modified` |
+| `diff` | `diff`（`git diff` の出力。50,000字、30ファイルまで） | 詳細を開いて承認。行をタップしてコメント（20件まで） | `comments: [{file, line, side, code, text}]` |
+
+- `approved` が true でも `modified` が true なら、予想ではなく `value` か `selected` に従います
+- `command` は原文のまま保存します。削除・上書き、Git やデータベースの破壊的な操作、`sudo`、`curl … | sh`、見えない文字（`⟨U+202E⟩` のように表示）に印を付けます。**印は目安で、印がなくても安全とは限りません**。`risk` は自動では変わりません
+- `diff` と、印のある `command` は、スワイプ・通知のボタン・Slack からは承認できません（サーバー側で拒否します）。`--auth strict` では、この2つの承認にもパスキーの確認が必要です
+- 印には、取得して実行・Git の履歴の書き換え・上書き・消去のほか、`eval`、`base64 -d`、語の途中の引用符や `\` などの読みにくい書き方も含みます。CR（改行コードの違い）も見えない文字として表示します
+- `diff` は、削除・名前変更・権限の変更・バイナリ（中身は表示できません）を閉じた状態の見出しにも出し、開いていないファイルの件数を承認ボタンの上に出します
+- 更新前から開いたままの画面からは、`command`・`diff`・`number`・`datetime`・`rank` を承認できません。画面を読み込み直してください
+- 通知のボタンは `yesno` だけです。Slack では `number`・`datetime` を入力画面で変えられ、`rank` は予想の順での承認だけです。3,000字を超える `command` は Slack から承認できません
+- **0.12.0 以前に戻す前に、新しい種類の開いているカードは終了してください。** 古い版は中身を出さない `yesno` のように表示し、承認できてしまいます
+
 ## プロジェクトの設定
 
 画面の「設定」で、次の項目を変えられます。AI に MCP で依頼することもできます。
@@ -223,7 +244,7 @@ npx -y swipe-decision-cards-mcp auth code    # --data-dir を指定して起動�
 
 ## MCP ツール
 
-`yesno`・`choice`・`compare` はすべて**同じ `/mcp` エンドポイント**と、`create_card` / `create_upload` ツールを共用します。
+どの種類のカードも**同じ `/mcp` エンドポイント**と、`create_card` / `create_upload` ツールを共用します。
 
 | ツール | 内容 |
 | --- | --- |
@@ -231,8 +252,8 @@ npx -y swipe-decision-cards-mcp auth code    # --data-dir を指定して起動�
 | `update_project` | プロジェクトの作成・変更（名前、色、アイコン、並び順、一時停止、通知、作成方針、理由の候補） |
 | `get_settings` / `update_settings` | 設定の一覧を読む／全体の設定（言語、通知しない時間帯）を変える |
 | `create_upload` | 添付用の使い捨て URL（10分間有効）。画像20MB、動画95MB、その他50MBまで。`upload_id` は `attachments`、または `kind: "compare"` の `options[].upload_id` / `references[].upload_id` に渡す（最大12件） |
-| `create_card` | カードを作る（`kind`: `"yesno"` / `"choice"` / `"compare"`）。`guidelines_rev` が古いと拒否するので、AI は方針を読んでから作る |
-| `get_card` / `list_cards` | 回答を読む（`choice` / `compare` は `verdict.selected`、`compare` は `selected_labels` / `selected_meta`、Slack 回答時は回答者 `verdict.by` も返す）。`get_card` は設定の変更リクエストの状態も返す |
+| `create_card` | カードを作る（`kind`: `"yesno"` / `"choice"` / `"compare"` / `"command"` / `"number"` / `"datetime"` / `"rank"` / `"diff"`）。`guidelines_rev` が古いと拒否するので、AI は方針を読んでから作る |
+| `get_card` / `list_cards` | 回答を読む（`choice` / `compare` は `verdict.selected`、`compare` は `selected_labels` / `selected_meta`、`number` / `datetime` は `verdict.value`、`diff` は `verdict.comments`、Slack 回答時は回答者 `verdict.by` も返す）。`get_card` は設定の変更リクエストの状態も返す |
 | `update_card` | 直す（`rev` が上がり、前の回答は無効）／終了にする |
 | `reply_card` | 差し戻されたカードに返事をする |
 
