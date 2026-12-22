@@ -22,7 +22,9 @@
 - **Before going back to 0.12.0 or earlier, close every open card of the new kinds** (`command`, `number`, `datetime`, `rank`, `diff`). Older versions do not know them: they show them like `yesno` cards without the command or the diff, and allow approving them.
 - New MCP tool `search_cards`: find past cards that were approved or rejected. Past answers are a hint, not approval of the current action.
 - New command `ask`: create a card from a shell script and get the answer as the exit code (0 approved, 3 rejected, 4 approved with conditions, 5 on hold or returned, 6 closed or changed, 2 time limit, 1 error).
-- New command `gate -- <command>`: run a command only after it is approved without conditions on a high-risk card. It is a guard against accidents, not a sandbox.
+- New command `gate -- <command>`: run a command only after it is approved without conditions on a high-risk `command` card. It is a guard against accidents, not a sandbox.
+- A high-risk `command` card can only be approved on the details sheet, even where swiping or Slack approval of high-risk cards is allowed.
+- `doctor` also checks the answer webhook settings and send errors.
 - Answer webhook, off by default: `--answer-webhook-url` with `CARDS_ANSWER_WEBHOOK_SECRET`. Events are signed in the Standard Webhooks format and hold IDs and the status only.
 
 ## 0.12.0

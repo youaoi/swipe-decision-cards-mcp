@@ -1,20 +1,27 @@
 // カードの種類ごとの判定と表示。サーバーと画面で共有する。
-import { detectDanger, hasInvisible } from './danger.js';
+import { detectDanger, hasInvisible, visible } from './danger.js';
 
 export const KINDS = ['yesno', 'choice', 'compare', 'command', 'number', 'datetime', 'rank', 'diff'];
+export const COMMAND_MAX = 4_000;
 // Slack に全文を出せるコマンドの長さ。超えるものは Slack から承認させない
 export const SLACK_COMMAND_MAX = 3000;
 
 export const commandWarnings = (card) => [
   ...detectDanger(card.command),
-  ...(hasInvisible(card.cwd ?? '') ? [{ reason: 'invisible' }] : []),
+  ...(hasInvisible(card.cwd ?? '') || hasInvisible(card.title ?? '') ? [{ reason: 'invisible' }] : []),
 ];
+
+// command の件名は、見えない文字を番号で見せる（ほかの種類は、絵文字などを崩さないように、そのまま）
+export const titleText = (card) => (card.kind === 'command' ? visible(card.title) : card.title);
 
 // 中身を開いて確かめないと承認できない種類（重要カードの制限とは別）
 export const needsDetail = (card) => card.kind === 'diff' || (card.kind === 'command' && commandWarnings(card).length > 0);
 
+// 回答画面の詳細シートだけで承認できる種類。重要な command は、スワイプや Slack を許可する設定があっても同じ
+export const sheetOnly = (card) => needsDetail(card) || (card.kind === 'command' && card.risk === 'high');
+
 export const slackApprovable = (card) => card.kind !== 'diff'
-  && !(card.kind === 'command' && (needsDetail(card) || card.command.length > SLACK_COMMAND_MAX));
+  && !(card.kind === 'command' && (sheetOnly(card) || card.command.length > SLACK_COMMAND_MAX));
 
 const NUMBER_RE = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
 

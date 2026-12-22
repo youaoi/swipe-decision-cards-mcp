@@ -2,8 +2,15 @@
 // 本文は ID と状態だけ。承認か否認かは、受け取る側が get_card で読む
 import crypto from 'node:crypto';
 import { LOOPBACK } from './client.mjs';
+import { HOLD_REASONS } from './rules.mjs';
 
 const MAX_AGE_MS = 24 * 3600_000;
+
+// 閉じた後に送るときのために、状態は回答から決める
+const statusOf = ({ decision, reasons }) => {
+  if (decision !== 'other') return 'answered';
+  return reasons.some((r) => HOLD_REASONS.includes(r)) ? 'hold' : 'returned';
+};
 
 // 両方そろうときだけ有効。不正な値では起動しない（URL と秘密の値は、エラーに出さない）
 export function checkWebhook({ url, secret } = {}) {
@@ -52,7 +59,8 @@ export function createAnswerWebhook({ store, url, key, fetchImpl = fetch, now = 
   }
 
   async function deliver(event) {
-    // 送る直前の内容で確かめる。取り消し、答え直し、内容の更新、クローズは送らない
+    // 送る直前の内容で確かめる。取り消し、答え直し、内容の更新は送らない。
+    // 確定前に閉じた分は、閉じたときに外している
     let card;
     try {
       card = store.getCard(event.card_id);
@@ -62,13 +70,13 @@ export function createAnswerWebhook({ store, url, key, fetchImpl = fetch, now = 
     const { verdict } = card;
     // 答え直している途中は、確定か取り消しを待つ
     if (verdict?.changing && card.status !== 'closed') return store.postponeAnswerEvent(event.id, now() + 5000);
-    if (card.status === 'closed' || card.rev !== event.rev || verdict?.response_id !== event.response_id) {
+    if (card.rev !== event.rev || verdict?.response_id !== event.response_id) {
       return store.markAnswerEvent(event.id, 'skipped');
     }
     const body = JSON.stringify({
       type: 'card.answered',
       timestamp: verdict.answered_at,
-      data: { card_id: card.id, project: card.project, rev: card.rev, response_id: event.response_id, status: card.status },
+      data: { card_id: card.id, project: card.project, rev: card.rev, response_id: event.response_id, status: statusOf(verdict) },
     });
     try {
       await send(event, body);

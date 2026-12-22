@@ -68,7 +68,7 @@ test('確定してから送り、本文は ID と状態だけ', async (t) => {
   assert.equal(sent.length, 1);
 });
 
-test('取り消し、内容の更新、クローズは送らず、答え直しは最新だけ送る', async (t) => {
+test('取り消し、内容の更新、確定前のクローズは送らず、答え直しは最新だけ送る', async (t) => {
   const { store, sent, create, later } = setup(t);
   const undone = create();
   store.undo(undone.id, store.answer(undone.id, { rev: 1, decision: 'approve' }).response_id);
@@ -166,4 +166,15 @@ test('サーバーから送り、リダイレクトは追わない。設定は�
   for (let i = 0; i < 100 && !logs.length; i += 1) await new Promise((r) => setTimeout(r, 20));
   assert.deepEqual(hits, ['/hook']);
   assert.match(logs.join(), /answer webhook failed: TypeError/);
+});
+
+test('閉じる前に確定した回答は、閉じた後も送る', async (t) => {
+  const { store, sent, create, later } = setup(t, (() => { let n = 0; return () => (n++ ? 200 : 500); })());
+  const card = create();
+  store.answer(card.id, { rev: 1, decision: 'other', reasons: ['On hold'] });
+  await later(10_000); // 1回目は失敗して、再送を待つ
+  store.updateCard({ card_id: card.id, close_reason: 'done' });
+  await later(120_000);
+  assert.equal(sent.length, 2);
+  assert.equal(JSON.parse(sent[1].body).data.status, 'hold');
 });

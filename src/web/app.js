@@ -5,7 +5,7 @@ import { attachSwipe, playSwipe, settle } from '/swipe.js';
 import { detectDanger, markParts, visible } from '/danger.js';
 import { fileStates, parseDiff } from '/diff.js';
 import {
-  VALUE_KINDS, commandWarnings, constraintTexts, dateTimeProblem, dateTimeText, needsDetail, numberText, parseNumber, valueText,
+  VALUE_KINDS, commandWarnings, constraintTexts, dateTimeProblem, dateTimeText, needsDetail, numberText, parseNumber, sheetOnly, titleText, valueText,
 } from '/kinds.js';
 
 const $ = (id) => document.getElementById(id);
@@ -183,7 +183,7 @@ const cardById = (id) => state.cards.find((c) => c.id === id);
 // 一時停止中のプロジェクトのカードは、束にも一覧にも出さない
 const activeCards = () => state.cards.filter((c) => !projectOf(c.project)?.paused);
 const askerText = (card) => (card.source ? t('asker', { asker: card.asker, source: card.source }) : card.asker);
-const needsSheet = (card) => card.kind === 'compare' || needsDetail(card)
+const needsSheet = (card) => card.kind === 'compare' || sheetOnly(card)
   || (card.risk === 'high' && !projectOf(card.project).allow_swipe_high_risk);
 // 詳細で承認する理由
 const guardKey = (card) => (card.kind === 'diff' ? 'guard.diff' : needsDetail(card) ? 'guard.command' : 'guard');
@@ -1055,7 +1055,7 @@ function numberField(card, sheet) {
 function dateTimeField(card, sheet) {
   const input = h('input', {
     type: 'datetime-local',
-    'aria-label': card.title,
+    'aria-label': titleText(card),
     min: localInput(card.datetime.min),
     max: localInput(card.datetime.max),
     disabled: !sheet.editing,
@@ -1166,7 +1166,7 @@ function cardFace(card, page) {
     ? [h('div', { class: 'media' }, media(card, attachment)), h('p', { class: 'caption' }, attachment.caption || attachment.name)]
     : [
       chips(card),
-      h('h1', {}, card.title),
+      h('h1', {}, titleText(card)),
       h('div', { class: 'question' }, card.question),
       card.kind === 'choice' && optionList(card, selectedOf(card), (values) => {
         state.choice.set(card.id, values);
@@ -1176,7 +1176,7 @@ function cardFace(card, page) {
       kindFace(card),
       !isCompare && needsSheet(card) && h('p', { class: 'guard' }, icon('lock', 'inline'), t(guardKey(card))),
     ];
-  const el = h('article', { class: `card top${isCompare ? ' compare-card' : ''}`, accent: project.color, 'aria-label': card.title },
+  const el = h('article', { class: `card top${isCompare ? ' compare-card' : ''}`, accent: project.color, 'aria-label': titleText(card) },
     h('div', { class: 'bars' }, Array.from({ length: pages }, (_, i) => h('i', { class: i === page ? 'on' : '' }))),
     h('div', { class: 'card-head' }, h('span', { class: 'badge' }, `${project.emoji} ${project.name}`), h('span', { class: 'asker' }, askerText(card))),
     h('div', { class: 'card-body' }, body),
@@ -1292,7 +1292,7 @@ function listView() {
       ].filter(Boolean).join(' · ');
       return h('li', {}, h('button', { accent: project.color, onclick: () => openSheet(c.id, c.verdict?.decision ?? 'other') },
         h('span', { class: 'dot', 'aria-label': project.name }, project.emoji),
-        h('span', { class: 'row-main' }, h('strong', {}, c.title), h('small', {}, meta)),
+        h('span', { class: 'row-main' }, h('strong', {}, titleText(c)), h('small', {}, meta)),
         tone && h('span', { class: 'verdict-pill', 'data-verdict': tone },
           icon(verdictIcon(tone), 'inline'), verdictLabel(c))));
     })),
@@ -2505,13 +2505,13 @@ function openSheet(cardId, decision, draft = '', forceEdit = false) {
     role: 'dialog',
     'aria-modal': 'true',
     tabindex: '-1',
-    'aria-label': card.title,
+    'aria-label': titleText(card),
     accent: project.color,
     'data-verdict': tone,
   },
   grab,
   h('div', { class: 'dialog-head' },
-    h('h2', {}, card.title),
+    h('h2', {}, titleText(card)),
     h('button', { class: 'close', 'aria-label': t('close'), onclick: closeSheet }, icon('cross'))),
   h('div', { class: 'dialog-body' },
     verdictBanner(card, tone),

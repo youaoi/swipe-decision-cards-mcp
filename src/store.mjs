@@ -16,7 +16,7 @@ import {
 import { LANGUAGES, LOCALES, translator } from './web/i18n.js';
 import { findLine, parseDiff } from './web/diff.js';
 import { hasInvisible } from './web/danger.js';
-import { KINDS, VALUE_KINDS, commandWarnings, dateTimeProblem, needsDetail, parseDateTime, parseNumber, slackApprovable } from './web/kinds.js';
+import { COMMAND_MAX, KINDS, VALUE_KINDS, commandWarnings, dateTimeProblem, needsDetail, parseDateTime, parseNumber, slackApprovable } from './web/kinds.js';
 
 const SYSTEM_SCHEMA = `
 CREATE TABLE IF NOT EXISTS projects(
@@ -190,7 +190,6 @@ function raw(value, name, max) {
   return value;
 }
 
-const COMMAND_MAX = 4_000;
 const DIFF_MAX = 50_000;
 const DIFF_MAX_FILES = 30;
 const MAX_COMMENTS = 20;
@@ -478,10 +477,8 @@ export function createStore({
         db.close();
         fail('error.oldData');
       }
-      // 差分カードの行コメント
-      if (!db.prepare('PRAGMA table_info(responses)').all().some((c) => c.name === 'comments')) {
-        db.exec('ALTER TABLE responses ADD COLUMN comments TEXT');
-      }
+      // 差分カードの行コメント。読み取り専用では足さない（列がなくても読める）
+      if (!readOnly && !hasColumns(db, 'responses', ['comments'])) db.exec('ALTER TABLE responses ADD COLUMN comments TEXT');
       projectDbs.set(slug, db);
     }
     return db;
@@ -1046,6 +1043,8 @@ export function createStore({
       if (data.kind === 'diff' && !onSheet) fail('error.diffNeedsSheet', {}, 403);
       if (data.kind === 'command') {
         if (commandWarnings(data).length && !onSheet) fail('error.dangerNeedsSheet', {}, 403);
+        // 重要なコマンドは、スワイプや Slack を許可する設定があっても、詳細シートだけで承認する
+        if (data.risk === 'high' && !onSheet) fail(via === 'slack' ? 'error.commandSlack' : 'error.highRisk', {}, 403);
         if (via === 'slack' && !slackApprovable(data)) fail('error.commandSlack', {}, 403);
       }
       if (VALUE_KINDS.includes(data.kind)) selected = answeredValue(data, input.selected, now());
@@ -1148,7 +1147,14 @@ export function createStore({
   // 今の版の一番新しい回答を入れる。戻り値は送ってよい時刻（取り消し可能な時間の終わり）。入れなければ null
   function queueAnswerEvent(cardId) {
     const { db, row } = locate(cardId);
-    if (row.closed) return null;
+    if (row.closed) {
+      // 閉じた時点で確定していない回答は送らない。確定していた分は、閉じた後も送る
+      const skip = system.prepare("UPDATE answer_events SET sent_at = ?, error = 'skipped' WHERE card_id = ? AND response_id = ? AND sent_at IS NULL");
+      for (const { id } of db.prepare('SELECT id FROM responses WHERE card_id = ? AND effective_at > ?').all(cardId, now())) {
+        skip.run(now(), cardId, id);
+      }
+      return null;
+    }
     const response = db.prepare(`SELECT id, card_rev, effective_at FROM responses
       WHERE card_id = ? AND card_rev = ? AND undone_at IS NULL ORDER BY id DESC`).get(cardId, row.rev);
     // 回答の直後でなければ入れない（有効にする前の回答を、後の返事などで送らない）

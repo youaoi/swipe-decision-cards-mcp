@@ -54,7 +54,7 @@ test('取得して実行・git・上書き・消去・読みにくい書き方�
 });
 
 test('表示されない文字と、通常の空白以外の空白も見せる', () => {
-  for (const char of ['\r', '\u00a0', '\u3000', '\u2800', '\u3164', '\ufe0f', '\u{e0041}', '\ud800']) {
+  for (const char of ['\r', '\u00a0', '\u3000', '\u2800', '\u3164', '\ufe0f', '\u{e0041}', '\ud800', '\ue000', '\uf8ff', '\u0378', '\u{10ffff}']) {
     assert.ok(visible(`a${char}b`).startsWith('a⟨U+'), char.codePointAt(0).toString(16));
   }
   assert.equal(visible('a b\tc\nd'), 'a b\tc\nd');

@@ -59,7 +59,7 @@ async function setup(t) {
     }
     throw new Error('no card');
   };
-  const answer = (card, decision, extra = {}) => app.store.answer(card.id, { rev: card.rev, decision, method: 'sheet', ...extra });
+  const answer = (card, decision, extra = {}) => app.store.answer(card.id, { rev: card.rev, decision, method: 'sheet', shown: card.kind, ...extra });
   return { app, dir, url, apiKeyFile, run, nextCard, answer, stop };
 }
 
@@ -122,13 +122,16 @@ test('gate は条件なしの承認だけ実行し、終了コードを引き継
   const args = ['a b', "it's", '$(id)', 'x\\ny', 'bi\u202edi', ''];
   const gate = (extra = []) => run(['gate', '--project', 'game', ...extra, '--', NODE, '-e', script, '--', ...args]);
 
-  const approved = gate(['--supplement', 'why']);
+  const approved = gate(['--supplement', 'why\u202e', '--title', 'deploy\u202e']);
   const card = await nextCard();
-  assert.deepEqual([card.kind, card.risk, card.asker, card.urgency], ['yesno', 'high', 'gate', 'urgent']);
+  assert.deepEqual([card.kind, card.risk, card.asker, card.urgency], ['command', 'high', 'gate', 'urgent']);
   assert.equal(canAct({ ...card, urgency: 'normal' }), false);
-  assert.ok(card.question.startsWith('Run this command?\n'));
-  assert.ok(card.supplement.includes("'it'\\''s'") && card.supplement.includes('\\u{202e}') && !card.supplement.includes('\u202e'));
-  assert.ok(card.supplement.includes('Explanation from the caller\nwhy'));
+  assert.equal(card.question, 'Run this command?');
+  assert.equal(card.cwd, fs.realpathSync(dir));
+  assert.equal(card.command, displayCommand([NODE, '-e', script, '--', ...args]));
+  assert.ok(card.command.includes("'it'\\''s'") && card.command.includes('bi\u202edi'));
+  assert.equal(card.title, 'deploy⟨U+202E⟩');
+  assert.ok(card.supplement.includes(`Executable: ${NODE}`) && card.supplement.includes('Explanation from the caller\nwhy⟨U+202E⟩'));
   assert.ok(!fs.existsSync(marker));
   answer(card, 'approve');
   assert.equal(await approved.exited, 7, approved.stderr);
@@ -194,7 +197,11 @@ test('gate の使い方の誤り、コマンドがない、長すぎる場合は
     [125, ['gate', '--project', 'game', '--nope', '--', 'true']],
     [125, ['gate', '--project', 'game', '--urgency', 'low', '--', 'true']],
     [125, ['gate', '--project', 'none', '--', 'true']],
-    [125, ['gate', '--project', 'game', '--', 'true', 'x'.repeat(10_000)]],
+    [125, ['gate', '--project', 'game', '--', 'true', 'x'.repeat(4_000)]],
+    // gate が先頭でなければ実行しない。0 にはしない
+    [1, ['--lang', 'en', 'gate', '--project', 'game', '--', 'true']],
+    [1, ['--lang', 'en', 'gate', '--help', '--', 'true']],
+    [1, ['wait', '--card', 'gate', '--nope']],
     [127, ['gate', '--project', 'game', '--', 'no-such-command-here']],
     [126, ['gate', '--project', 'game', '--', plain]],
   ];
@@ -206,7 +213,7 @@ test('gate の使い方の誤り、コマンドがない、長すぎる場合は
 });
 
 test('gate の実行条件は、1つでも欠けたら実行しない', () => {
-  const sent = { rev: 1, kind: 'yesno', risk: 'high', question: 'q', supplement: 's', due_at: '2026-01-01T00:10:00.000Z' };
+  const sent = { rev: 1, kind: 'command', risk: 'high', question: 'q', supplement: 's', command: 'c', cwd: '/w', due_at: '2026-01-01T00:10:00.000Z' };
   const verdict = { approved: true, has_conditions: false, answered_rev: 1 };
   const card = { status: 'answered', ...sent, messages: [], verdict };
   const now = Date.parse(sent.due_at);
@@ -218,7 +225,7 @@ test('gate の実行条件は、1つでも欠けたら実行しない', () => {
   assert.equal(check({ status: 'closed' }), 'closed');
   assert.equal(check({ rev: 2 }), 'changed');
   assert.equal(check({ verdict: { ...verdict, answered_rev: 2 } }), 'changed');
-  for (const key of ['kind', 'risk', 'question', 'supplement']) assert.equal(check({ [key]: 'other' }), 'changed', key);
+  for (const key of ['kind', 'risk', 'question', 'supplement', 'command', 'cwd']) assert.equal(check({ [key]: 'other' }), 'changed', key);
   assert.equal(check({ messages: [{ text: 'x' }] }), 'message');
   assert.equal(check({ messages: undefined }), 'message');
   assert.equal(check({ verdict: null }), 'rejected');
@@ -231,17 +238,19 @@ test('gate の実行条件は、1つでも欠けたら実行しない', () => {
   assert.equal(gateVerdict({ ...card, due_at: undefined }, { ...sent, due_at: undefined }, now), 'expired');
 });
 
-test('gate のカードは、見えない文字を示し、長いコマンドは質問では省いて補足に全文を出す', () => {
-  assert.equal(displayCommand(['git', 'commit', '-m', 'a\nb\u00a0c\u200b']), "git commit -m 'a\\u{a}b\\u{a0}c\\u{200b}'");
-  const limits = limitsFor('ja');
-  const long = 'y'.repeat(500);
-  const card = buildGateCard({
-    t: translator('ja'), limits, argv: ['echo', long], file: '/bin/echo', cwd: '/w', host: 'h', dueAt: '2026-01-01T00:00:00.000Z',
+test('gate のカードは原文のコマンドを持ち、見せられない長さや cwd は作成前に断る', () => {
+  assert.equal(displayCommand(['git', 'commit', '-m', 'a\nb\u200b', '']), "git commit -m 'a\nb\u200b' ''");
+  const build = (extra) => buildGateCard({
+    t: translator('ja'), limits: limitsFor('ja'), argv: ['echo', 'x'], file: '/bin/echo', cwd: '/w', host: 'h\nfake',
+    dueAt: '2026-01-01T00:00:00.000Z', ...extra,
   });
-  assert.equal([...card.question].length, limits.question);
-  assert.match(card.question, /全文は補足/);
-  assert.ok(card.supplement.includes(long));
-  assert.doesNotMatch(card.supplement, /見えない文字/);
+  const card = build({});
+  assert.deepEqual([card.kind, card.command, card.cwd, card.question], ['command', 'echo x', '/w', '次のコマンドを実行します。よいですか？']);
+  assert.ok(card.supplement.includes('h⟨U+000A⟩fake'));
+  assert.equal(build({ argv: ['echo', 'y'.repeat(3995)] }).command.length, 4000);
+  assert.throws(() => build({ argv: ['echo', 'y'.repeat(3996)] }), /4000/);
+  for (const cwd of [' /w', '/w ', `/${'a'.repeat(500)}`]) assert.throws(() => build({ cwd }), /500/);
+  assert.throws(() => build({ supplement: 'z'.repeat(10_000) }), /--supplement/);
   assert.throws(() => resolveCommand('', {}), /not found/);
   assert.equal(resolveCommand(NODE), NODE);
 });

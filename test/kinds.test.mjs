@@ -192,3 +192,39 @@ test('刻みと日時の範囲を文にし、秒がある日時は秒まで出�
   assert.match(dateTimeText('2027-01-01T00:00:45.000Z', 'ja'), /:00:45/);
   assert.doesNotMatch(dateTimeText('2027-01-01T00:00:00.000Z', 'ja'), /:00:00/);
 });
+
+test('重要な command は、印がなくてもスワイプや Slack の許可があっても詳細シートだけで承認する', (t) => {
+  const { store, create, approve } = setup(t, { allowHighRiskSwipe: true, allowHighRiskSlack: true });
+  store.updateProject({ project: 'game', allow_swipe_high_risk: true });
+  for (const extra of [{ risk: 'high' }, { risk: 'high', title: 'deploy' }]) {
+    const card = create(command('npm test', extra));
+    for (const [method, via] of [['swipe', 'web'], ['button', 'web'], ['button', 'slack'], ['sheet', 'slack']]) {
+      assert.throws(() => approve(card, { method }, via), forbidden, `${method} ${via}`);
+    }
+    assert.equal(store.getCard(card.id).status, 'open');
+    assert.equal(approve(card).approved, true);
+  }
+  // command の件名の見えない文字も、印を付ける
+  assert.throws(() => approve(create(command('npm test', { title: 'a\u202eb' })), { method: 'swipe' }), forbidden);
+});
+
+test('comments 列がないデータは、読み取り専用では列を足さずに読める', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cards-ro-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const writer = createStore({ dataDir: dir, lang: 'en' });
+  writer.updateProject({ project: 'game' });
+  const card = writer.createCard({
+    project: 'game', guidelines_rev: 1, asker: 'a', title: 't', question: 'q', yes_label: 'Yes', no_label: 'No', yes_reason: 'r',
+  });
+  writer.answer(card.id, { rev: 1, decision: 'approve' });
+  writer.close();
+  const db = new DatabaseSync(path.join(dir, 'projects', 'game.sqlite'));
+  db.exec('ALTER TABLE responses DROP COLUMN comments');
+  db.close();
+  const reader = createStore({ dataDir: dir, lang: 'en', readOnly: true });
+  assert.equal(reader.getCard(card.id, 'human').verdict.approved, true);
+  reader.close();
+  const check = new DatabaseSync(path.join(dir, 'projects', 'game.sqlite'));
+  assert.ok(!check.prepare('PRAGMA table_info(responses)').all().some((c) => c.name === 'comments'));
+  check.close();
+});

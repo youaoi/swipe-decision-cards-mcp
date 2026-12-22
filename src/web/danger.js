@@ -1,8 +1,8 @@
 // コマンドの危険な箇所の検出と、見えない文字の可視化。サーバーと画面で共有する。
 // 検出は目安で、印がなくても安全とは限らない。長い入力でも止まらないように、正規表現は後戻りしない形にする。
 
-// 制御文字（CR を含む）、書式文字、行区切り、表示されない文字、通常の空白以外の空白。改行・タブ・空白は除く
-const INVISIBLE = /(?![\n\t ])[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\p{Zs}\p{Default_Ignorable_Code_Point}\u2800]/gu;
+// 制御文字（CR を含む）、書式文字、私用領域、未割り当て、行区切り、表示されない文字、通常の空白以外の空白。改行・タブ・空白は除く
+const INVISIBLE = /(?![\n\t ])[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\p{Zl}\p{Zp}\p{Zs}\p{Default_Ignorable_Code_Point}\u2800]/gu;
 const codePoint = (char) => `⟨U+${char.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}⟩`;
 
 // 表示順の偽装（Trojan Source）は textContent では防げないので、文字の番号にして見せる
