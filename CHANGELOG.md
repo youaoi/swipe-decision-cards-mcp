@@ -34,6 +34,7 @@
 - Long words no longer push the undo button or the answer history off the screen.
 - Only one `restore` can run on a data directory at a time, and `upgrade` compares the data file itself (not the project names) with the one the running server uses.
 - `datetime` values are kept to whole seconds, so two approved values never look the same while being different.
+- The free text field of the answer sheet grows with the text, and while it has focus the decision buttons and reason choices are folded away to make room. Line comment fields of diffs grow too.
 
 ## 0.12.0
 

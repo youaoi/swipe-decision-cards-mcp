@@ -915,6 +915,7 @@ function diffView(card, sheet) {
   const files = parseDiff(card.diff) ?? [];
   const sent = card.verdict?.comments ?? [];
   const drafts = () => state.comments.get(commentKey(card));
+  let unfold;
   const lineView = (file, line) => {
     if (line.kind === 'note') return h('span', { class: 'diff-line eq' }, diffText(line));
     const side = line.kind === 'del' ? 'old' : 'new';
@@ -925,6 +926,16 @@ function diffView(card, sheet) {
       const label = t('diff.commentAt', { file: visible(file.path), line: `${number}${side === 'old' ? t('diff.before') : ''}` });
       const area = h('textarea', { rows: '2', maxlength: '500', 'aria-label': label, placeholder: t('diff.comment') });
       area.value = drafts()?.get(key)?.text ?? '';
+      autoGrow(area);
+      // 低い画面でも書いている行が見えるように、判定ボタンと理由を畳む
+      const fold = (on) => area.closest('.dialog')?.querySelector('.panel')?.classList.toggle('commenting', on);
+      area.addEventListener('focus', () => {
+        clearTimeout(unfold);
+        fold(true);
+      });
+      area.addEventListener('blur', () => {
+        unfold = setTimeout(() => fold(false), 250);
+      });
       area.addEventListener('input', () => {
         const map = drafts() ?? new Map();
         if (area.value.trim()) map.set(key, { file: file.path, line: number, side, text: area.value });
@@ -2297,12 +2308,27 @@ function verdictText(card, response) {
   return parts.join(' ／ ');
 }
 
+// 入力した行に合わせて高くする。上限は CSS の max-height で、超えた分は欄の中でスクロールする
+function autoGrow(area) {
+  const fit = () => {
+    area.style.height = 'auto';
+    if (area.scrollHeight) area.style.height = `${area.scrollHeight + 2}px`;
+  };
+  area.addEventListener('input', fit);
+  // 閉じたファイルの中の欄は、作った時点では高さを測れない
+  area.addEventListener('focus', fit);
+  area.fit = fit;
+  requestAnimationFrame(fit);
+  return area;
+}
+
 function answerPanel(card, sheet) {
   const project = projectOf(card.project);
   const decisions = h('div', { class: 'actions' });
   const reasons = h('div', { class: 'options', role: 'group', 'aria-label': t('sheet.reasons') });
   const note = h('textarea', { rows: card.kind === 'compare' ? '1' : '2', maxlength: '2000', placeholder: t('sheet.note'), 'aria-label': t('sheet.note') });
   note.value = sheet.note;
+  autoGrow(note);
   const send = h('button', { class: 'send' });
 
   const unopened = h('p', { class: 'note unopened' });
@@ -2367,6 +2393,19 @@ function answerPanel(card, sheet) {
     }
   };
   sheet.updatePanel = updateSend;
+  // 入力中は判定ボタンと理由の選択肢を畳んで、書く場所を広げる
+  let collapse;
+  note.addEventListener('focus', () => {
+    clearTimeout(collapse);
+    panel.classList.add('writing');
+  });
+  // すぐ戻すと、押そうとしたボタンの位置がずれて押せなくなる
+  note.addEventListener('blur', () => {
+    collapse = setTimeout(() => {
+      panel.classList.remove('writing');
+      note.fit(); // 入力中の高さが残らないように、測り直す
+    }, 250);
+  });
   note.addEventListener('input', () => {
     sheet.note = note.value;
     updateSend();

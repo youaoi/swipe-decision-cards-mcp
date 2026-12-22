@@ -283,7 +283,10 @@ svg.inline { width: 13px; height: 13px; margin-right: 4px; vertical-align: -2px;
 .panel :focus-visible { outline-color: var(--accent); }
 .panel > * { flex: none; }
 .panel .actions { gap: 44px; padding: 0; }
-.panel textarea { width: 100%; padding: 8px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); resize: none; font-size: 16px; }
+.panel textarea { width: 100%; padding: 8px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); resize: none; font-size: 16px; max-height: 40dvh; }
+.panel.writing > .actions, .panel.writing > .options,
+.panel.commenting > .actions, .panel.commenting > .options { display: none; }
+.panel.writing textarea { min-height: min(9em, 30dvh); }
 .send { position: sticky; bottom: 0; padding: 12px; border-radius: 99px; background: var(--accent); color: var(--on-accent); font-weight: 700; transition: background-color .18s ease, color .18s ease, transform .12s cubic-bezier(.2, .8, .2, 1); }
 .send:active:not(:disabled) { transform: scale(.97); }
 
@@ -619,7 +622,7 @@ main.login > :last-child { margin-bottom: auto; }
 .code-diff .diff-line.del { text-decoration: none; }
 .code-diff .diff-line.hunk { color: var(--muted); }
 .diff-number { display: inline-block; min-width: 2.5em; color: var(--muted); user-select: none; }
-.line-comment textarea { width: 100%; margin: 4px 0; padding: 6px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); font-size: 16px; resize: vertical; }
+.line-comment textarea { width: 100%; margin: 4px 0; padding: 6px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); font-size: 16px; resize: vertical; max-height: 40dvh; }
 .big-value { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 0; text-align: center; }
 .big-value strong { font-size: 30px; line-height: 1.4; overflow-wrap: anywhere; }
 .big-value small { color: var(--muted); }
