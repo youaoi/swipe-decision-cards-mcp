@@ -601,8 +601,9 @@ export function createStore({
   function view(slug, row, viewer) {
     const db = projectDb(slug);
     const data = JSON.parse(row.data);
-    const responses = db.prepare('SELECT * FROM responses WHERE card_id = ? AND undone_at IS NULL ORDER BY id').all(row.id)
-      .filter((r) => viewer === 'human' || r.effective_at <= now())
+    const rows = db.prepare('SELECT * FROM responses WHERE card_id = ? AND undone_at IS NULL ORDER BY id').all(row.id);
+    const visible = (r) => viewer === 'human' || r.effective_at <= now();
+    const responses = rows.filter(visible)
       .map((r) => ({
         id: r.id,
         rev: r.card_rev,
@@ -636,6 +637,8 @@ export function createStore({
       response_id: current.id,
       revised: responses.filter((r) => r.rev === row.rev).length > 1,
     };
+    // 答え直しの取り消し可能な時間内は、前の回答のまま実行させない。新しい回答の中身は見せない
+    if (verdict && rows.some((r) => r.card_rev === row.rev && !visible(r))) verdict.changing = true;
     if (verdict && data.kind === 'compare' && verdict.selected.length) {
       const chosen = verdict.selected.map((v) => data.options.find((o) => o.value === v));
       verdict.selected_labels = verdict.selected.map((v, i) => chosen[i]?.label ?? v);

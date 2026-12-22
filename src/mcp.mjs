@@ -150,7 +150,7 @@ function toolsFor(lang, guarded, waitCommand = false) {
     },
     {
       name: 'get_card',
-      description: 'Read a card and its answer. status open means unanswered. verdict is the answer (for choice/compare, check verdict.selected, plus selected_labels and selected_meta for compare; when answered from Slack, verdict.by holds the responder { id, name }). An id starting with r_ is a setting change request (status pending, approved, rejected, stale or replaced).',
+      description: 'Read a card and its answer. status open means unanswered. verdict is the answer (for choice/compare, check verdict.selected, plus selected_labels and selected_meta for compare; when answered from Slack, verdict.by holds the responder { id, name }). While verdict.changing is true, the user is changing the answer: do not act on it, read the card again. An id starting with r_ is a setting change request (status pending, approved, rejected, stale or replaced).',
       inputSchema: object({ card_id: str('Card ID') }, ['card_id']),
     },
     {
@@ -182,7 +182,7 @@ function toolsFor(lang, guarded, waitCommand = false) {
 
 const summary = (c) => ({
   card_id: c.id, project: c.project, asker: c.asker, title: c.title, status: c.status, rev: c.rev,
-  urgency: c.urgency, verdict: c.verdict && { approved: c.verdict.approved, decision: c.verdict.decision, has_conditions: c.verdict.has_conditions },
+  urgency: c.urgency, verdict: c.verdict && { approved: c.verdict.approved, decision: c.verdict.decision, has_conditions: c.verdict.has_conditions, changing: c.verdict.changing },
 });
 
 // changes があれば（認証が有効なら）、安全に関わる設定の変更は承認待ちにする

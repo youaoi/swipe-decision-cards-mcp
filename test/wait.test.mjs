@@ -7,6 +7,7 @@ import test from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { startApp } from '../src/app.mjs';
+import { createStore } from '../src/store.mjs';
 import { waitForCard } from '../src/wait.mjs';
 
 async function setup(t, options = {}) {
@@ -91,4 +92,29 @@ test('wait_command の案内は、オプションが有効なときだけ載せ�
   const desc = async (s) => (await s.client.listTools()).tools.find((x) => x.name === 'create_card').description;
   assert.doesNotMatch(await desc(off), /wait_command/);
   assert.match(await desc(on), /wait_command/);
+});
+
+test('答え直しの取り消し可能な時間内は、verdict.changing が付き、wait は待ち続ける', async (t) => {
+  let now = Date.parse('2026-01-01T00:00:00Z');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cards-changing-'));
+  const store = createStore({ dataDir: dir, lang: 'en', undoSeconds: 5, now: () => now });
+  t.after(() => {
+    store.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  store.updateProject({ project: 'game' });
+  const { id } = store.createCard({ project: 'game', guidelines_rev: 1, asker: 'a', title: 'T', question: 'Build it?', yes_label: 'Build', no_label: 'Skip', yes_reason: 'ok' });
+  store.answer(id, { rev: 1, decision: 'approve', method: 'button' });
+  assert.equal(store.getCard(id).verdict, null);
+  now += 6000;
+  assert.equal(store.getCard(id).verdict.changing, undefined);
+  store.answer(id, { rev: 1, decision: 'reject', method: 'button' });
+  const pending = store.getCard(id);
+  assert.equal(pending.verdict.approved, true);
+  assert.equal(pending.verdict.changing, true);
+  const waiting = await waitForCard({ store, cardId: id, timeoutMs: 0 });
+  assert.equal(waiting.done, false);
+  now += 6000;
+  assert.equal(store.getCard(id).verdict.approved, false);
+  assert.equal(store.getCard(id).verdict.changing, undefined);
 });

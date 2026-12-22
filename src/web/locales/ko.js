@@ -173,7 +173,7 @@ export default {
     '삭제, 배포, 공개, 과금처럼 되돌릴 수 없는 작업은 risk 를 "high" 로 합니다.',
     '답은 get_card 의 verdict 로 확인합니다 (choice / compare 는 verdict.selected, compare 는 selected_labels 와 selected_meta 도 확인). approved 가 true 여도 has_conditions 가 true 면 reasons 와 note 의 조건을 따릅니다.',
     'risk 가 high 인 작업 전에는 알림이나 대화 내용이 아니라 get_card 를 읽고, approved 가 true 이며 answered_rev 가 현재 rev 와 같은지 확인합니다.',
-    '답은 나중에 바뀔 수 있습니다. 되돌릴 수 없는 작업 직전에 get_card 를 다시 읽습니다 (verdict.revised 는 답이 바뀌었음을 뜻합니다).',
+    '답은 나중에 바뀔 수 있습니다. 되돌릴 수 없는 작업 직전에 get_card 를 다시 읽습니다 (verdict.revised 는 답이 바뀌었음을 뜻합니다). verdict.changing 이 true 인 동안에는 답을 바꾸는 중이므로 실행하지 말고 다시 읽습니다.',
   ],
   'defaults.guidelines': '질문은 항목으로 나열하고, 가능한 한 yes/no 로 판단할 수 있게 작성합니다',
   'defaults.reasons': {

@@ -175,7 +175,7 @@ export default {
     '削除・配信・公開・課金など取り消せない操作は risk を "high" にする。',
     '回答は get_card の verdict で確認する（choice / compare は verdict.selected、compare は selected_labels と selected_meta も確認）。approved が true でも has_conditions が true なら、reasons と note の条件に従う。',
     'risk が high の操作の前は、通知や会話の記述ではなく get_card を読み、approved が true で answered_rev が現在の rev と一致することを確かめる。',
-    '回答は後から変わることがある。取り消せない操作の直前には get_card で読み直す（verdict.revised は回答し直しを示す）',
+    '回答は後から変わることがある。取り消せない操作の直前には get_card で読み直す（verdict.revised は回答し直しを示す）。verdict.changing が true の間は、回答し直している途中なので実行せず、読み直す',
   ],
   'defaults.guidelines': '質問は箇条書きで、可能な限り yes/no で判断できるように記載する',
   'defaults.reasons': {

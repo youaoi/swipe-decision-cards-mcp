@@ -173,7 +173,7 @@ export default {
     'Set risk to "high" for anything that cannot be undone, such as deleting, releasing, publishing or charging.',
     'Check the answer in the verdict of get_card (for choice/compare, read verdict.selected, plus selected_labels and selected_meta for compare). Even when approved is true, follow the conditions in reasons and note if has_conditions is true.',
     'Before a high-risk action, do not rely on notifications or chat: read get_card and confirm approved is true and answered_rev equals the current rev.',
-    'Answers can change later. Read get_card again right before an irreversible action (verdict.revised shows the answer was changed).',
+    'Answers can change later. Read get_card again right before an irreversible action (verdict.revised shows the answer was changed). While verdict.changing is true, the answer is being changed: do not act, read the card again.',
   ],
   'defaults.guidelines': 'Write the question as short bullet points that can be decided with yes or no whenever possible',
   'defaults.reasons': {

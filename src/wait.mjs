@@ -15,7 +15,8 @@ export async function waitForCard({ store, cardId, timeoutMs, intervalMs = 2000,
   const until = now() + timeoutMs;
   for (;;) {
     const card = store.getCard(cardId);
-    if (card.status !== 'open') {
+    // 答え直している途中は、確定するまで待つ
+    if (card.status !== 'open' && !card.verdict?.changing) {
       return { done: true, card_id: card.id, rev: card.rev, status: card.status, verdict: card.verdict };
     }
     if (now() >= until) return { done: false, card_id: card.id, rev: card.rev, status: card.status };

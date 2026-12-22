@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- While an answer is being changed (during the undo time), `verdict.changing` is true and `wait` keeps waiting, so the agent does not act on the earlier approval.
+
 ## 0.12.0
 
 - Cards can be posted to Slack and answered there (including comparison cards with `kind: "compare"`, blind mode hiding, and thread details). Each project has its own channel and approvers, with three roles: administrators, high-risk approvers and approvers. The server connects with Socket Mode, so nothing is exposed to the internet, and no dependency was added. High-risk cards can be approved from Slack only with `--allow-high-risk-slack`. See [docs/slack.md](docs/slack.md).

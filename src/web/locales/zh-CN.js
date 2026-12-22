@@ -173,7 +173,7 @@ export default {
     '删除、发布、公开、收费等无法撤销的操作请将 risk 设为 "high"。',
     '用 get_card 的 verdict 确认回答（choice / compare 查看 verdict.selected，compare 同时查看 selected_labels 和 selected_meta）。即使 approved 为 true，若 has_conditions 为 true，须遵守 reasons 和 note 中的条件。',
     '执行 risk 为 high 的操作前，不要依据通知或对话内容，应读取 get_card，确认 approved 为 true 且 answered_rev 与当前 rev 一致。',
-    '回答之后可能改变。执行不可撤销的操作前请重新读取 get_card（verdict.revised 表示回答被修改过）。',
+    '回答之后可能改变。执行不可撤销的操作前请重新读取 get_card（verdict.revised 表示回答被修改过）。verdict.changing 为 true 时，用户正在修改回答：请勿执行，稍后重新读取。',
   ],
   'defaults.guidelines': '问题用要点列出，尽量能用 yes/no 判断',
   'defaults.reasons': {

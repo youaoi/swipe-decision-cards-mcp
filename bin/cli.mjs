@@ -135,20 +135,26 @@ async function runWait() {
   }
 }
 
-if (positionals[0] === 'wait' && positionals.length === 1) {
-  await runWait();
-  process.exit();
-}
-if (values.card || values.timeout) exitWithUsage('--card and --timeout are only for wait');
+// コマンドごとの処理。args は名前の後ろに取る引数の数、options はそのコマンドだけで使える指定。
+// ほかのコマンドの options は拒否する
+const COMMANDS = {
+  'auth code': { options: ['open'], run: () => runAuth('code') },
+  'auth reset': { options: [], run: () => runAuth('reset') },
+  wait: { options: ['card', 'timeout'], run: runWait },
+};
 
-if (positionals.length) {
-  const [group, command, ...extra] = positionals;
-  if (group !== 'auth' || !['code', 'reset'].includes(command) || extra.length) exitWithUsage(`Unknown command: ${positionals.join(' ')}`);
-  if (values.open && command !== 'code') exitWithUsage('--open is only for auth code');
-  await runAuth(command);
+const name = Object.keys(COMMANDS).find((key) => key.split(' ').every((word, i) => positionals[i] === word));
+const command = COMMANDS[name];
+const args = positionals.slice(name?.split(' ').length ?? 0);
+if (positionals.length && (!command || args.length !== (command.args ?? 0))) exitWithUsage(`Unknown command: ${positionals.join(' ')}`);
+for (const [owner, { options }] of Object.entries(COMMANDS)) {
+  const wrong = options.find((option) => values[option] !== undefined && !command?.options.includes(option));
+  if (wrong) exitWithUsage(`--${wrong} is only for ${owner}`);
+}
+if (command) {
+  await command.run(args);
   process.exit();
 }
-if (values.open) exitWithUsage('--open is only for auth code');
 
 function port(name, value) {
   const number = Number(value);
