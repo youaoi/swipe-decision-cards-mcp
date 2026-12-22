@@ -367,9 +367,25 @@ async function manualRefresh() {
 
 // ホーム画面のアイコンに、回答待ちの枚数を出す
 function updateBadge() {
+  void closeAnsweredNotifications();
   if (!('setAppBadge' in navigator)) return;
   const count = activeCards().filter((c) => c.status === 'open').length;
   (count > 0 ? navigator.setAppBadge(count) : navigator.clearAppBadge()).catch(() => {});
+}
+
+// 回答済みのカードの通知を、この端末の通知センターから消す（まとめ通知は、回答待ちがなくなったとき）
+async function closeAnsweredNotifications() {
+  if (!('serviceWorker' in navigator) || !state.loaded) return;
+  try {
+    const reg = await navigator.serviceWorker.getRegistration();
+    const notes = (await reg?.getNotifications?.()) ?? [];
+    const open = new Set(activeCards().filter((c) => c.status === 'open').map((c) => c.id));
+    for (const n of notes) {
+      if (n.tag === 'digest' ? open.size === 0 : n.tag && !open.has(n.tag)) n.close();
+    }
+  } catch {
+    // 通知を閉じられなくても、画面の動作には影響しない
+  }
 }
 
 const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
