@@ -24,11 +24,10 @@ const WORDS = [
   ['sudo', word('sudo|doas')],
   ['obscure', word('eval')],
   // 文字コードで書いた語（$'\x72\x6d'）、語の途中の展開（r$@m）、16進からの復元
-  ['obscure', /\$'[^']{0,200}?\\[0-7xuU]/g],
-  ['obscure', /(?<=[A-Za-z])\$(?:[@*]|\{[^}\n]{0,100}\})(?=[A-Za-z])/g],
+  // 英字になる番号だけを見る（色の指定 \033 などは含めない）
+  ['obscure', /\$'[^']{0,200}?\\(?:x[4-7][0-9a-fA-F]|1[0-7][0-7]|u00[4-7][0-9a-fA-F])/g],
+  ['obscure', /(?<=[A-Za-z])\$(?:[@*]|\{\w\})(?=[A-Za-z])/g],
   ['obscure', /(?<![\w-])xxd[ \t]+(?:-[a-zA-Z]+[ \t]+)*-r(?![\w-])/g],
-  // 別のコマンドの出力を、そのままシェルで実行する
-  ['obscure', /(?<!\|)\|(?!\|)&?[ \t]*(?:(?:sudo|env|exec|command|nohup)[ \t]+)*(?:[\w./]*\/)?(?:sh|bash|zsh|dash|ksh|fish)(?![\w-])/g],
 ];
 
 // 1つのコマンドの中に、すべてがそろったら印を付ける（語ごとに調べて、後戻りを避ける）
@@ -71,7 +70,7 @@ const TOGETHER = [
   ['infra', ['gcloud'], /(?<![\w-])delete(?![\w-])/],
   ['infra', ['aws'], /(?<![\w-])(?:delete-[\w-]+|terminate-[\w-]+)/],
   ['infra', ['aws', 's3'], /(?<![\w-])rb(?![\w-])/],
-  ['delete', ['curl'], /(?<!\S)(?:-[a-zA-Z]*X[ \t=]*|--request[ \t=]+)['"]?DELETE(?![\w-])/i],
+  ['delete', ['curl'], /(?<!\S)(?:-[a-zA-Z]*X[ \t=]*|--request[ \t=]+)['"]?(?:DELETE|delete)(?![\w-])/],
   ['delete', ['gh', 'api'], /(?<!\S)(?:-X|--method)[ \t=]*['"]?DELETE(?![\w-])/i],
   ['infra', ['az'], /(?<![\w-])delete(?![\w-])/],
   ['delete', ['gh'], /(?<![\w-])delete(?![\w-])/],
@@ -114,6 +113,14 @@ function redirects(command, add) {
 }
 
 const RUNNERS = '(?:sh|bash|zsh|dash|ksh|fish|python[\\d.]*|node|perl|ruby|php)';
+
+// 別のコマンドの出力を、そのままシェルで実行する（引用符の中の | は除く）
+function pipedShell(source, add) {
+  const quoted = quotedPositions(source);
+  for (const match of source.matchAll(/(?<!\|)\|(?!\|)&?[ \t]*(?:(?:sudo|env|exec|command|nohup)[ \t]+)*(?:[\w./]*\/)?(?:sh|bash|zsh|dash|ksh|fish)(?![\w-])/g)) {
+    if (!quoted.has(match.index)) add('obscure', match.index, match.index + match[0].length);
+  }
+}
 
 // 取得した内容の実行（パイプ、プロセス置換、コマンド置換、保存してから実行）
 function downloads(source, add) {
@@ -186,6 +193,7 @@ export function detectDanger(command) {
   for (const match of original.matchAll(/(?<=[A-Za-z])\\\n(?=[A-Za-z])/g)) add('obscure', match.index, match.index + 2);
   redirects(source, add);
   downloads(source, add);
+  pipedShell(source, add);
   brokenWords(source, add);
   for (const match of original.matchAll(INVISIBLE)) add('invisible', match.index, match.index + match[0].length);
   return found.sort((a, b) => a.start - b.start || b.end - a.end);

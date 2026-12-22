@@ -204,8 +204,13 @@ export function createSlack({
   function sweep() {
     for (const { slug, paused } of store.listProjects()) {
       if (paused || !projects.has(slug)) continue;
-      for (const id of store.unclosedCardIds(slug)) {
-        if (!store.slackPost(id) && store.getCard(id, 'human').status === 'open') store.slackTouch(id);
+      // 1つのプロジェクトが読めなくても、残りは処理する
+      try {
+        for (const id of store.unclosedCardIds(slug)) {
+          if (!store.slackPost(id) && store.getCard(id, 'human').status === 'open') store.slackTouch(id);
+        }
+      } catch (error) {
+        report(`job failed (${slug})`, error);
       }
     }
   }
@@ -404,6 +409,9 @@ export function createSlack({
       const decision = values.decision?.decision?.selected_option?.value;
       if (!['approve', 'reject', 'other'].includes(decision)) fail('slack.pickDecision');
       const actor = await authorize(payload, found, decision === 'approve' && card.risk === 'high');
+      // 承認の入力欄が出る前に送ると、見せていない値で承認してしまう。入力欄のない rank は、本文に出した順を使う
+      if (decision === 'approve' && !values.selected && card.kind !== 'rank' && card.verdict?.approved
+        && card.verdict.selected?.length) fail('notice.choose');
       // 期限を過ぎると画面は失敗と表示するので、保存もしない
       if (now() - received > SUBMIT_DEADLINE) fail('slack.checkFailed', {}, 502);
       const picks = values.selected?.value;
@@ -413,8 +421,8 @@ export function createSlack({
         method: 'sheet',
         reasons: (values[`reasons_${decision}`]?.value?.selected_options ?? []).map((o) => o.value),
         note: values.note?.value?.value ?? '',
-        // 入力欄がない場合（rank など）は、承認済みの値を予想に戻さない
-        selected: picks ? selectedFrom(card, picks) : card.verdict?.approved ? card.verdict.selected : undefined,
+        selected: picks ? selectedFrom(card, picks)
+          : card.kind === 'rank' && card.verdict?.approved ? card.verdict.selected : undefined,
       }, 'slack', { actor, expected: meta.response });
       return undefined;
     } catch (error) {

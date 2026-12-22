@@ -29,6 +29,11 @@
 - `create_card`, `create_cards` and `update_card` now reject unknown fields, and `command`, `cwd`, `diff`, `number` or `datetime` on a card of another kind, instead of dropping them.
 - Changing an answer from Slack starts from the approved value, not from the prediction.
 - A damaged project database no longer stops the server from starting.
+- A high-risk or highlighted `command` card can be approved on the web screen only after the sheet was scrolled to its end.
+- Lists and Slack keep working for the other projects when one project database cannot be read.
+- Long words no longer push the undo button or the answer history off the screen.
+- Only one `restore` can run on a data directory at a time, and `upgrade` compares the data file itself (not the project names) with the one the running server uses.
+- `datetime` values are kept to whole seconds, so two approved values never look the same while being different.
 
 ## 0.12.0
 

@@ -767,7 +767,7 @@ test('Slack：差分の状態、コマンドの注意書き、刻み、絵文字
 
 test('回答し直すときは、予想ではなく承認済みの値から始める', async (t) => {
   const { store, create, press, submit, slackApi } = await setup(t);
-  const decision = { decision: { selected_option: { value: 'approve' } } };
+  const decision = radio('approve');
   const approveOnWeb = async (card, selected) => {
     store.answer(card.id, { rev: card.rev, decision: 'approve', method: 'sheet', shown: card.kind, selected }, 'web');
     await settle();
@@ -778,15 +778,19 @@ test('回答し直すときは、予想ではなく承認済みの値から始�
   const rank = await create({ kind: 'rank', options: [{ value: 'a', label: 'A' }, { value: 'b', label: 'B' }], predicted: ['a', 'b'] });
   const rankView = await approveOnWeb(rank, ['b', 'a']);
   assert.match(JSON.stringify(rankView.blocks), /1\. B/);
-  await submit('UNORMAL', rankView, { ...decision, note: { value: { value: 'メモ' } } });
+  await submit('UNORMAL', rankView, { decision, note: { value: { value: 'メモ' } } });
   const answered = store.getCard(rank.id, 'human').verdict;
-  assert.deepEqual([answered.selected, answered.modified], [['b', 'a'], true]);
+  assert.deepEqual([answered.via, answered.note, answered.selected, answered.modified], ['slack', 'メモ', ['b', 'a'], true]);
 
   const number = await create({ kind: 'number', number: { min: 0, max: 100 }, predicted: ['50'] });
   const numberView = await approveOnWeb(number, ['30']);
   // 承認を選び直した画面の入力欄も、承認済みの値
   const reopened = modalFor(store.getCard(number.id, 'human'), store.getProject('game'), { lang: 'ja', decision: 'approve', meta: {} });
   assert.equal(reopened.blocks.find((b) => b.block_id === 'selected').element.initial_value, '30');
-  await submit('UNORMAL', numberView, decision);
-  assert.equal(store.getCard(number.id, 'human').verdict.value, 30);
+  // 入力欄が出る前の送信は、承認にしない
+  await submit('UNORMAL', numberView, { decision });
+  assert.equal(store.getCard(number.id, 'human').verdict.via, 'web');
+  await submit('UNORMAL', numberView, { decision, selected: { value: { type: 'number_input', value: '30' } } });
+  const changed = store.getCard(number.id, 'human').verdict;
+  assert.deepEqual([changed.via, changed.value], ['slack', 30]);
 });

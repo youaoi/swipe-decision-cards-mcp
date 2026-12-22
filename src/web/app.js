@@ -2359,6 +2359,12 @@ function answerPanel(card, sheet) {
       || commented > 20
       || (card.kind === 'compare' && sheet.decision === 'approve' && !sheet.selected.length)
       || (sheet.decision === 'approve' && Boolean(valueError(card, sheet.selected)));
+    // 長いコマンドは、末尾まで表示してから承認する
+    if (card.kind === 'command' && sheetOnly(card) && sheet.decision === 'approve' && !sheet.seenEnd) {
+      send.textContent = t('command.readToEnd');
+      send.disabled = true;
+      requestAnimationFrame(() => sheet.checkEnd?.());
+    }
   };
   sheet.updatePanel = updateSend;
   note.addEventListener('input', () => {
@@ -2535,6 +2541,15 @@ function openSheet(cardId, decision, draft = '', forceEdit = false) {
   $('sheet').replaceChildren(backdrop, dialog);
   $('app').inert = true;
   dialog.focus();
+  const body = dialog.querySelector('.dialog-body');
+  sheet.checkEnd = () => {
+    if (sheet.seenEnd || !body.clientHeight || body.scrollTop + body.clientHeight < body.scrollHeight - 4) return;
+    sheet.seenEnd = true;
+    sheet.updatePanel?.();
+  };
+  body.addEventListener('scroll', sheet.checkEnd, { passive: true });
+  // 監視を始めた直後と、画面の回転などで大きさが変わったときに呼ばれる
+  new ResizeObserver(sheet.checkEnd).observe(body);
 }
 
 // ---- 起動 ----

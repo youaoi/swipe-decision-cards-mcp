@@ -64,6 +64,6 @@ export const sha256 = (file) => crypto.createHash('sha256').update(fs.readFileSy
 // data-dir の中身（パスと内容のハッシュ）。SQLite の補助ファイルは、読むだけでも作られるので除く
 export function snapshot(dir) {
   return fs.readdirSync(dir, { recursive: true }).map(String).sort()
-    .filter((rel) => !/-(wal|shm)$/.test(rel) && fs.statSync(path.join(dir, rel)).isFile())
+    .filter((rel) => !/-(wal|shm)$/.test(rel) && !rel.startsWith('.restore-lock') && fs.statSync(path.join(dir, rel)).isFile())
     .map((rel) => `${rel} ${sha256(path.join(dir, rel))}`);
 }

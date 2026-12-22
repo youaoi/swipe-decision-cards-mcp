@@ -126,6 +126,9 @@ export async function startApp(options) {
   const slack = slackConfig
     ? createSlack({ store, config: slackConfig, webUrl, allowHighRisk: allowHighRiskSlack, ...config.slackIo }) // slackIo はテスト用
     : null;
+  // upgrade が、同じコンピューターの data-dir を取り違えないための目印（パスは出さない。MCP にだけ返す）
+  const { dev, ino } = fs.statSync(path.join(config.dataDir, 'system.sqlite'), { bigint: true });
+  const dataId = `${dev}:${ino}`;
   const serverInfo = {
     notify_configured: Boolean(config.ntfyUrl),
     high_risk_swipe_available: allowHighRiskSwipe,
@@ -138,7 +141,7 @@ export async function startApp(options) {
   };
   const mcp = createMcpHttpServer({
     store, notifier, changes, serverInfo, apiKeyFile: config.apiKeyFile, webUrl,
-    publicMcpUrl: config.publicMcpUrl?.replace(/\/+$/, ''), version,
+    publicMcpUrl: config.publicMcpUrl?.replace(/\/+$/, ''), version, dataId,
     waitCommand: waitFormat ? (cardIds) => waitCommandFor({ cardIds, dataDir: config.dataDir, format: waitFormat, version }) : null,
     needsDevice: () => Boolean(auth) && auth.count() === 0,
     sharedToSlack: (project) => Boolean(slack?.shares(project)),

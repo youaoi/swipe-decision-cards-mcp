@@ -77,3 +77,18 @@ test('upgrade の控えには、稼働中の版を記録する。--out の誤用
   assert.equal(JSON.parse(fs.readFileSync(path.join(out, 'manifest.json'), 'utf8')).version, running);
   assert.match((await cli(['doctor', '--out', 'x'])).out, /--out is only for backup and upgrade/);
 });
+
+test('upgrade は、プロジェクトの一覧が同じ写しを、稼働中のデータと取り違えない', async (t) => {
+  const { app, dir, dataDir, apiKeyFile, ports, seed } = await setup(t);
+  await seed();
+  const copy = path.join(dir, 'copy');
+  fs.cpSync(dataDir, copy, { recursive: true });
+  const store = createStore({ dataDir: copy, lang: 'en' });
+  t.after(() => store.close());
+  assert.ok(app);
+  const out = path.join(dir, 'backup');
+  const result = await cli(['upgrade', '--data-dir', copy, '--api-key-file', apiKeyFile, ...ports, '--out', out, '--restart-cmd', 'true']);
+  assert.equal(result.status, 1, result.out);
+  assert.match(result.out, /not using the data/);
+  assert.ok(!fs.existsSync(out));
+});

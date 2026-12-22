@@ -311,7 +311,7 @@ function assertStopped(t, system, { yes, forceDamaged }) {
   if (state === 'busy') {
     // 控えの中身を見るだけなら、サーバーを止めなくてよい
     if (yes) fail('cli.restoreRunning');
-    console.error(t('cli.restoreRunning'));
+    console.error(t('cli.restoreRunningPreview'));
     return;
   }
   if (state !== 'damaged') return;
@@ -326,7 +326,23 @@ function assertTarget(dataDir, backupDir) {
   const info = fs.statSync(dataDir, { throwIfNoEntry: false });
   if (!info) return;
   if (!info.isDirectory() || (!fs.existsSync(path.join(dataDir, 'system.sqlite'))
-    && fs.readdirSync(dataDir).some((name) => name !== '.restore-tmp'))) fail('cli.restoreTarget', { dir: dataDir });
+    && fs.readdirSync(dataDir).some((name) => name !== '.restore-tmp' && !name.startsWith(RESTORE_LOCK)))) fail('cli.restoreTarget', { dir: dataDir });
+}
+
+const RESTORE_LOCK = '.restore-lock';
+
+// 同じ data-dir への restore は1つだけ。SQLite のロックは、途中で止まってもプロセスと一緒に外れる
+function lockRestore(dataDir) {
+  const db = new DatabaseSync(path.join(dataDir, RESTORE_LOCK));
+  try {
+    db.exec('PRAGMA busy_timeout = 0; BEGIN EXCLUSIVE');
+  } catch (error) {
+    db.close();
+    // 下位8ビットが 5 なら SQLITE_BUSY
+    if ((error.errcode & 0xff) === 5) fail('cli.restoreOther');
+    throw error;
+  }
+  return () => db.close();
 }
 
 // 控えの後の状態に合わせて直し、古いログインと未送信の通知を無効にする
@@ -370,10 +386,12 @@ function swap(dataDir, staging) {
     moved.push([from, to]);
   };
   const marker = markerFile(dataDir);
+  let marked = false;
   try {
     fs.mkdirSync(before, { mode: 0o700 });
     // 途中で止まっても分かるように、動かす前に目印を置く
     fs.writeFileSync(marker, `${JSON.stringify({ before })}\n`, { mode: 0o600, flag: 'wx' });
+    marked = true;
     for (const name of ['system.sqlite', ...SIDECARS.map((s) => `system.sqlite${s}`), 'projects', 'files', 'incoming']) {
       if (fs.lstatSync(path.join(dataDir, name), { throwIfNoEntry: false })) move(path.join(dataDir, name), path.join(before, name));
     }
@@ -382,7 +400,8 @@ function swap(dataDir, staging) {
   } catch (error) {
     try {
       for (const [from, to] of moved.reverse()) fs.renameSync(to, from);
-      fs.rmSync(marker, { force: true });
+      // ほかの restore が置いた目印は消さない
+      if (marked) fs.rmSync(marker, { force: true });
       if (fs.existsSync(before) && !fs.readdirSync(before).length) fs.rmdirSync(before);
     } catch {
       fail('cli.restoreBroken', { dir: before, message: error.message });
@@ -420,8 +439,11 @@ export function restoreBackup({ t, dataDir, from, yes, keepSessions, forceDamage
   }
   const umask = process.umask(0o077);
   const staging = path.join(dataDir, '.restore-tmp');
+  let unlock;
   try {
     fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+    unlock = lockRestore(dataDir);
+    assertNotInterrupted(dataDir);
     fs.rmSync(staging, { recursive: true, force: true });
     for (const name of ['projects', 'files']) fs.mkdirSync(path.join(staging, name), { recursive: true, mode: 0o700 });
     for (const item of manifest.files) {
@@ -441,7 +463,11 @@ export function restoreBackup({ t, dataDir, from, yes, keepSessions, forceDamage
     if (!keepSessions) log(t('cli.restoreLoggedOut'));
     return true;
   } finally {
-    fs.rmSync(staging, { recursive: true, force: true });
+    // ロックを取れなかったときの staging は、実行中の restore のもの
+    if (unlock) {
+      fs.rmSync(staging, { recursive: true, force: true });
+      unlock();
+    }
     process.umask(umask);
   }
 }

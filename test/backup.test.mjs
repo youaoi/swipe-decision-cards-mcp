@@ -284,3 +284,25 @@ test('入れ替えの途中で失敗したら戻す。戻せなければ目印�
     assert.match(result.out, /restore was interrupted/);
   }
 });
+
+test('restore は同時に1つだけ。稼働中でも内容の表示はできる', async (t) => {
+  const { dir, dataDir, stop, seed } = await setup(t);
+  await seed();
+  const out = path.join(dir, 'backup');
+  assert.equal((await cli(['backup', '--data-dir', dataDir, '--out', out])).status, 0);
+  const running = await cli(['restore', out, '--data-dir', dataDir]);
+  assert.equal(running.status, 2, running.out);
+  assert.match(running.out, /server is running/);
+  await stop();
+  const fresh = path.join(dir, 'fresh');
+  fs.mkdirSync(path.join(fresh, '.restore-tmp'), { recursive: true });
+  const other = new DatabaseSync(path.join(fresh, '.restore-lock'));
+  other.exec('BEGIN EXCLUSIVE');
+  const busy = await cli(['restore', out, '--data-dir', fresh, '--yes']);
+  assert.equal(busy.status, 1, busy.out);
+  assert.match(busy.out, /Another restore/);
+  assert.ok(fs.existsSync(path.join(fresh, '.restore-tmp')), '実行中の restore の作業場所は消さない');
+  other.close();
+  const done = await cli(['restore', out, '--data-dir', fresh, '--yes']);
+  assert.equal(done.status, 0, done.out);
+});

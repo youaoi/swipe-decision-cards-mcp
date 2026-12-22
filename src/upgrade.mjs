@@ -22,12 +22,18 @@ async function runningVersion(ports, apiKeyFile) {
 }
 
 // 別の場所を控えないように、指定の data-dir を稼働中のサーバーが使っているかを確かめる。
-// 開いているプロセスがあり、プロジェクトの一覧がサーバーの返すものと同じであること
+// 開いているプロセスがあり、サーバーが返すファイルの目印と一致すること。
+// 目印を返さない版（0.12.0 以前）では、プロジェクトの一覧を比べる
 async function usedByServer(dataDir, ports, apiKeyFile) {
   const system = path.join(dataDir, 'system.sqlite');
   if (lockState(system) !== 'busy') return false;
   const conn = connect({ url: `http://127.0.0.1:${ports.mcp}`, apiKeyFile });
-  const served = (await callTool(conn, 'get_settings')).projects.map((p) => p.slug).sort();
+  const { server, projects } = await callTool(conn, 'get_settings');
+  if (server?.data_id) {
+    const { dev, ino } = fs.statSync(system, { bigint: true });
+    return server.data_id === `${dev}:${ino}`;
+  }
+  const served = projects.map((p) => p.slug).sort();
   const stored = readDb(system, (db) => db.prepare('SELECT slug FROM projects').all()).map((p) => p.slug).sort();
   return served.join() === stored.join();
 }

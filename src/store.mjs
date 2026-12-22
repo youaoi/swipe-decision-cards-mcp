@@ -862,9 +862,17 @@ export function createStore({
   }
 
   function listCards({ project, asker, status } = {}, viewer = 'agent') {
-    const slugs = project ? [getProject(project).slug] : listProjects().map((p) => p.slug);
-    return slugs
-      .flatMap((slug) => projectDb(slug).prepare('SELECT * FROM cards').all().map((row) => view(slug, row, viewer)))
+    const read = (slug) => projectDb(slug).prepare('SELECT * FROM cards').all().map((row) => view(slug, row, viewer));
+    // 全体の一覧では、読めないプロジェクトを飛ばして、ほかを使えるようにする
+    const readable = (slug) => {
+      try {
+        return read(slug);
+      } catch (error) {
+        console.error(`[swipe-decision-cards] cannot read the project database "${slug}": ${error.message}`);
+        return [];
+      }
+    };
+    return (project ? read(getProject(project).slug) : listProjects().flatMap((p) => readable(p.slug)))
       .filter((c) => (!asker || c.asker === asker) && (!status || c.status === status));
   }
 

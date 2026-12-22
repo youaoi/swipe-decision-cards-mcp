@@ -264,7 +264,7 @@ svg.inline { width: 13px; height: 13px; margin-right: 4px; vertical-align: -2px;
 .dialog-body .question { font-size: 15px; }
 .supplement, .message { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; }
 .message { padding: 8px 12px; border-radius: 10px; background: var(--sunken); }
-.history { font-size: 11px; color: var(--muted); }
+.history { font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }
 .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
 .grid figure { min-width: 0; }
 .grid figure.video, .grid figure.file { grid-column: 1 / -1; }
@@ -335,7 +335,7 @@ main.login > :last-child { margin-bottom: auto; }
 #toast > * { grid-area: 1 / 1; }
 #toast > .notice { z-index: 1; }
 .toast { display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 8px 16px; line-height: 1.4; border-radius: 12px; background: var(--text); color: var(--bg); font-size: 13px; font-weight: 700; }
-.toast .grow { flex: 1; min-width: 0; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.toast .grow { flex: 1; min-width: 0; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
 .toast button { flex: none; color: inherit; font-weight: 700; padding: 4px 8px; text-decoration: underline; }
 
 /* 背の低い画面（小型の iPhone など）は、余白とボタンを詰めて本文の場所を作る */

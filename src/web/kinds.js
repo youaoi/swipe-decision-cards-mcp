@@ -47,7 +47,8 @@ export function parseDateTime(value) {
   const [, year, month, day] = match.map(Number);
   const date = new Date(Date.UTC(year, month - 1, day));
   if (date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) return null;
-  return new Date(source).toISOString();
+  // 秒より細かい違いは画面に出せないので、秒にそろえる
+  return new Date(Math.floor(Date.parse(source) / 1000) * 1000).toISOString();
 }
 
 // 回答できない日時の理由。問題がなければ null

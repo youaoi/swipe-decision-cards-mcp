@@ -226,17 +226,44 @@ function toolsFor(lang, guarded, waitCommand = false) {
 const MAX_CREATE_CARDS = MAX_WAIT_CARDS;
 
 // 知らない項目や、その種類では表示しない項目を黙って捨てると、人が中身を見ないまま承認できてしまう
-const CREATE_FIELDS = Object.keys(toolsFor('en').find((tool) => tool.name === 'create_card').inputSchema.properties);
-const PATCH_FIELDS = Object.keys(toolsFor('en').find((tool) => tool.name === 'update_card').inputSchema.properties.patch.properties);
-const KIND_FIELDS = { command: 'command', cwd: 'command', diff: 'diff', number: 'number', datetime: 'datetime' };
-const given = (value) => value !== undefined && value !== null && value !== ''
+const SCHEMAS = Object.fromEntries(toolsFor('en').map((tool) => [tool.name, tool.inputSchema]));
+const CARD_SCHEMA = SCHEMAS.update_card.properties.patch;
+const VALUE_PREDICTION = ['choice', 'compare', 'rank', 'number', 'datetime'];
+const KIND_FIELDS = {
+  command: ['command'], cwd: ['command'], diff: ['diff'], number: ['number'], datetime: ['datetime'],
+  options: ['choice', 'compare', 'rank'], predicted: VALUE_PREDICTION, multi: ['choice', 'compare'],
+  blind: ['compare'], criteria: ['compare'], references: ['compare'], focus_box: ['compare'],
+};
+const COMPARE_OPTION_FIELDS = ['detail', 'badge', 'upload_id', 'attachment_id', 'meta', 'metrics'];
+const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+// 既定値を埋めて送る呼び出しは通す
+const given = (value) => value !== undefined && value !== null && value !== '' && value !== false
   && !(typeof value === 'object' && !Object.keys(value).length);
 
-function checkFields(input, allowed, kind) {
+// additionalProperties: false の入れ子を、スキーマに沿って調べる
+function checkUnknown(schema, value, prefix = '') {
+  if (schema.type === 'array' && Array.isArray(value)) {
+    value.forEach((item) => checkUnknown(schema.items, item, prefix));
+  }
+  if (schema.type !== 'object' || schema.additionalProperties !== false || !isObject(value)) return;
+  for (const [name, item] of Object.entries(value)) {
+    if (!given(item)) continue;
+    // attachment_id は、保存された形の options をそのまま送り返す場合のもの
+    if (Object.hasOwn(schema.properties, name)) checkUnknown(schema.properties[name], item, `${prefix}${name}.`);
+    else if (name !== 'attachment_id') fail('error.unknownField', { name: `${prefix}${name}` });
+  }
+}
+
+function checkKind(input, kind) {
   for (const [name, value] of Object.entries(input)) {
-    if (!given(value)) continue;
-    if (!allowed.includes(name)) fail('error.unknownField', { name });
-    if (Object.hasOwn(KIND_FIELDS, name) && KIND_FIELDS[name] !== kind) fail('error.fieldKind', { name, kind: KIND_FIELDS[name] });
+    if (given(value) && Object.hasOwn(KIND_FIELDS, name) && !KIND_FIELDS[name].includes(kind)) {
+      fail('error.fieldKind', { name, kind: KIND_FIELDS[name].join(' / ') });
+    }
+  }
+  if (kind === 'compare' || !Array.isArray(input.options)) return;
+  for (const option of input.options) {
+    const name = COMPARE_OPTION_FIELDS.find((key) => isObject(option) && given(option[key]));
+    if (name) fail('error.fieldKind', { name: `options.${name}`, kind: 'compare' });
   }
 }
 
@@ -246,7 +273,7 @@ const summary = (c) => ({
 });
 
 // changes があれば（認証が有効なら）、安全に関わる設定の変更は承認待ちにする
-export function createToolHandler({ store, notifier, changes, webUrl, serverInfo, needsDevice = () => false, sharedToSlack = () => false, waitCommand = null }) {
+export function createToolHandler({ store, notifier, changes, webUrl, serverInfo, dataId, needsDevice = () => false, sharedToSlack = () => false, waitCommand = null }) {
   const cardUrl = (id) => (webUrl ? `${webUrl}/#card=${id}` : undefined);
   const t = (key, params) => translator(store.language())(key, params);
   // カードを書く言語、その言語の固定ルールと文字数の上限
@@ -295,7 +322,7 @@ export function createToolHandler({ store, notifier, changes, webUrl, serverInfo
       if (args.digest_minutes !== undefined || args.digest_offset !== undefined) notifier.reschedule(project.slug);
       return { project, ...waiting(requests), ...setup() };
     },
-    get_settings: () => ({ settings: store.getSettings(), server: serverInfo, projects: store.listProjects() }),
+    get_settings: () => ({ settings: store.getSettings(), server: { ...serverInfo, data_id: dataId }, projects: store.listProjects() }),
     update_settings: (args) => {
       const { settings, requests } = changes ? changes.updateSettings(args) : { settings: store.updateSettings(args), requests: [] };
       notifier.reschedule();
@@ -308,18 +335,25 @@ export function createToolHandler({ store, notifier, changes, webUrl, serverInfo
       return { ...upload, upload_url: url, curl: `curl -fsS -T <FILE> '${url}'`, expires_in_seconds: 600 };
     },
     create_card: (args) => {
-      checkFields(args, CREATE_FIELDS, args.kind || 'yesno');
+      checkUnknown(SCHEMAS.create_card, args);
+      checkKind(args, args.kind || 'yesno');
       const card = store.createCard(args);
       return { ...announce([card])[0], ...afterCreate([card]) };
     },
-    create_cards: ({ project, guidelines_rev, asker, tag, cards }) => {
-      const isObject = (card) => card !== null && typeof card === 'object' && !Array.isArray(card);
+    create_cards: (args) => {
+      checkUnknown(SCHEMAS.create_cards, args);
+      const { project, guidelines_rev, asker, tag, cards } = args;
       if (!Array.isArray(cards) || !cards.length || cards.length > MAX_CREATE_CARDS || !cards.every(isObject)) {
         fail('error.cards', { max: MAX_CREATE_CARDS });
       }
       cards.forEach((card, i) => {
         try {
-          checkFields(card, CREATE_FIELDS, card.kind || 'yesno');
+          checkUnknown(SCHEMAS.create_card, card);
+          checkKind(card, card.kind || 'yesno');
+          // カードごとの project と guidelines_rev は使わないので、違う指定は拒否する
+          const outside = Object.entries({ project, guidelines_rev })
+            .find(([name, value]) => given(card[name]) && card[name] !== value);
+          if (outside) fail('error.cardOutside', { name: outside[0] });
         } catch (error) {
           error.cardAt = i + 1;
           throw error;
@@ -333,10 +367,9 @@ export function createToolHandler({ store, notifier, changes, webUrl, serverInfo
     list_cards: (args) => ({ cards: store.listCards(args).map(summary) }),
     search_cards: (args) => searchCards(store, args),
     update_card: (args) => {
+      checkUnknown(SCHEMAS.update_card, args);
       const { patch, close_reason: closing } = args;
-      if (closing === undefined && patch && typeof patch === 'object') {
-        checkFields(patch, PATCH_FIELDS, patch.kind || store.getCard(args.card_id).kind);
-      }
+      if (closing === undefined && isObject(patch)) checkKind(patch, patch.kind || store.getCard(args.card_id).kind);
       const card = store.updateCard(args);
       if (card.status === 'open') notifier.schedule(card);
       return { card_id: card.id, rev: card.rev, status: card.status };
@@ -449,9 +482,9 @@ export function baseUrlFrom(headers, publicUrl) {
   return `${local ? 'http' : 'https'}://${host}`;
 }
 
-export function createMcpHttpServer({ store, notifier, changes, serverInfo, apiKeyFile, webUrl, publicMcpUrl, needsDevice, sharedToSlack, waitCommand, version, log = console.error }) {
+export function createMcpHttpServer({ store, notifier, changes, serverInfo, apiKeyFile, webUrl, publicMcpUrl, needsDevice, sharedToSlack, waitCommand, version, dataId, log = console.error }) {
   const verify = createKeyVerifier(apiKeyFile);
-  const handle = createToolHandler({ store, notifier, changes, webUrl, serverInfo, needsDevice, sharedToSlack, waitCommand });
+  const handle = createToolHandler({ store, notifier, changes, webUrl, serverInfo, dataId, needsDevice, sharedToSlack, waitCommand });
 
   function createServer() {
     const server = new Server(
