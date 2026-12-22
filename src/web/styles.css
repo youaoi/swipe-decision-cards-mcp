@@ -584,3 +584,51 @@ main.login > :last-child { margin-bottom: auto; }
   font-size: 11px; font-weight: 700; white-space: nowrap;
 }
 .verdict-pill svg.inline { width: 12px; height: 12px; margin-right: 0; vertical-align: 0; stroke-width: 2.6; }
+
+/* ---- コマンド・差分・数値・日時・順位 ---- */
+/* 表面で縮めて中身が隠れないようにする（入りきらなければ詳細で承認する） */
+.card-body .command, .card-body .diff-summary, .card-body .big-value, .card-body .rank { flex: none; }
+.command { display: flex; flex-direction: column; gap: 6px; }
+.command pre {
+  padding: 10px; border-radius: 10px; background: var(--sunken);
+  font: 13px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.command mark { background: color-mix(in srgb, var(--no) 30%, transparent); color: inherit; border-bottom: 2px solid var(--no); }
+.note { font-size: 13px; color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; }
+.field-error { font-size: 13px; color: var(--no); }
+.field-error:empty { display: none; }
+.diff-summary ul { list-style: none; }
+.diff-summary li, .code-diff summary { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+.diff-path { flex: 1; min-width: 0; font: 13px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; }
+.diff-stat { flex: none; font-size: 13px; }
+.diff-state { display: block; font-size: 12px; color: var(--no); }
+.unopened:empty { display: none; }
+.diff-stat .plus { color: var(--yes); }
+.diff-stat .minus { color: var(--no); }
+.code-diff { display: flex; flex-direction: column; gap: 8px; }
+.code-diff details { border: 1px solid var(--border); border-radius: 10px; padding: 8px; }
+.code-diff summary { cursor: pointer; }
+.code-diff summary::before { content: '▸'; flex: none; }
+.code-diff details[open] > summary::before { content: '▾'; }
+.code-diff .diff-body { margin-top: 6px; max-height: none; white-space: normal; }
+.code-diff .diff-line { display: block; width: 100%; text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; }
+.code-diff button.diff-line:disabled { opacity: 1; }
+/* 差分は計算済みなので、削除の行に取り消し線は引かない */
+.code-diff .diff-line.del { text-decoration: none; }
+.code-diff .diff-line.hunk { color: var(--muted); }
+.diff-number { display: inline-block; min-width: 2.5em; color: var(--muted); user-select: none; }
+.line-comment textarea { width: 100%; margin: 4px 0; padding: 6px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); font-size: 16px; resize: vertical; }
+.big-value { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 0; text-align: center; }
+.big-value strong { font-size: 30px; line-height: 1.4; overflow-wrap: anywhere; }
+.big-value small { color: var(--muted); }
+.rank { list-style: none; display: flex; flex-direction: column; gap: 6px; }
+.rank li { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border: 1px solid var(--border); border-radius: 10px; }
+.rank-number { flex: none; font-weight: 700; }
+.rank-label { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.rank-label small { display: block; color: var(--muted); }
+.rank .move { flex: none; width: 44px; height: 44px; border-radius: 10px; background: var(--sunken); }
+.rank .move svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; }
+.value-field { display: flex; flex-direction: column; gap: 8px; }
+.value-row { display: flex; align-items: center; gap: 8px; }
+.value-field input { width: 100%; font-size: 20px; }
+.value-field input:not([type='range']) { padding: 8px 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); color: var(--text); }

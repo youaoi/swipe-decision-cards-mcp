@@ -14,6 +14,12 @@
 - New startup option `--undo-seconds 0-60` (`CARDS_UNDO_SECONDS`, default 5). Shorter values leave less time to notice a wrong answer; with 0 it cannot be undone (the web screen still offers to add a reason to a rejection).
 - At startup, cards missing from the card index (left by an interrupted creation) are added back to it.
 - Commands no longer cut off large output written to a pipe.
+- New card kinds. `command` approves one shell command, stored and shown verbatim, with destructive operations and invisible characters highlighted. `number`, `datetime` and `rank` show your prediction, which can be approved by swiping or changed in the details sheet; the verdict then has `modified` (and `value` or `selected`), and `list_cards` shows `modified` too. `diff` shows a unified diff with line comments, returned in `verdict.comments`.
+- The server enforces the approval conditions: a `diff` card, or a `command` with a highlighted operation, can be approved only from the details sheet of the web screen, never by swiping, from a notification or from Slack. A command too long to show in Slack cannot be approved there.
+- A screen that was open before the update cannot approve `command`, `diff`, `number`, `datetime` or `rank` cards; it is asked to reload. Under `--auth strict`, approving a `diff` or a highlighted `command` also needs the passkey.
+- A card face that changed is shown from its first page again, and can be approved from the face only after its body was fully shown for that revision.
+- A `comments` column is added to the responses of each project database at startup.
+- **Before going back to 0.12.0 or earlier, close every open card of the new kinds** (`command`, `number`, `datetime`, `rank`, `diff`). Older versions do not know them: they show them like `yesno` cards without the command or the diff, and allow approving them.
 
 ## 0.12.0
 

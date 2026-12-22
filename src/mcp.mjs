@@ -11,6 +11,7 @@ import { UserError, fail } from './errors.mjs';
 import { limitsFor } from './rules.mjs';
 import { MAX_WAIT_CARDS, createCheck, waitFor, waitQuery } from './wait.mjs';
 import { LANGUAGES, translator } from './web/i18n.js';
+import { KINDS } from './web/kinds.js';
 
 const str = (description, extra = {}) => ({ type: 'string', description, ...extra });
 const object = (properties, required = []) => ({ type: 'object', properties, required, additionalProperties: false });
@@ -39,9 +40,22 @@ function toolsFor(lang, guarded, waitCommand = false) {
     title: str(`Title (up to ${limits.title} characters)`),
     question: str(`Question (up to ${limits.question} characters). Bullet points are fine; use actual newline characters (JSON \\n, not double-escaped \\\\n) for line breaks. For yesno, word it so that Yes is the expected answer`),
     supplement: str('Extra context, shown in the details sheet. Use actual newline characters (JSON \\n, not double-escaped \\\\n) for line breaks'),
-    kind: str('yesno (default: approve/reject one proposal), choice (2-6 short options with a predicted pick), or compare (side-by-side image/text/proposal comparison; one question per card, reuse tag across related cards)', { enum: ['yesno', 'choice', 'compare'] }),
+    kind: str('yesno (default: approve/reject one proposal), choice (2-6 short options with a predicted pick), compare (side-by-side image/text/proposal comparison; one question per card, reuse tag across related cards), command (approve running one shell command, shown verbatim), number (pick a value in a range), datetime (pick a date and time), rank (order 2-6 options), or diff (review a unified diff, with line comments)', { enum: KINDS }),
+    command: str('For command: the exact command, up to 4000 characters. Stored and shown verbatim; after approval run exactly the command returned by get_card'),
+    cwd: str('For command: the directory it runs in'),
+    diff: str('For diff: unified diff text as printed by git diff, up to 50000 characters and 30 files. Pass it verbatim, without any other text'),
+    number: object({
+      min: { type: 'number' },
+      max: { type: 'number' },
+      step: { type: 'number', description: 'Allowed increment, counted from min' },
+      unit: str('Unit shown after the value'),
+    }, ['min', 'max']),
+    datetime: object({
+      min: str('Earliest allowed (ISO 8601 with Z or an offset)'),
+      max: str('Latest allowed (ISO 8601 with Z or an offset)'),
+    }),
     yes_label: str(`What happens on Yes (right swipe), up to ${limits.label} characters`),
-    no_label: str(`What happens on No (left swipe), up to ${limits.label} characters. Required for yesno`),
+    no_label: str(`What happens on No (left swipe), up to ${limits.label} characters. Required except for choice and compare`),
     yes_reason: str(`Why you expect the user to answer Yes (up to ${limits.yesReason} characters). Optional for compare`),
     urgency: str('urgent = notify now / normal = digest / low = no notification', { enum: ['urgent', 'normal', 'low'] }),
     complexity: { type: 'integer', enum: [1, 2, 3], description: '1 = quick 2 = read the supplement 3 = take time' },
@@ -50,7 +64,7 @@ function toolsFor(lang, guarded, waitCommand = false) {
     due_at: str('Deadline (ISO 8601)'),
     options: {
       type: 'array',
-      description: 'Options for choice or compare (2 to 6)',
+      description: 'Options for choice, compare or rank (2 to 6)',
       items: object({
         value: str('Identifier'),
         label: str('Label'),
@@ -63,7 +77,7 @@ function toolsFor(lang, guarded, waitCommand = false) {
       }, ['value', 'label']),
     },
     multi: { type: 'boolean', description: 'Whether several options can be picked (choice or compare)' },
-    predicted: { type: 'array', items: { type: 'string' }, description: 'For choice (required) or compare (optional): the values you expect the user to pick' },
+    predicted: { type: 'array', items: { type: 'string' }, description: 'What you expect the user to pick. choice (required) and compare (optional): option values. rank (required): every option value in order. number (required): one value as a string, e.g. ["5000"]. datetime (required): one ISO 8601 value with Z or an offset. A swipe approves this prediction' },
     blind: { type: 'boolean', description: 'Hide meta and predicted until answered (compare)' },
     criteria: { type: 'array', items: { type: 'string' }, description: 'Comparison criteria labels, up to 5 (compare)' },
     references: {
@@ -168,7 +182,7 @@ function toolsFor(lang, guarded, waitCommand = false) {
     },
     {
       name: 'get_card',
-      description: 'Read a card and its answer. status open means unanswered. verdict is the answer (for choice/compare, check verdict.selected, plus selected_labels and selected_meta for compare; when answered from Slack, verdict.by holds the responder { id, name }). While verdict.changing is true, the user is changing the answer: do not act on it, read the card again. An id starting with r_ is a setting change request (status pending, approved, rejected, stale or replaced).',
+      description: 'Read a card and its answer. status open means unanswered. verdict is the answer (for choice/compare/rank, check verdict.selected, plus selected_labels (compare, rank) and selected_meta (compare); for number/datetime use verdict.value; verdict.modified means the approved value differs from your prediction, so follow the approved one; for diff read verdict.comments (file, line, side, code, text); when answered from Slack, verdict.by holds the responder { id, name }). While verdict.changing is true, the user is changing the answer: do not act on it, read the card again. An id starting with r_ is a setting change request (status pending, approved, rejected, stale or replaced).',
       inputSchema: object({ card_id: str('Card ID') }, ['card_id']),
     },
     {
@@ -202,7 +216,7 @@ const MAX_CREATE_CARDS = MAX_WAIT_CARDS;
 
 const summary = (c) => ({
   card_id: c.id, project: c.project, asker: c.asker, title: c.title, status: c.status, rev: c.rev,
-  urgency: c.urgency, verdict: c.verdict && { approved: c.verdict.approved, decision: c.verdict.decision, has_conditions: c.verdict.has_conditions, changing: c.verdict.changing },
+  urgency: c.urgency, verdict: c.verdict && { approved: c.verdict.approved, decision: c.verdict.decision, has_conditions: c.verdict.has_conditions, modified: c.verdict.modified, changing: c.verdict.changing },
 });
 
 // changes があれば（認証が有効なら）、安全に関わる設定の変更は承認待ちにする

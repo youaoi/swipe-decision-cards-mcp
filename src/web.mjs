@@ -11,6 +11,7 @@ import { PROJECT_SAFETY } from './changes.mjs';
 import { UserError, fail } from './errors.mjs';
 import { canAct } from './push.mjs';
 import { registerUrl } from './setup-qr.mjs';
+import { needsDetail } from './web/kinds.js';
 import { LANGUAGES, translator } from './web/i18n.js';
 
 const webDir = path.join(path.dirname(fileURLToPath(import.meta.url)), 'web');
@@ -21,6 +22,9 @@ const STATIC = {
   '/swipe.js': ['swipe.js', 'text/javascript; charset=utf-8'],
   '/passkey.js': ['passkey.js', 'text/javascript; charset=utf-8'],
   '/i18n.js': ['i18n.js', 'text/javascript; charset=utf-8'],
+  '/kinds.js': ['kinds.js', 'text/javascript; charset=utf-8'],
+  '/diff.js': ['diff.js', 'text/javascript; charset=utf-8'],
+  '/danger.js': ['danger.js', 'text/javascript; charset=utf-8'],
   ...Object.fromEntries(Object.keys(LANGUAGES).map((code) =>
     [`/locales/${code}.js`, [`locales/${code}.js`, 'text/javascript; charset=utf-8']])),
   '/styles.css': ['styles.css', 'text/css; charset=utf-8'],
@@ -251,8 +255,12 @@ export function createWebHttpServer({ store, notifier, push, auth, changes, stri
 
     const answer = pathname.match(/^\/api\/cards\/(c_[a-f0-9]+)\/answer$/);
     if (answer) {
-      const body = await confirmed(await readJson(req),
-        (b) => b.decision === 'approve' && store.getCard(answer[1], 'human').risk === 'high');
+      // strict では、重要カードと、中身を開いて確かめるカードの承認にパスキーを求める
+      const body = await confirmed(await readJson(req), (b) => {
+        if (b.decision !== 'approve') return false;
+        const card = store.getCard(answer[1], 'human');
+        return card.risk === 'high' || needsDetail(card);
+      });
       return sendJson(res, 200, store.answer(answer[1], body, 'web'));
     }
     const undo = pathname.match(/^\/api\/cards\/(c_[a-f0-9]+)\/undo$/);

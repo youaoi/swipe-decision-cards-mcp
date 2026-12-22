@@ -446,3 +446,20 @@ test('パスキーが使えない URL では起動しない', async (t) => {
   await assert.rejects(startApp({ ...base, auth: 'none' }), /auth mode/);
   await (await startApp({ ...base, webUrl: 'http://cards.example', auth: 'off' })).close();
 });
+
+test('strict では、中身を開いて確かめるカードの承認にもパスキーが要る', async (t) => {
+  const { call, post, register, confirmed } = await setup(t, { auth: 'strict' });
+  await call('update_project', { project: 'game' });
+  const device = await register();
+  for (const extra of [
+    { kind: 'command', command: 'rm -rf build' },
+    { kind: 'diff', diff: 'diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n' },
+  ]) {
+    const url = `/api/cards/${(await call('create_card', card(extra))).card_id}/answer`;
+    const approve = { rev: 1, decision: 'approve', method: 'sheet', shown: extra.kind };
+    assert.equal((await post(url, approve)).status, 403, extra.kind);
+    assert.equal((await confirmed(device, url, approve)).status, 200, extra.kind);
+  }
+  const safe = (await call('create_card', card({ kind: 'command', command: 'ls' }))).card_id;
+  assert.equal((await post(`/api/cards/${safe}/answer`, { rev: 1, decision: 'approve', shown: 'command' })).status, 200);
+});
