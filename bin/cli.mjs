@@ -50,7 +50,7 @@ const HELP = `Usage: swipe-decision-cards-mcp --api-key-file <path> [options]
            Run the command only after the user approves it on a high-risk card. It runs without a shell. The exit
            code is that of the command; 124 time limit, 125 not approved or gate error, 126 cannot run,
            127 not found. Not a sandbox: it cannot stop an agent that runs the command without gate
-    ask and gate also connect with --url and --api-key-file.
+    ask and gate also connect with --url and --api-key-file. gate must be the first argument too.
        swipe-decision-cards-mcp backup [--data-dir <path>] [--out <dir>]
            Copy the cards, attachments and settings to a new folder. The server can keep running
        swipe-decision-cards-mcp restore <backup-dir> [--data-dir <path>] [--yes] [--keep-sessions] [--force-damaged]
@@ -97,7 +97,7 @@ Both listeners bind to 127.0.0.1.`;
 
 const argv = process.argv.slice(2);
 // gate は、実行しないときは必ず 0 以外で終わる。使い方の誤りも 125 にする
-const gating = argv.slice(0, argv.indexOf('--') >>> 0).includes('gate');
+const gating = argv[0] === 'gate';
 
 function exitWithUsage(message) {
   console.error(`${message}\n\n${HELP}`);
@@ -170,7 +170,8 @@ try {
 
 if (values.help) {
   console.log(HELP);
-  process.exit(gating ? GATE_EXIT.notRun : 0);
+  // gate を実行するつもりの指定は、ヘルプを出しても 0 にしない
+  process.exit(gating ? GATE_EXIT.notRun : positionals[0] === 'gate' ? 1 : 0);
 }
 
 // gate で実行するコマンドは、-- より後ろをそのまま使う
@@ -310,6 +311,7 @@ async function ask() {
 }
 
 async function gate() {
+  if (argv[0] !== 'gate') exitWithUsage('gate must be the first argument');
   if (!values.project) exitWithUsage('gate needs --project <name>');
   if (!gateCommand?.length) exitWithUsage('gate needs -- <command>');
   if (values.urgency !== undefined && !['urgent', 'normal'].includes(values.urgency)) exitWithUsage('--urgency must be urgent or normal');

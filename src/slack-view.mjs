@@ -4,7 +4,7 @@ import { translator } from './web/i18n.js';
 import { visible } from './web/danger.js';
 import { fileStates, parseDiff } from './web/diff.js';
 import {
-  SLACK_COMMAND_MAX, VALUE_KINDS, commandWarnings, constraintTexts, dateTimeText, numberText, slackApprovable, valueText,
+  SLACK_COMMAND_MAX, VALUE_KINDS, commandWarnings, constraintTexts, dateTimeText, numberText, slackApprovable, titleText, valueText,
 } from './web/kinds.js';
 
 // Block Kit の上限
@@ -150,7 +150,7 @@ export function messageFor(card, project, { lang, webUrl, allowHighRisk }) {
   const t = translator(lang);
   const high = card.risk === 'high';
   const blind = isBlind(card);
-  const title = `${project.emoji} ${project.name}: ${card.title}`;
+  const title = `${project.emoji} ${project.name}: ${titleText(card)}`;
   const blocks = [{ type: 'header', text: plain(title, LIMIT.header) }];
   blocks.push(context([
     high ? `⚠️ ${t('important')}` : '',
@@ -251,7 +251,7 @@ export function modalFor(card, project, { lang, allowHighRisk, decision, meta })
   const decisionOptions = decisions.map((d) => option(d, t(`decision.${d}`)));
   const initialDecision = decisionOptions.find((o) => o.value === decision);
   const blocks = [
-    section(`${project.emoji} ${project.name}: ${card.title}\n\n${card.question}`),
+    section(`${project.emoji} ${project.name}: ${titleText(card)}\n\n${card.question}`),
     ...kindBlocks(card, lang, t),
     ...(approvable ? [] : [context(t('slack.webOnlyContent'))]),
     ...(card.supplement ? [context(isLongSupplement(card) ? t('slack.confirmClipped') : card.supplement)] : []),

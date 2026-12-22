@@ -7,7 +7,9 @@ import path from 'node:path';
 import { callTool, connect, createCards, waitRemote } from './client.mjs';
 import { limitsFor } from './rules.mjs';
 import { quote } from './wait.mjs';
+import { visible } from './web/danger.js';
 import { translator } from './web/i18n.js';
+import { COMMAND_MAX } from './web/kinds.js';
 
 export const ASK_EXIT = { approved: 0, error: 1, timeout: 2, rejected: 3, conditions: 4, held: 5, changed: 6 };
 export const GATE_EXIT = { timeout: 124, notRun: 125, cannotRun: 126, notFound: 127 };
@@ -96,17 +98,14 @@ export async function runAsk(values, { url, apiKeyFile, timeoutMs }) {
 
 // ---- gate ----
 
-// 見えない文字と、空白に見える別の文字
-const HIDDEN = /[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]|(?! )\p{Zs}/gu;
-const escapeHidden = (text) => String(text).replace(HIDDEN, (c) => `\\u{${c.codePointAt(0).toString(16)}}`);
-const hasHidden = (text) => String(text).search(HIDDEN) >= 0;
-// 呼び出し側の説明は、改行だけ残す
-const escapeText = (text) => String(text).replace(/\r\n?/g, '\n').split('\n').map(escapeHidden).join('\n').trim();
+// 1行で見せる値は、改行とタブも番号にする（偽の行を作れないように）
+const oneLine = (text) => visible(text).replace(/[\n\t]/g, (c) => (c === '\n' ? '⟨U+000A⟩' : '⟨U+0009⟩'));
 
 const PLAIN = /^[A-Za-z0-9_@%+=:,./-]+$/;
 
-// 引数の区切りがわかるように、シェルの書き方で表示する
-export const displayCommand = (argv) => argv.map((arg) => escapeHidden(PLAIN.test(arg) ? arg : quote(arg))).join(' ');
+// カードに載せるコマンド。原文のまま、引数の区切りがわかるように引用符で囲む。
+// 見えない文字は置き換えず、回答画面が印を付けて見せる。実行には使わない（実行は file と argv）
+export const displayCommand = (argv) => argv.map((arg) => (PLAIN.test(arg) ? arg : quote(arg))).join(' ');
 
 const exitError = (message, exitCode) => Object.assign(new Error(message), { exitCode });
 
@@ -127,38 +126,31 @@ export function resolveCommand(name, { cwd = process.cwd(), pathEnv = process.en
       // 次の候補
     }
   }
-  throw exitError(`${found ? 'Cannot execute' : 'Command not found'}: ${escapeHidden(name)}`, found ? GATE_EXIT.cannotRun : GATE_EXIT.notFound);
+  throw exitError(`${found ? 'Cannot execute' : 'Command not found'}: ${oneLine(name)}`, found ? GATE_EXIT.cannotRun : GATE_EXIT.notFound);
 }
 
-// gate のカードはここで組み立てる。質問文は呼び出し側から変えられない。
-// kind は yesno（コマンド専用の種類ができたら、この中だけを差し替える）
+// gate のカードはここで組み立てる。質問文は固定で、呼び出し側は変えられない
 export function buildGateCard({ t, limits, argv, file, cwd, host, dueAt, title, supplement, urgency = 'urgent' }) {
+  // 全部を見せられないコマンドは承認させない。切らずに断る
   const command = displayCommand(argv);
-  let question = t('gate.question', { command });
-  if ([...question].length > limits.question) {
-    const room = limits.question - [...t('gate.clipped', { command: '' })].length;
-    question = t('gate.clipped', { command: [...command].slice(0, room).join('') });
-  }
+  if ([...command].length > COMMAND_MAX) throw new Error(t('cli.gate.tooLong', { max: COMMAND_MAX }));
+  // サーバーは cwd の前後の空白を落とすので、表示が実際とずれる
+  if (cwd !== cwd.trim() || [...cwd].length > 500) throw new Error(t('cli.gate.badCwd', { max: 500 }));
   const details = [
-    t('gate.full'),
-    command,
-    '',
-    t('gate.file', { file: escapeHidden(file) }),
-    t('gate.cwd', { dir: escapeHidden(cwd) }),
-    t('gate.host', { host: escapeHidden(host) }),
+    t('gate.file', { file: oneLine(file) }),
+    t('gate.host', { host: oneLine(host) }),
     t('gate.due', { at: dueAt }),
-    // 表示用に置き換えた文字があることを示す
-    ...([...argv, file, cwd].some(hasHidden) ? [t('gate.hidden')] : []),
-    ...(supplement?.trim() ? ['', t('gate.caller'), escapeText(supplement)] : []),
-  ].join('\n').trim();
-  // 全文を見せられないコマンドは承認させない。切らずに断る
-  if ([...details].length > limits.supplement) throw new Error(t('cli.gate.tooLong', { max: limits.supplement }));
+    ...(supplement?.trim() ? ['', t('gate.caller'), visible(supplement.replace(/\r\n/g, '\n')).trim()] : []),
+  ].join('\n');
+  if ([...details].length > limits.supplement) throw new Error(t('cli.gate.supplementTooLong', { max: limits.supplement }));
   return {
     asker: 'gate',
-    title: title?.trim() || t('gate.title'),
-    question: question.trim(),
+    title: title?.trim() ? oneLine(title.trim()) : t('gate.title'),
+    question: t('gate.question'),
     supplement: details,
-    kind: 'yesno',
+    kind: 'command',
+    command,
+    cwd,
     risk: 'high',
     urgency,
     blocking: true,
@@ -174,7 +166,7 @@ export function buildGateCard({ t, limits, argv, file, cwd, host, dueAt, title, 
 export function gateVerdict(card, sent, now) {
   if (card.status === 'closed') return 'closed';
   if (card.rev !== sent.rev) return 'changed';
-  if (['kind', 'risk', 'question', 'supplement'].some((key) => card[key] !== sent[key])) return 'changed';
+  if (['kind', 'risk', 'question', 'supplement', 'command', 'cwd'].some((key) => card[key] !== sent[key])) return 'changed';
   // reopen: false の返事は rev を上げずに説明を足せる
   if (!Array.isArray(card.messages) || card.messages.length) return 'message';
   if (card.status !== 'answered') return card.status;

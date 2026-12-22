@@ -2,6 +2,7 @@
 import { fail } from './errors.mjs';
 import { canAct } from './push.mjs';
 import { translator } from './web/i18n.js';
+import { titleText } from './web/kinds.js';
 
 // ヘッダーに ASCII 以外を入れるときは RFC 2047（Base64）で表す
 export function encodeRfc2047Header(value) {
@@ -239,11 +240,11 @@ export function createNotifier({ store, ntfyUrl, webUrl, push, fetchImpl = fetch
       try {
         await send({
           title: single
-            ? `${first.project.emoji} ${first.project.name}: ${first.card.title}`
+            ? `${first.project.emoji} ${first.project.name}: ${titleText(first.card)}`
             : t('notify.digestTitle', { count: batch.length }),
           message: single
             ? first.card.question
-            : batch.map((p) => `${p.project.emoji} ${p.card.title}`).join('\n'),
+            : batch.map((p) => `${p.project.emoji} ${titleText(p.card)}`).join('\n'),
           url: webUrl ? `${webUrl}/${single ? `#card=${first.card.id}` : ''}` : '',
         });
         for (const p of batch) store.markNotified(p.item.id);
@@ -259,7 +260,7 @@ export function createNotifier({ store, ntfyUrl, webUrl, push, fetchImpl = fetch
     const lines = [];
     let bytes = 0;
     for (let i = 0; i < batch.length; i += 1) {
-      const line = `${batch[i].project.emoji} ${batch[i].card.title}`;
+      const line = `${batch[i].project.emoji} ${titleText(batch[i].card)}`;
       const next = bytes + (lines.length ? 1 : 0) + Buffer.byteLength(line, 'utf8');
       if (lines.length && next > PUSH_BODY_BYTES) {
         lines.push(`… (+${batch.length - i})`);
@@ -285,7 +286,7 @@ export function createNotifier({ store, ntfyUrl, webUrl, push, fetchImpl = fetch
       };
     }
     const { card, project } = first;
-    const payload = { title: `${project.emoji} ${project.name}`, body: card.title, url: `/#card=${card.id}`, tag: card.id, badge };
+    const payload = { title: `${project.emoji} ${project.name}`, body: titleText(card), url: `/#card=${card.id}`, tag: card.id, badge };
     // 操作ボタンは、1枚ずつ受ける通常カードだけに付ける
     if (mode === 'each' && canAct(card)) {
       payload.token = push.actionToken(card.id, card.rev, sub.id);

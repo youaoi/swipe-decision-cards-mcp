@@ -94,3 +94,22 @@ test('重要カード、条件付き、答え直し中は ask_again。入力の�
   // 探すだけで、回答は増えない
   assert.equal(store.getCard(changing.id, 'human').history.length, 2);
 });
+
+test('command と diff は常に ask_again。コマンドと場所で探せて、値・行コメント・状態も返す', (t) => {
+  const { store, create, answer } = setup(t);
+  const command = create('run', 'ok?', { kind: 'command', command: 'npm run migrate', cwd: '/srv/billing' });
+  const diff = create('patch', 'ok?', { kind: 'diff', diff: '--- a/x.js\n+++ b/x.js\n@@ -1 +1 @@\n-a\n+b\n' });
+  const number = create('budget', 'ok?', { kind: 'number', number: { min: 0, max: 100, unit: 'USD' }, predicted: ['10'] });
+  answer(command, 'approve', { shown: 'command' });
+  answer(diff, 'approve', { shown: 'diff', comments: [{ file: 'x.js', line: 1, text: 'rename' }] });
+  answer(number, 'approve', { selected: ['20'] });
+  store.updateCard({ card_id: number.id, close_reason: 'done' });
+  const find = (query) => searchCards(store, { query }).cards[0];
+  for (const query of ['migrate', 'billing']) {
+    assert.deepEqual([find(query).card_id, find(query).ask_again, find(query).command], [command.id, true, 'npm run migrate']);
+  }
+  assert.deepEqual([find('patch').ask_again, find('patch').comments[0].text], [true, 'rename']);
+  const found = find('budget');
+  assert.deepEqual([found.modified, found.value, found.unit, found.status, found.closed_reason, found.ask_again],
+    [true, 20, 'USD', 'closed', 'done', false]);
+});

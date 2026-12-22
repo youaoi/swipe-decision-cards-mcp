@@ -1,5 +1,6 @@
 // 過去に承認・否認されたカードを探す。メモリー上で採点するので、DB は変えない
 import { fail } from './errors.mjs';
+import { VALUE_KINDS } from './web/kinds.js';
 
 const MAX_QUERY = 200;
 const MAX_RESULTS = 10;
@@ -39,11 +40,16 @@ function toResult(card, score) {
   const { verdict } = card;
   const labels = verdict.selected_labels
     ?? verdict.selected.map((value) => card.options.find((o) => o.value === value)?.label ?? value);
+  // コマンドと差分の承認は、そのときの内容だけに対するもの
+  const exact = card.kind === 'command' || card.kind === 'diff';
   return {
     card_id: card.id,
     project: card.project,
     title: card.title,
     question: card.question,
+    status: card.status,
+    closed_reason: card.closed_reason,
+    ...(card.kind === 'command' ? { command: card.command, cwd: card.cwd } : {}),
     tag: card.tag,
     kind: card.kind,
     risk: card.risk,
@@ -56,7 +62,9 @@ function toResult(card, score) {
     selected: verdict.selected,
     selected_labels: labels,
     revised: verdict.revised,
-    ask_again: card.risk === 'high' || verdict.has_conditions || Boolean(verdict.changing),
+    ...(VALUE_KINDS.includes(card.kind) ? { modified: verdict.modified, value: verdict.value, unit: verdict.unit } : {}),
+    ...(verdict.comments ? { comments: verdict.comments } : {}),
+    ask_again: exact || card.risk === 'high' || verdict.has_conditions || Boolean(verdict.changing),
   };
 }
 
@@ -71,7 +79,7 @@ export function searchCards(store, { query, project, tag, limit = DEFAULT_RESULT
 
   const docs = store.listCards({ project }).filter((card) => isDecided(card) && (!tag || card.tag === tag)).map((card) => ({
     card,
-    main: tokenize([card.title, card.question, card.tag, ...card.options.map((o) => o.label)].join('\n')),
+    main: tokenize([card.title, card.question, card.tag, card.command, card.cwd, ...card.options.map((o) => o.label)].join('\n')),
     extra: tokenize(card.supplement),
   }));
   // 珍しい語ほど重くする

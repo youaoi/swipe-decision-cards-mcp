@@ -11,6 +11,7 @@ import { readKeys } from './mcp.mjs';
 import { notifyRequest } from './notify.mjs';
 import { interruptedRestore } from './restore-marker.mjs';
 import { readSlackConfig } from './slack.mjs';
+import { checkWebhook } from './webhook.mjs';
 
 const REGISTRY = 'https://registry.npmjs.org/swipe-decision-cards-mcp/latest';
 
@@ -101,6 +102,11 @@ export async function diagnose({ values, env = process.env, fetchImpl = fetch })
   let slackConfigured = false;
   if (!valid(() => { slackConfigured = Boolean(readSlackConfig(slack)); })) add('NG', 'cli.doctor.slackBad', {}, 'cli.doctor.slackFix');
   else if (slackConfigured && auth === 'off') add('NG', 'cli.doctor.slackBad', {}, 'cli.doctor.slackFix');
+  // URL と秘密は表示しない
+  let webhook = null;
+  const webhookInput = { url: values['answer-webhook-url'] ?? env.CARDS_ANSWER_WEBHOOK_URL, secret: env.CARDS_ANSWER_WEBHOOK_SECRET };
+  if (!valid(() => { webhook = checkWebhook(webhookInput); })) add('NG', 'cli.doctor.webhookBad', {}, 'cli.doctor.webhookFix');
+  else if (webhook) ok('cli.doctor.webhookOk');
 
   // ---- API キー ----
   const apiKeyFile = values['api-key-file'] ?? env.CARDS_API_KEY_FILE;
@@ -156,6 +162,9 @@ export async function diagnose({ values, env = process.env, fetchImpl = fetch })
         else add('WARN', 'cli.doctor.notifyNone', {}, 'cli.doctor.notifyNoneFix');
         const errors = count('outbox', 'WHERE error IS NOT NULL') + count('notices', 'WHERE error IS NOT NULL');
         if (errors) add('WARN', 'cli.doctor.sendErrors', { count: errors }, 'cli.doctor.sendErrorsFix');
+        // skipped と expired は、送る必要がなくなった分
+        const failed = count('answer_events', "WHERE error IS NOT NULL AND error NOT IN ('skipped', 'expired')");
+        if (failed) add('WARN', 'cli.doctor.webhookErrors', { count: failed }, 'cli.doctor.webhookErrorsFix');
       });
     } catch {
       // 壊れている場合は、上の quick_check で知らせている
