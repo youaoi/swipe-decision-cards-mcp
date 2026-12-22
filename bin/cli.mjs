@@ -5,18 +5,34 @@ import { parseArgs } from 'node:util';
 import { renderANSI } from 'uqr';
 import { defaults, startApp, startLanguage } from '../src/app.mjs';
 import { createAuth } from '../src/auth.mjs';
+import { connect, createCards, waitRemote } from '../src/client.mjs';
 import { UserError } from '../src/errors.mjs';
 import { openQr, registerUrl } from '../src/setup-qr.mjs';
 import { createStore } from '../src/store.mjs';
 import { translator } from '../src/web/i18n.js';
-import { waitForCard } from '../src/wait.mjs';
+import { createCheck, singleResult, waitFor, waitForCard, waitQuery } from '../src/wait.mjs';
 
 const HELP = `Usage: swipe-decision-cards-mcp --api-key-file <path> [options]
        swipe-decision-cards-mcp auth code [--data-dir <path>] [--open]
            Show a code and a QR code to register the first device. --open also shows the QR code in the browser
        swipe-decision-cards-mcp auth reset [--data-dir <path>]   Remove every registered device and login
-       swipe-decision-cards-mcp wait --card <id> [--timeout <minutes>] [--data-dir <path>]
-           Wait until the card is answered, then print the result as JSON. Exit 0 resolved (answered, on hold, returned or closed), 2 time limit, 1 error
+       swipe-decision-cards-mcp wait --card <id> [--card <id> ...] [--mode all|any] [--timeout <minutes>]
+           Wait until the cards (up to 20) are answered, then print the result as JSON. --mode all (default) waits
+           for every card, any for the first one. Exit 0 resolved (answered, on hold, returned or closed;
+           this is not an approval, read the verdict), 2 time limit (default 30 minutes), 1 error
+      swipe-decision-cards-mcp wait --project <name> [--since <cursor>] [--timeout <minutes>]
+           Wait for the next answer in the project (closing an unanswered card does not count). Only answers after
+           the start are returned (with --url, after the first successful connection; failing that is an error); pass the cursor of the previous result to --since to get the ones in between.
+           To wait for cards you made, use --card
+      swipe-decision-cards-mcp create [--file <cards.json>] [--wait [--mode all|any] [--timeout <minutes>]]
+           Create cards through the running server, from a file or standard input. The JSON is the input of the
+           create_cards tool (guidelines_rev may be omitted). With --wait, the created cards are printed to
+           standard error and the result of the wait to standard output
+    wait and create connect with:
+      --url <url>             Server (CARDS_URL), https or http on this computer. create defaults to
+                              http://127.0.0.1:${defaults.mcpPort}. wait reads the data directory unless --url or CARDS_URL is set
+      --api-key-file <path>   API key file (CARDS_API_KEY_FILE)
+      --data-dir <path>       wait only: read this data directory (CARDS_DATA_DIR)
 
   --api-key-file <path>    File with one API key per line (CARDS_API_KEY_FILE)
   --mcp-port <port>        MCP port, default ${defaults.mcpPort} (CARDS_MCP_PORT)
@@ -37,6 +53,12 @@ const HELP = `Usage: swipe-decision-cards-mcp --api-key-file <path> [options]
                            (CARDS_ALLOW_HIGH_RISK_SLACK=1)
   --wait-command           Return wait_command from create_card, a command the agent runs in the background to be
                            woken when the card is answered (CARDS_WAIT_COMMAND=1)
+  --wait-command-format <path|npx|name>
+                           Form of wait_command, default path (CARDS_WAIT_COMMAND_FORMAT). Implies --wait-command.
+                           npx and name contain no local path: set CARDS_DATA_DIR, or CARDS_URL and
+                           CARDS_API_KEY_FILE, for the agent
+  --undo-seconds <0-60>    Time to undo an answer on the web screen, default ${defaults.undoSeconds} (CARDS_UNDO_SECONDS). Risky when
+                           shorter: a wrong swipe reaches the agent sooner, and with 0 it cannot be undone at all
   -h, --help               Show this help
 
 Both listeners bind to 127.0.0.1.`;
@@ -65,7 +87,15 @@ try {
       'allow-high-risk-slack': { type: 'boolean' },
       'slack-config': { type: 'string' },
       'wait-command': { type: 'boolean' },
-      card: { type: 'string' },
+      'wait-command-format': { type: 'string' },
+      'undo-seconds': { type: 'string' },
+      card: { type: 'string', multiple: true },
+      mode: { type: 'string' },
+      project: { type: 'string' },
+      since: { type: 'string' },
+      url: { type: 'string' },
+      file: { type: 'string' },
+      wait: { type: 'boolean' },
       timeout: { type: 'string' },
       lang: { type: 'string' }, // ja / en / zh-CN / ko
       help: { type: 'boolean', short: 'h' },
@@ -115,23 +145,83 @@ async function runAuth(command) {
   }
 }
 
-// カードの回答を待つ。サーバーは動かしたまま、同じコンピューターから、カードを変えずに読む（データの形が古ければ、開くときに更新される）
-async function runWait() {
-  const dataDir = values['data-dir'] ?? env.CARDS_DATA_DIR ?? defaults.dataDir;
-  if (!values.card) exitWithUsage('wait needs --card <id>');
+function waitMinutes() {
   const minutes = Number(values.timeout ?? 30);
   if (!Number.isFinite(minutes) || minutes <= 0) exitWithUsage('--timeout must be a number of minutes');
-  if (!fs.existsSync(path.join(dataDir, 'system.sqlite'))) exitWithUsage(`No data in ${dataDir}. Pass --data-dir`);
-  const store = createStore({ dataDir, lang: startLanguage(values.lang ?? env.CARDS_LANG) });
+  return minutes;
+}
+
+const serverConnection = (url) => connect({ url, apiKeyFile: values['api-key-file'] ?? env.CARDS_API_KEY_FILE });
+
+// 1枚だけのときは、そのカードの結果だけを出す。終了コードは 0 回答待ちでなくなった、2 時間切れ
+function printWait(query, result) {
+  const { pending_cards: _, ...rest } = result;
+  console.log(JSON.stringify(query.cardIds?.length === 1 ? singleResult(result) : rest));
+  process.exitCode = result.done ? 0 : 2;
+}
+
+const translate = (lang, error) => (error instanceof UserError ? translator(lang)(error.key, error.params) : error.message);
+
+// 回答を待つ。サーバーは動かしたまま。--url がなければ、同じコンピューターから、データを読み取り専用で開く
+async function runWait() {
+  if (!values.card && !values.project) exitWithUsage('wait needs --card <id> or --project <name>');
+  if (values.card && values.project) exitWithUsage('--card and --project cannot be used together');
+  if (values.since !== undefined && !values.project) exitWithUsage('--since is only for --project');
+  if (values.mode !== undefined && !values.card) exitWithUsage('--mode is only for --card');
+  const timeoutMs = waitMinutes() * 60_000;
+  const lang = startLanguage(values.lang ?? env.CARDS_LANG);
+  let store;
   try {
-    const result = await waitForCard({ store, cardId: values.card, timeoutMs: minutes * 60_000 });
-    console.log(JSON.stringify(result));
-    process.exitCode = result.done ? 0 : 2;
+    const query = waitQuery({ cardIds: values.card, mode: values.mode, project: values.project, since: values.since });
+    // 明示した指定を、環境変数より優先する
+    const url = values.url ?? (values['data-dir'] === undefined ? env.CARDS_URL || undefined : undefined);
+    if (url) {
+      printWait(query, await waitRemote(serverConnection(url), query, { timeoutMs }));
+      return;
+    }
+    const dataDir = values['data-dir'] ?? env.CARDS_DATA_DIR ?? defaults.dataDir;
+    if (!fs.existsSync(path.join(dataDir, 'system.sqlite'))) exitWithUsage(`No data in ${dataDir}. Pass --data-dir or --url`);
+    store = createStore({ dataDir, lang, readOnly: true });
+    if (query.cardIds?.length === 1) {
+      const result = await waitForCard({ store, cardId: query.cardIds[0], timeoutMs });
+      console.log(JSON.stringify(result));
+      process.exitCode = result.done ? 0 : 2;
+      return;
+    }
+    if (query.project !== undefined) query.since ??= Date.now();
+    printWait(query, await waitFor({ check: createCheck(store, query), timeoutMs }));
   } catch (error) {
-    console.error(error instanceof UserError ? translator(store.language())(error.key, error.params) : error.message);
+    console.error(translate(store?.language() ?? lang, error));
+    if (error.cursor !== undefined) console.error(`cursor: ${error.cursor}`);
     process.exitCode = 1;
   } finally {
-    store.close();
+    store?.close();
+  }
+}
+
+// カードをまとめて作る。通知と Slack への投稿が行われるように、必ずサーバー経由にする
+async function runCreate() {
+  if (!values.wait && (values.mode !== undefined || values.timeout !== undefined)) exitWithUsage('--mode and --timeout need --wait');
+  // 作った後で指定の誤りに気づかないように、先に確かめる
+  if (values.mode !== undefined && !['all', 'any'].includes(values.mode)) exitWithUsage('--mode must be all or any');
+  const timeoutMs = values.wait ? waitMinutes() * 60_000 : 0;
+  try {
+    const conn = serverConnection(values.url ?? (env.CARDS_URL || undefined));
+    const input = JSON.parse(fs.readFileSync(values.file ?? 0, 'utf8'));
+    if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('The input must be a JSON object');
+    const created = await createCards(conn, input);
+    const output = JSON.stringify(created);
+    if (!values.wait) {
+      console.log(output);
+      return;
+    }
+    // 待ちを途中で止めても id が残るように、先に出す
+    console.error(output);
+    const query = { cardIds: created.cards.map((card) => card.card_id), mode: values.mode ?? 'all' };
+    printWait(query, await waitRemote(conn, query, { timeoutMs }));
+  } catch (error) {
+    console.error(error.cause?.message ? `${error.message}: ${error.cause.message}` : error.message);
+    process.exitCode = 1;
   }
 }
 
@@ -140,7 +230,8 @@ async function runWait() {
 const COMMANDS = {
   'auth code': { options: ['open'], run: () => runAuth('code') },
   'auth reset': { options: [], run: () => runAuth('reset') },
-  wait: { options: ['card', 'timeout'], run: runWait },
+  wait: { options: ['card', 'mode', 'project', 'since', 'timeout', 'url'], run: runWait },
+  create: { options: ['file', 'wait', 'mode', 'timeout', 'url'], run: runCreate },
 };
 
 const name = Object.keys(COMMANDS).find((key) => key.split(' ').every((word, i) => positionals[i] === word));
@@ -151,8 +242,15 @@ for (const [owner, { options }] of Object.entries(COMMANDS)) {
   const wrong = options.find((option) => values[option] !== undefined && !command?.options.includes(option));
   if (wrong) exitWithUsage(`--${wrong} is only for ${owner}`);
 }
+// process.exit() は、パイプに書いている途中の出力を切るので、書き終えてから終了する
+const flushed = (stream) => new Promise((resolve) => {
+  stream.once('error', resolve);
+  stream.write('', resolve);
+});
+
 if (command) {
   await command.run(args);
+  await Promise.all([process.stdout, process.stderr].map(flushed));
   process.exit();
 }
 
@@ -162,10 +260,15 @@ function port(name, value) {
   return number;
 }
 
+const dataDir = values['data-dir'] ?? env.CARDS_DATA_DIR ?? defaults.dataDir;
+const waitCommandFormat = values['wait-command-format'] ?? env.CARDS_WAIT_COMMAND_FORMAT;
+const undo = values['undo-seconds'] ?? env.CARDS_UNDO_SECONDS;
+if (undo !== undefined && !(/^\d+$/.test(undo) && Number(undo) <= 60)) exitWithUsage('--undo-seconds must be an integer from 0 to 60');
+
 const app = await startApp({
   mcpPort: port('--mcp-port / CARDS_MCP_PORT', values['mcp-port'] ?? env.CARDS_MCP_PORT ?? defaults.mcpPort),
   webPort: port('--web-port / CARDS_WEB_PORT', values['web-port'] ?? env.CARDS_WEB_PORT ?? defaults.webPort),
-  dataDir: values['data-dir'] ?? env.CARDS_DATA_DIR ?? defaults.dataDir,
+  dataDir,
   apiKeyFile: values['api-key-file'] ?? env.CARDS_API_KEY_FILE,
   webUrl: values['web-url'] ?? env.CARDS_WEB_URL,
   publicMcpUrl: values['public-mcp-url'] ?? env.CARDS_PUBLIC_MCP_URL,
@@ -180,6 +283,8 @@ const app = await startApp({
   },
   allowHighRiskSlack: values['allow-high-risk-slack'] ?? env.CARDS_ALLOW_HIGH_RISK_SLACK === '1',
   waitCommand: values['wait-command'] ?? env.CARDS_WAIT_COMMAND === '1',
+  waitCommandFormat,
+  ...(undo === undefined ? {} : { undoSeconds: Number(undo) }),
   lang: values.lang ?? env.CARDS_LANG,
   auth: values.auth ?? env.CARDS_AUTH ?? defaults.auth,
 });
@@ -187,6 +292,10 @@ const app = await startApp({
 const authMode = values.auth ?? env.CARDS_AUTH ?? defaults.auth;
 const webAddress = (authMode !== 'off' && (values['web-url'] ?? env.CARDS_WEB_URL)) || `http://localhost:${app.webPort}/`;
 console.error(`[swipe-decision-cards] MCP http://127.0.0.1:${app.mcpPort}/mcp  Web ${webAddress}  auth: ${authMode}`);
+
+if (['npx', 'name'].includes(waitCommandFormat) && path.resolve(dataDir) !== defaults.dataDir) {
+  console.error(`[swipe-decision-cards] wait_command has no data directory: set CARDS_DATA_DIR=${path.resolve(dataDir)} (or CARDS_URL and CARDS_API_KEY_FILE) for the agent`);
+}
 
 let closing = false;
 for (const signal of ['SIGINT', 'SIGTERM']) {

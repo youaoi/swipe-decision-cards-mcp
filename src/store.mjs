@@ -57,6 +57,7 @@ CREATE TABLE IF NOT EXISTS attachments(
   id TEXT PRIMARY KEY, card_id TEXT NOT NULL, name TEXT NOT NULL, mime TEXT NOT NULL,
   kind TEXT NOT NULL, size INTEGER NOT NULL, caption TEXT NOT NULL, position INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS responses_card ON responses(card_id);
+CREATE INDEX IF NOT EXISTS responses_effective ON responses(effective_at);
 CREATE INDEX IF NOT EXISTS messages_card ON messages(card_id);
 CREATE INDEX IF NOT EXISTS attachments_card ON attachments(card_id);
 `;
@@ -76,6 +77,16 @@ const PROJECT_COLUMNS = {
 // 画面上部のプロジェクト一覧の並び順。recent = 最近カードが追加されたプロジェクトが先頭
 const PROJECT_ORDERS = ['recent', 'manual', 'name'];
 const DEFAULT_PROJECT_ORDER = 'recent';
+// 読み取り専用では移行できないので、今の形かどうかだけを確かめる
+const REQUIRED_COLUMNS = {
+  projects: ['slug', 'digest_minutes', ...Object.keys(PROJECT_COLUMNS)],
+  settings: ['key', 'value'],
+  card_index: ['card_id', 'project'],
+};
+const hasColumns = (db, table, names) => {
+  const columns = db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name);
+  return names.every((name) => columns.includes(name));
+};
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 const MAX_PENDING_UPLOADS = 20;
@@ -279,48 +290,69 @@ function cardData(input, current, t, changed) {
 
 export function createStore({
   dataDir, undoSeconds = 5, allowHighRiskSwipe = false, allowHighRiskSlack = false, strict = false, lang = 'en', now = () => Date.now(),
+  readOnly = false,
 }) {
   const projectsDir = path.join(dataDir, 'projects');
   const filesDir = path.join(dataDir, 'files');
   const incomingDir = path.join(dataDir, 'incoming');
-  for (const dir of [dataDir, projectsDir, filesDir, incomingDir]) {
-    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  if (!readOnly) {
+    for (const dir of [dataDir, projectsDir, filesDir, incomingDir]) {
+      fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    }
   }
 
-  const system = new DatabaseSync(path.join(dataDir, 'system.sqlite'));
-  system.exec(`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=3000; ${SYSTEM_SCHEMA}`);
-  // 0.1.0 は時刻指定（digest_hours）だったので、間隔指定に置き換える
-  if (system.prepare('PRAGMA table_info(projects)').all().some((c) => c.name === 'digest_hours')) {
-    system.exec('ALTER TABLE projects DROP COLUMN digest_hours; ALTER TABLE projects ADD COLUMN digest_minutes INTEGER NOT NULL DEFAULT 30');
+  // 読み取り専用（wait コマンド）では、作成も移行もせず、ファイルを変えずに開く
+  function openDatabase(file) {
+    const db = new DatabaseSync(file, { readOnly });
+    if (readOnly) db.exec('PRAGMA busy_timeout=3000');
+    return db;
   }
-  // 0.10.0 で、通知の待ち行列に送り先（ntfy か Web Push の購読）を足した
-  if (!system.prepare('PRAGMA table_info(outbox)').all().some((c) => c.name === 'channel')) {
-    system.exec("ALTER TABLE outbox ADD COLUMN channel TEXT NOT NULL DEFAULT 'ntfy'");
-  }
-  if (!system.prepare('PRAGMA table_info(slack_posts)').all().some((c) => c.name === 'msg_count')) {
-    system.exec('ALTER TABLE slack_posts ADD COLUMN msg_count INTEGER NOT NULL DEFAULT 0');
-  }
-  system.exec('CREATE INDEX IF NOT EXISTS outbox_pending ON outbox(channel, sent_at, due_at); CREATE INDEX IF NOT EXISTS notices_pending ON notices(sent_at, due_at)');
-  const columns = system.prepare('PRAGMA table_info(projects)').all().map((c) => c.name);
-  for (const [name, type] of Object.entries(PROJECT_COLUMNS)) {
-    if (columns.includes(name)) continue;
-    system.exec(`ALTER TABLE projects ADD COLUMN ${name} ${type}`);
-    // 並び順は、それまでの表示順（作成順）を引き継ぐ
-    if (name === 'position') {
-      system.prepare('SELECT slug FROM projects ORDER BY created_at').all()
-        .forEach((row, i) => system.prepare('UPDATE projects SET position = ? WHERE slug = ?').run(i + 1, row.slug));
+
+  function migrateSystem() {
+    system.exec(`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=3000; ${SYSTEM_SCHEMA}`);
+    // 0.1.0 は時刻指定（digest_hours）だったので、間隔指定に置き換える
+    if (system.prepare('PRAGMA table_info(projects)').all().some((c) => c.name === 'digest_hours')) {
+      system.exec('ALTER TABLE projects DROP COLUMN digest_hours; ALTER TABLE projects ADD COLUMN digest_minutes INTEGER NOT NULL DEFAULT 30');
     }
+    // 0.10.0 で、通知の待ち行列に送り先（ntfy か Web Push の購読）を足した
+    if (!system.prepare('PRAGMA table_info(outbox)').all().some((c) => c.name === 'channel')) {
+      system.exec("ALTER TABLE outbox ADD COLUMN channel TEXT NOT NULL DEFAULT 'ntfy'");
+    }
+    if (!system.prepare('PRAGMA table_info(slack_posts)').all().some((c) => c.name === 'msg_count')) {
+      system.exec('ALTER TABLE slack_posts ADD COLUMN msg_count INTEGER NOT NULL DEFAULT 0');
+    }
+    system.exec('CREATE INDEX IF NOT EXISTS outbox_pending ON outbox(channel, sent_at, due_at); CREATE INDEX IF NOT EXISTS notices_pending ON notices(sent_at, due_at)');
+    const columns = system.prepare('PRAGMA table_info(projects)').all().map((c) => c.name);
+    for (const [name, type] of Object.entries(PROJECT_COLUMNS)) {
+      if (columns.includes(name)) continue;
+      system.exec(`ALTER TABLE projects ADD COLUMN ${name} ${type}`);
+      // 並び順は、それまでの表示順（作成順）を引き継ぐ
+      if (name === 'position') {
+        system.prepare('SELECT slug FROM projects ORDER BY created_at').all()
+          .forEach((row, i) => system.prepare('UPDATE projects SET position = ? WHERE slug = ?').run(i + 1, row.slug));
+      }
+    }
+  }
+
+  const system = openDatabase(path.join(dataDir, 'system.sqlite'));
+  if (!readOnly) migrateSystem();
+  else if (!Object.entries(REQUIRED_COLUMNS).every(([table, names]) => hasColumns(system, table, names))) {
+    system.close();
+    fail('error.oldData');
   }
   const projectDbs = new Map();
 
   function projectDb(slug) {
     let db = projectDbs.get(slug);
     if (!db) {
-      db = new DatabaseSync(path.join(projectsDir, `${slug}.sqlite`));
-      db.exec(`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=3000; ${PROJECT_SCHEMA}`);
-      // 0.12.0 で足した列。回答した人（Slack から答えた場合）を残す
-      if (!db.prepare('PRAGMA table_info(responses)').all().some((c) => c.name === 'actor')) {
-        db.exec('ALTER TABLE responses ADD COLUMN actor TEXT');
+      db = openDatabase(path.join(projectsDir, `${slug}.sqlite`));
+      if (!readOnly) {
+        db.exec(`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=3000; ${PROJECT_SCHEMA}`);
+        // 0.12.0 で足した列。回答した人（Slack から答えた場合）を残す
+        if (!hasColumns(db, 'responses', ['actor'])) db.exec('ALTER TABLE responses ADD COLUMN actor TEXT');
+      } else if (!hasColumns(db, 'responses', ['actor'])) {
+        db.close();
+        fail('error.oldData');
       }
       projectDbs.set(slug, db);
     }
@@ -555,11 +587,12 @@ export function createStore({
     return list.length ? list : undefined;
   }
 
-  function attach(slug, cardId, list, max = 10) {
-    if (list === undefined || list === null) return;
+  // 添付は、先に確認してから移動する。claimed は、まとめて作るときに、同じ upload_id を2枚で使わせないためのもの
+  function checkAttach(slug, cardId, list, max = 10, claimed = new Set()) {
+    if (list === undefined || list === null) return null;
     if (!Array.isArray(list) || list.length > max) fail('error.attachments');
     const ids = list.map((item) => String(item?.upload_id ?? ''));
-    if (new Set(ids).size !== ids.length) fail('error.attachmentDuplicate');
+    if (new Set(ids).size !== ids.length || ids.some((id) => claimed.has(id))) fail('error.attachmentDuplicate');
     const start = projectDb(slug).prepare('SELECT COUNT(*) AS n FROM attachments WHERE card_id = ?').get(cardId).n;
     if (start + list.length > max) fail('error.attachments');
     const rows = list.map((item, i) => {
@@ -569,14 +602,24 @@ export function createStore({
       }
       return { row, caption: text(item.caption, 'caption', MAX_LIMITS.shortText) };
     });
+    for (const id of ids) claimed.add(id);
+    return { slug, cardId, start, rows };
+  }
+
+  // moved があれば、移したファイルを記録して、uploads の行は呼び出し元が消す（失敗したら戻せるように）
+  function moveAttachments(plan, moved) {
+    if (!plan) return;
+    const { slug, cardId, start, rows } = plan;
     const dir = path.join(filesDir, slug, cardId);
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     const db = projectDb(slug);
     rows.forEach(({ row, caption }, i) => {
-      fs.renameSync(incomingPath(row.id), path.join(dir, row.id));
+      const to = path.join(dir, row.id);
+      fs.renameSync(incomingPath(row.id), to);
+      moved?.push({ id: row.id, to });
       db.prepare('INSERT INTO attachments VALUES(?,?,?,?,?,?,?,?)')
         .run(row.id, cardId, row.filename, row.mime, row.kind, row.size, caption, start + i);
-      system.prepare('DELETE FROM uploads WHERE id = ?').run(row.id);
+      if (!moved) system.prepare('DELETE FROM uploads WHERE id = ?').run(row.id);
     });
   }
 
@@ -685,28 +728,88 @@ export function createStore({
       .filter((c) => (!asker || c.asker === asker) && (!status || c.status === status));
   }
 
-  function createCard(input) {
-    const project = getProject(input.project);
-    if (input.guidelines_rev !== project.guidelines_rev) {
-      fail('error.guidelinesRev', { rev: project.guidelines_rev, guidelines: project.card_guidelines }, 409);
-    }
-    const data = cardData(input, limitsFor(language()), t);
-    const id = `c_${randomId(6)}`;
+  // プロジェクトと system の DB を、それぞれトランザクションにする。確定はプロジェクトが先で、
+  // 間で止まって索引がないカードが残ったら、起動時に repairCardIndex が索引を補う
+  function writePlans(plans) {
     const at = nowIso();
-    const db = projectDb(project.slug);
-    db.prepare('INSERT INTO cards VALUES(?,1,NULL,?,?,?)').run(id, JSON.stringify(data), at, at);
-    system.prepare('INSERT INTO card_index VALUES(?,?)').run(id, project.slug);
+    const moved = [];
+    const dbs = [...new Set(plans.map(({ slug }) => projectDb(slug))), system];
+    const open = [];
+    const committed = [];
     try {
-      const list = collectAttachments(project.slug, id, input.attachments, data);
-      attach(project.slug, id, list, data.kind === 'compare' ? 12 : 10);
+      for (const db of dbs) {
+        db.exec('BEGIN IMMEDIATE');
+        open.push(db);
+      }
+      for (const { id, slug, data, attachments } of plans) {
+        projectDb(slug).prepare('INSERT INTO cards VALUES(?,1,NULL,?,?,?)').run(id, JSON.stringify(data), at, at);
+        system.prepare('INSERT INTO card_index VALUES(?,?)').run(id, slug);
+        moveAttachments(attachments, moved);
+      }
+      for (const file of moved) system.prepare('DELETE FROM uploads WHERE id = ?').run(file.id);
+      while (open.length) {
+        open[0].exec('COMMIT');
+        committed.push(open.shift());
+      }
     } catch (error) {
-      db.prepare('DELETE FROM cards WHERE id = ?').run(id);
-      system.prepare('DELETE FROM card_index WHERE card_id = ?').run(id);
+      // 戻せるものは1件ずつ戻し、途中の失敗で残りをやめない
+      const attempt = (undoStep) => {
+        try {
+          undoStep();
+        } catch (failure) {
+          console.error(`[swipe-decision-cards] rollback failed: ${failure.message}`);
+        }
+      };
+      for (const db of open) attempt(() => db.isTransaction && db.exec('ROLLBACK'));
+      for (const file of moved) attempt(() => fs.renameSync(file.to, incomingPath(file.id)));
+      // system の確定だけが失敗したら、確定したカードを消す
+      for (const { id, slug } of plans) {
+        if (!committed.includes(projectDb(slug))) continue;
+        attempt(() => projectDb(slug).prepare('DELETE FROM attachments WHERE card_id = ?').run(id));
+        attempt(() => projectDb(slug).prepare('DELETE FROM cards WHERE id = ?').run(id));
+      }
       throw error;
     }
-    changed(id);
-    return getCard(id);
   }
+
+  // 索引（card_index）にないカードに、索引を補う。カードは消さない
+  function repairCardIndex() {
+    const indexed = new Set(system.prepare('SELECT card_id FROM card_index').all().map((r) => r.card_id));
+    const insert = system.prepare('INSERT OR IGNORE INTO card_index VALUES(?,?)');
+    for (const { slug } of system.prepare('SELECT slug FROM projects').all()) {
+      if (!fs.existsSync(path.join(projectsDir, `${slug}.sqlite`))) continue;
+      for (const { id } of projectDb(slug).prepare('SELECT id FROM cards').all()) {
+        if (!indexed.has(id)) insert.run(id, slug);
+      }
+    }
+  }
+
+  // 全部の内容と添付を確かめてから書く。1枚でも不正なら、何も作らない
+  function writeCards(inputs, { numbered = false } = {}) {
+    const claimed = new Set();
+    const plans = inputs.map((input, i) => {
+      const project = getProject(input.project);
+      if (input.guidelines_rev !== project.guidelines_rev) {
+        fail('error.guidelinesRev', { rev: project.guidelines_rev, guidelines: project.card_guidelines }, 409);
+      }
+      try {
+        const data = cardData(input, limitsFor(language()), t);
+        const id = `c_${randomId(6)}`;
+        const list = collectAttachments(project.slug, id, input.attachments, data);
+        const attachments = checkAttach(project.slug, id, list, data.kind === 'compare' ? 12 : 10, claimed);
+        return { id, slug: project.slug, data, attachments };
+      } catch (error) {
+        if (numbered) error.cardAt = i + 1;
+        throw error;
+      }
+    });
+    writePlans(plans);
+    for (const { id } of plans) changed(id);
+    return plans.map(({ id }) => getCard(id));
+  }
+
+  const createCard = (input) => writeCards([input])[0];
+  const createCards = (inputs) => writeCards(inputs, { numbered: true });
 
   // 内容を変えると rev が上がり、それまでの回答は現在の回答ではなくなる
   function updateCard({ card_id, patch, close_reason, attachments }) {
@@ -724,7 +827,7 @@ export function createStore({
     // 重要カードを通常に下げると、承認の確認を飛ばせてしまう
     if (before.risk === 'high' && data.risk !== 'high') fail('error.riskLower', {}, 403);
     const list = collectAttachments(slug, card_id, attachments, data);
-    attach(slug, card_id, list, data.kind === 'compare' ? 12 : 10);
+    moveAttachments(checkAttach(slug, card_id, list, data.kind === 'compare' ? 12 : 10));
     db.prepare('UPDATE cards SET data = ?, rev = rev + 1, closed = NULL, updated_at = ? WHERE id = ?')
       .run(JSON.stringify(data), nowIso(), card_id);
     changed(card_id);
@@ -742,6 +845,22 @@ export function createStore({
     }
     changed(card_id);
     return getCard(card_id);
+  }
+
+  // since より後、until までに確定した回答があるカード。effective_at はその範囲でカードの一番新しいもので、その古い順
+  function answeredSince(slug, since, until) {
+    const project = getProject(slug).slug;
+    // 読み取り専用では、カードがまだないプロジェクトのファイルは作れない
+    if (readOnly && !fs.existsSync(path.join(projectsDir, `${project}.sqlite`))) return [];
+    const db = projectDb(project);
+    // +card_id は、card_id の索引で全件を読まずに、effective_at の索引を使わせるため
+    return db.prepare(`SELECT card_id, MAX(effective_at) AS effective_at FROM responses
+      WHERE undone_at IS NULL AND effective_at > ? AND effective_at <= ? GROUP BY +card_id ORDER BY 2`)
+      .all(since, until)
+      .map((row) => ({
+        card: view(project, db.prepare('SELECT * FROM cards WHERE id = ?').get(row.card_id), 'agent'),
+        effective_at: row.effective_at,
+      }));
   }
 
   // ---- 人間の回答（Web と Slack からだけ呼ぶ。MCP には出さない） ----
@@ -959,7 +1078,7 @@ export function createStore({
     db: system, addNotice, dueNotices, markNotice, retryNotice, authNotices, lastNoticeId,
     language, listProjects, getProject, updateProject, getSettings, updateSettings, pendingNotifications, postpone,
     createUpload, claimUpload, finishUpload, attachmentFile,
-    getCard, listCards, createCard, updateCard, replyCard,
+    getCard, listCards, createCard, createCards, updateCard, replyCard, answeredSince, now, repairCardIndex,
     answer, undo, subscribe,
     enqueue, dueNotifications, markNotified, retryNotification, sweepUploads, sweepHistory, close,
     secret, listPushSubscriptions, getPushSubscription, savePushSubscription, setPushMode,

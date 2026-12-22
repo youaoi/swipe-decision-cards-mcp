@@ -202,11 +202,11 @@ npx -y swipe-decision-cards-mcp auth code    # --data-dir を指定して起動�
 | 右スワイプ | → | 承認（AI の予想どおり） |
 | 左スワイプ | ← | 否認 |
 | 上スワイプ | ↑ | 詳細と添付。理由つきで回答 |
-| — | ⌘/Ctrl+Z | 元に戻す（5秒以内） |
+| — | ⌘/Ctrl+Z | 元に戻す（既定は5秒以内） |
 
 スワイプしかけた時点で、カードが色で覆われ、選択肢の名前（例「実装する」／「見送る」）が表示されます。すべての操作にボタンもあり、押すと同じ動きをします。
 
-- 回答は即時に保存し、5秒後に確定します。確定前は AI から見えません
+- 回答は即時に保存し、5秒後（`--undo-seconds` で 0〜60 秒に変更可）に確定します。確定前は AI から見えません
 - `risk: high` のカード、`kind: "compare"`（比較判断カード）、本文が画面に収まらないカードは、詳細・比較シートを開いて承認します
 - `kind: "compare"` は1枚1問で、画像や文章案を並べて比較できます（基準画像・`focus_box` の等倍切り出し・同期ズーム／ワイプ比較モーダル・ブラインドモード・比較軸表・行差分に対応）
 - 理由や入力つきの承認は `has_conditions: true`（条件つき承認）になります
@@ -232,11 +232,46 @@ npx -y swipe-decision-cards-mcp auth code    # --data-dir を指定して起動�
 | `get_settings` / `update_settings` | 設定の一覧を読む／全体の設定（言語、通知しない時間帯）を変える |
 | `create_upload` | 添付用の使い捨て URL（10分間有効）。画像20MB、動画95MB、その他50MBまで。`upload_id` は `attachments`、または `kind: "compare"` の `options[].upload_id` / `references[].upload_id` に渡す（最大12件） |
 | `create_card` | カードを作る（`kind`: `"yesno"` / `"choice"` / `"compare"`）。`guidelines_rev` が古いと拒否するので、AI は方針を読んでから作る |
+| `create_cards` | 1〜20枚をまとめて作る。全部作るか、1枚も作らない。`asker` と `tag` は共通の値（カードごとに上書き可） |
 | `get_card` / `list_cards` | 回答を読む（`choice` / `compare` は `verdict.selected`、`compare` は `selected_labels` / `selected_meta`、Slack 回答時は回答者 `verdict.by` も返す）。`get_card` は設定の変更リクエストの状態も返す |
 | `update_card` | 直す（`rev` が上がり、前の回答は無効）／終了にする |
 | `reply_card` | 差し戻されたカードに返事をする |
 
 回答を作るツールはありません。回答は画面から行います。
+
+## まとめて聞いて、答えを待つ
+
+`wait` はカードの回答を待って、結果を JSON で出します。エージェントがバックグラウンドで実行すると、終わったときに再開できます。以下の `swipe-decision-cards-mcp` は、`npx -y swipe-decision-cards-mcp` でも同じです。
+
+```bash
+swipe-decision-cards-mcp wait --card c_a                                  # 1枚
+swipe-decision-cards-mcp wait --card c_a --card c_b --mode all            # 複数（20枚まで）。any はどれか1枚
+swipe-decision-cards-mcp wait --project my-app                            # そのプロジェクトで次に確定する回答
+swipe-decision-cards-mcp wait --project my-app --since 1766460000000      # 前の結果の cursor から
+swipe-decision-cards-mcp wait --url https://cards.example --api-key-file ./api.key --card c_a   # HTTP で待つ
+```
+
+- 終了コード：`0` 回答待ちでなくなった（回答・保留・差し戻し・クローズ）、`2` 時間切れ（`--timeout` 分、既定30分）、`1` エラー。**`0` は承認ではありません。** `verdict` か `get_card` で、承認かどうかと条件を確かめてください。
+- 1枚のときは `{done, card_id, rev, status, verdict}`、2枚以上では `{done, mode, cards, pending}` を出します。
+- `--project` は、始めた後に確定した回答・保留・差し戻しを返します（回答のないクローズは数えません。回答の後に閉じたカードは返します）。`--url` で待つ場合の起点は、最初にサーバーへ接続できた時点です。最初の接続に失敗すると、再試行せずにエラーになります。結果の `cursor` を次の `--since` に渡すと、間の回答も拾えます。自分が作ったカードを待つときは `--card` を使ってください。
+- `--url`（`CARDS_URL`）を指定すると、別のコンピューターやコンテナから待てます。URL は `https` か、このコンピューター宛ての `http` だけです。鍵は `--api-key-file`（`CARDS_API_KEY_FILE`）で渡します。接続が切れた場合や 429・5xx は、時間内で再試行します（`--project` の最初の接続を除く）。指定がなければ、データの場所を読み取り専用で開きます。データは変えませんが、SQLite が作業用のファイルを作るため、データのフォルダーへの書き込み権限が必要です。優先順は `--url`、`--data-dir`、`CARDS_URL`、`CARDS_DATA_DIR` です。
+- サーバーを更新した直後で「データの形が古い」と出る場合は、サーバーを一度起動してください。
+
+`create` は、動作中のサーバーでカードをまとめて作ります。JSON は `create_cards` の入力と同じで、`guidelines_rev` は省略できます（今の版で作ります。作成方針を読んだかの確認は働きません）。
+
+```bash
+swipe-decision-cards-mcp create --api-key-file ./api.key --file cards.json --wait
+```
+
+```json
+{ "project": "my-app", "asker": "release-bot", "cards": [
+  { "title": "DB を移行する", "question": "今夜、移行しますか？", "yes_label": "移行する", "no_label": "見送る", "yes_reason": "利用が少ない時間です" }
+] }
+```
+
+`--file` がなければ標準入力を読みます。接続先は `--url`（既定 `http://127.0.0.1:8792`）です。`--wait` を付けると、作成結果を標準エラーに、待ちの結果を標準出力に出し、終了コードは `wait` と同じになります。作成は自動で再試行しません。
+
+`GET /wait`（MCP のポート、Bearer 認証）は `wait --url` が使う口です。`card`（複数可）と `mode`、または `project` と `since` を指定し、`hold`（0〜55 秒、既定25）まで応答を保留します。読むだけで、回答は作れません。同時に保留できるのは全体で50件までで、超えると 429 を返します。
 
 ## 通知
 
@@ -287,6 +322,8 @@ npx -y swipe-decision-cards-mcp auth code    # --data-dir を指定して起動�
 | `--ntfy-url` | `CARDS_NTFY_URL` | なし（通知しない）。ntfy・Slack・Discord（[通知](#通知)）。URL は秘密なので環境変数を推奨 |
 | `--lang` | `CARDS_LANG` | `LANG` から判定し、なければ `en`。`en`、`ja`、`zh-CN`、`ko` |
 | `--auth` | `CARDS_AUTH` | `on`。`on`、`strict`、`off`（[パスキーでログイン](#パスキーでログイン)） |
+| `--undo-seconds` | `CARDS_UNDO_SECONDS` | `5`（0〜60）。回答画面で取り消せる秒数。画面や MCP からは変えられません。短くすると、誤ってスワイプした回答が早く AI に届きます。`0` では取り消せません |
+| `--wait-command-format` | `CARDS_WAIT_COMMAND_FORMAT` | `path`。`wait_command` の形。指定すると `--wait-command` も有効になります。`path` は今のコンピューターの絶対パス、`npx` は `npx -y swipe-decision-cards-mcp@<版>`、`name` は `swipe-decision-cards-mcp`（実行する側に、サーバーと同じ版以上が必要です）。`npx` と `name` はデータの場所を含まないので、既定以外の場合はエージェント側に `CARDS_DATA_DIR`、または `CARDS_URL` と `CARDS_API_KEY_FILE` を設定します |
 | `--slack-config` | `CARDS_SLACK_CONFIG` | なし。`CARDS_SLACK_BOT_TOKEN` と `CARDS_SLACK_APP_TOKEN` も必要（[Slack で回答する](#slack-で回答するチーム向け)） |
 
 ## 危険なオプション
@@ -295,7 +332,8 @@ npx -y swipe-decision-cards-mcp auth code    # --data-dir を指定して起動�
 | --- | --- | --- |
 | `--allow-high-risk-swipe` | `CARDS_ALLOW_HIGH_RISK_SWIPE=1` | プロジェクト設定 `allow_swipe_high_risk` と合わせて、重要カードを1回のスワイプで承認できるようになる |
 | `--allow-high-risk-slack` | `CARDS_ALLOW_HIGH_RISK_SLACK=1` | 管理者と重要承認者が、パスキーの確認なしに、重要カードを Slack から承認できるようになる |
-| `--wait-command` | `CARDS_WAIT_COMMAND=1` | `create_card` が `wait_command` も返す。エージェントがバックグラウンドで実行すると、カードに回答が付いたときに再開される（エージェントが同じコンピューターで動いている必要がある。データの場所を開くだけで、鍵は不要） |
+| `--undo-seconds`（5 より短く） | `CARDS_UNDO_SECONDS` | 誤った回答に気づいて取り消す時間。`0` では、回答がその場で AI に見える |
+| `--wait-command` | `CARDS_WAIT_COMMAND=1` | `create_card` と `create_cards` が `wait_command` も返す。エージェントがバックグラウンドで実行すると、カードに回答が付いたときに再開される（エージェントが同じコンピューターで動いている必要がある。既定の `path` の形は、データの場所を読み取り専用で開くだけで、鍵は不要） |
 | `--auth off` | `CARDS_AUTH=off` | このコンピューターの AI を含め、画面のポートに届く人は誰でもカードを読み、回答し、設定を変えられる |
 
 ---
@@ -306,7 +344,7 @@ npx -y swipe-decision-cards-mcp auth code    # --data-dir を指定して起動�
 
 | 待受口 | 内容 | 公開先 |
 | --- | --- | --- |
-| MCP（8792） | `/mcp`（Bearer 認証）、`/uploads/<使い捨てトークン>`、`/healthz` | インターネットに公開できる（Cloudflare Tunnel など）。回数制限はありません |
+| MCP（8792） | `/mcp` と `/wait`（Bearer 認証）、`/uploads/<使い捨てトークン>`、`/healthz` | インターネットに公開できる（Cloudflare Tunnel など）。回数制限はありません |
 | 画面（8793） | 回答画面と回答の API | **自分の端末だけ** |
 
 **回答画面とその API は、パスキーでログインしないと使えません**（`--auth off` を除く）。同じコンピューターの AI が API を直接呼んでも、回答や設定の変更はできません。画面のポートは、インターネットには公開しないでください。

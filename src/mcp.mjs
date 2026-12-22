@@ -9,6 +9,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { UserError, fail } from './errors.mjs';
 import { limitsFor } from './rules.mjs';
+import { MAX_WAIT_CARDS, createCheck, waitFor, waitQuery } from './wait.mjs';
 import { LANGUAGES, translator } from './web/i18n.js';
 
 const str = (description, extra = {}) => ({ type: 'string', description, ...extra });
@@ -149,6 +150,23 @@ function toolsFor(lang, guarded, waitCommand = false) {
       }, ['project', 'guidelines_rev', 'asker', 'title', 'question']),
     },
     {
+      name: 'create_cards',
+      description: `Create 1 to ${MAX_CREATE_CARDS} cards at once: all of them are created, or none. The rules and limits of create_card apply to each card.${waitCommand ? ' wait_command in the result waits for all of the created cards.' : ''}`,
+      inputSchema: object({
+        project: str('Project'),
+        guidelines_rev: { type: 'integer', description: 'The revision read with get_project' },
+        asker: str('asker of every card (a card may override it)'),
+        tag: str('tag of every card (a card may override it)'),
+        cards: {
+          type: 'array',
+          minItems: 1,
+          maxItems: MAX_CREATE_CARDS,
+          description: 'Each item takes the same fields as create_card, except project and guidelines_rev',
+          items: { type: 'object' },
+        },
+      }, ['project', 'guidelines_rev', 'cards']),
+    },
+    {
       name: 'get_card',
       description: 'Read a card and its answer. status open means unanswered. verdict is the answer (for choice/compare, check verdict.selected, plus selected_labels and selected_meta for compare; when answered from Slack, verdict.by holds the responder { id, name }). While verdict.changing is true, the user is changing the answer: do not act on it, read the card again. An id starting with r_ is a setting change request (status pending, approved, rejected, stale or replaced).',
       inputSchema: object({ card_id: str('Card ID') }, ['card_id']),
@@ -180,6 +198,8 @@ function toolsFor(lang, guarded, waitCommand = false) {
   ];
 }
 
+const MAX_CREATE_CARDS = MAX_WAIT_CARDS;
+
 const summary = (c) => ({
   card_id: c.id, project: c.project, asker: c.asker, title: c.title, status: c.status, rev: c.rev,
   urgency: c.urgency, verdict: c.verdict && { approved: c.verdict.approved, decision: c.verdict.decision, has_conditions: c.verdict.has_conditions, changing: c.verdict.changing },
@@ -210,6 +230,17 @@ export function createToolHandler({ store, notifier, changes, webUrl, serverInfo
   };
   // 端末がまだないと、ユーザーは回答できない。登録は受け付けて、AI から案内してもらう（コードは渡さない）
   const setup = () => (needsDevice() ? { setup_notice: t('notice.noDevice') } : {});
+  // 作ったカードを通知して、戻り値の形にする
+  const announce = (cards) => cards.map((card) => {
+    notifier.schedule(card);
+    return { card_id: card.id, rev: card.rev, status: card.status, url: cardUrl(card.id) };
+  });
+  // 作成の戻り値に付けるもの。まとめて作るカードは、同じプロジェクト
+  const afterCreate = (cards) => ({
+    notice: store.getProject(cards[0].project).paused ? t('notice.pausedProject') : undefined,
+    ...(waitCommand ? { wait_command: waitCommand(cards.map((card) => card.id)) } : {}),
+    ...setup(),
+  });
   const handlers = {
     get_project: ({ project }) => (project
       ? {
@@ -238,15 +269,16 @@ export function createToolHandler({ store, notifier, changes, webUrl, serverInfo
     },
     create_card: (args) => {
       const card = store.createCard(args);
-      notifier.schedule(card);
-      const notice = store.getProject(card.project).paused
-        ? t('notice.pausedProject')
-        : undefined;
-      return {
-        card_id: card.id, rev: card.rev, status: card.status, url: cardUrl(card.id), notice,
-        ...(waitCommand ? { wait_command: waitCommand(card.id) } : {}),
-        ...setup(),
-      };
+      return { ...announce([card])[0], ...afterCreate([card]) };
+    },
+    create_cards: ({ project, guidelines_rev, asker, tag, cards }) => {
+      const isObject = (card) => card !== null && typeof card === 'object' && !Array.isArray(card);
+      if (!Array.isArray(cards) || !cards.length || cards.length > MAX_CREATE_CARDS || !cards.every(isObject)) {
+        fail('error.cards', { max: MAX_CREATE_CARDS });
+      }
+      const created = store.createCards(cards.map((card) => (
+        { ...card, asker: card.asker ?? asker, tag: card.tag ?? tag, project, guidelines_rev })));
+      return { cards: announce(created), ...afterCreate(created) };
     },
     get_card: ({ card_id }) => (changes && String(card_id).startsWith('r_') ? changes.get(card_id) : store.getCard(card_id)),
     list_cards: (args) => ({ cards: store.listCards(args).map(summary) }),
@@ -317,6 +349,37 @@ async function receiveUpload(req, store, token) {
   return { upload_id: upload.id, size };
 }
 
+const WAIT_HOLD_SECONDS = 25;
+const MAX_WAIT_HOLD_SECONDS = 55; // プロキシの時間切れより短くする
+const MAX_CONCURRENT_WAITS = 50; // 保留中の応答は、毎秒データを調べるので、全体で制限する
+
+// GET /wait：回答が付くまで応答を保留する。読むだけで、回答は作れない
+async function serveWait(req, res, store, params) {
+  const hold = params.has('hold') ? Number(params.get('hold') || NaN) : WAIT_HOLD_SECONDS;
+  if (!Number.isInteger(hold) || hold < 0 || hold > MAX_WAIT_HOLD_SECONDS) {
+    fail('error.integer', { name: 'hold', min: 0, max: MAX_WAIT_HOLD_SECONDS });
+  }
+  const query = waitQuery({
+    cardIds: params.getAll('card'),
+    mode: params.get('mode') ?? undefined,
+    project: params.get('project') ?? undefined,
+    since: params.get('since') ?? undefined,
+  });
+  // 指定がなければ、この要求を受けた後の回答を待つ
+  if (query.project !== undefined) query.since ??= store.now();
+  const check = createCheck(store, query);
+  const abort = new AbortController();
+  res.on('close', () => abort.abort());
+  const result = await waitFor({
+    // 接続が切れた後は、閉じたかもしれない store に触れない
+    check: () => (req.socket.destroyed ? { done: true } : check()),
+    timeoutMs: hold * 1000,
+    intervalMs: 1000,
+    signal: abort.signal,
+  });
+  if (!req.socket.destroyed) sendJson(res, 200, result);
+}
+
 const sendJson = (res, status, body) => {
   res.writeHead(status, { 'content-type': 'application/json; charset=utf-8' });
   res.end(JSON.stringify(body));
@@ -353,9 +416,11 @@ export function createMcpHttpServer({ store, notifier, changes, serverInfo, apiK
         return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
       } catch (error) {
         if (!(error instanceof UserError)) log(`[swipe-decision-cards] ${request.params.name}: ${error.stack}`);
+        const t = translator(store.language());
+        const message = t(...(error instanceof UserError ? [error.key, error.params] : ['error.internal']));
         return {
           isError: true,
-          content: [{ type: 'text', text: translator(store.language())(...(error instanceof UserError ? [error.key, error.params] : ['error.internal'])) }],
+          content: [{ type: 'text', text: error.cardAt ? t('error.cardAt', { n: error.cardAt, message }) : message }],
         };
       }
     });
@@ -374,16 +439,29 @@ export function createMcpHttpServer({ store, notifier, changes, serverInfo, apiK
   }, 60_000);
   sweeper.unref();
 
+  let waiting = 0;
+
   async function onRequest(req, res) {
-    const { pathname } = new URL(req.url || '/', 'http://localhost');
+    const { pathname, searchParams } = new URL(req.url || '/', 'http://localhost');
     if (req.method === 'GET' && pathname === '/healthz') {
       res.writeHead(200, { 'content-type': 'text/plain' });
       return res.end('ok');
     }
     const upload = pathname.match(/^\/uploads\/([a-f0-9]{48})$/);
     if (upload && req.method === 'PUT') return sendJson(res, 201, await receiveUpload(req, store, upload[1]));
-    if (pathname !== '/mcp') return sendJson(res, 404, { error: 'Not Found' });
+    if (pathname !== '/mcp' && pathname !== '/wait') return sendJson(res, 404, { error: 'Not Found' });
     if (!verify(req.headers.authorization)) return sendJson(res, 401, { error: 'Unauthorized' });
+    if (pathname === '/wait') {
+      if (req.method !== 'GET') return sendJson(res, 405, { error: 'Method Not Allowed' });
+      res.setHeader('cache-control', 'no-store');
+      if (waiting >= MAX_CONCURRENT_WAITS) return sendJson(res, 429, { error: 'Too Many Requests' });
+      waiting += 1;
+      try {
+        return await serveWait(req, res, store, searchParams);
+      } finally {
+        waiting -= 1;
+      }
+    }
 
     const sid = req.headers['mcp-session-id'];
     if (sid) {
