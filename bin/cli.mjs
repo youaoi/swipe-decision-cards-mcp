@@ -5,6 +5,9 @@ import { parseArgs } from 'node:util';
 import { renderANSI } from 'uqr';
 import { defaults, startApp, startLanguage } from '../src/app.mjs';
 import { createAuth } from '../src/auth.mjs';
+import { runBackup, runRestore } from '../src/backup.mjs';
+import { runDoctor } from '../src/doctor.mjs';
+import { runUpgrade } from '../src/upgrade.mjs';
 import { UserError } from '../src/errors.mjs';
 import { openQr, registerUrl } from '../src/setup-qr.mjs';
 import { createStore } from '../src/store.mjs';
@@ -17,6 +20,16 @@ const HELP = `Usage: swipe-decision-cards-mcp --api-key-file <path> [options]
        swipe-decision-cards-mcp auth reset [--data-dir <path>]   Remove every registered device and login
        swipe-decision-cards-mcp wait --card <id> [--timeout <minutes>] [--data-dir <path>]
            Wait until the card is answered, then print the result as JSON. Exit 0 resolved (answered, on hold, returned or closed), 2 time limit, 1 error
+       swipe-decision-cards-mcp backup [--data-dir <path>] [--out <dir>]
+           Copy the cards, attachments and settings to a new folder. The server can keep running
+       swipe-decision-cards-mcp restore <backup-dir> [--data-dir <path>] [--yes] [--keep-sessions] [--force-damaged]
+           Restore a backup. Stop the server first. The current data is moved aside, not deleted. Exit 2 without --yes
+       swipe-decision-cards-mcp doctor [options of the server] [--send-test] [--check-latest]
+           Check the settings and the running server without changing anything. Exit 0 ok or warnings only, 2 problems
+       swipe-decision-cards-mcp upgrade --restart-cmd <cmd> [--update-cmd <cmd>] --api-key-file <path>
+                                        [--out <dir>] [--expect-version <v>] [--health-timeout <seconds>]
+           Back up, run the commands, then check that the server answers with the new version
+           (CARDS_RESTART_CMD, CARDS_UPDATE_CMD). Exit 1 nothing changed, 2 update failed, 3 restart or check failed
 
   --api-key-file <path>    File with one API key per line (CARDS_API_KEY_FILE)
   --mcp-port <port>        MCP port, default ${defaults.mcpPort} (CARDS_MCP_PORT)
@@ -66,6 +79,16 @@ try {
       'slack-config': { type: 'string' },
       'wait-command': { type: 'boolean' },
       card: { type: 'string' },
+      out: { type: 'string' },
+      yes: { type: 'boolean' },
+      'keep-sessions': { type: 'boolean' },
+      'force-damaged': { type: 'boolean' },
+      'send-test': { type: 'boolean' },
+      'check-latest': { type: 'boolean' },
+      'restart-cmd': { type: 'string' },
+      'update-cmd': { type: 'string' },
+      'expect-version': { type: 'string' },
+      'health-timeout': { type: 'string' },
       timeout: { type: 'string' },
       lang: { type: 'string' }, // ja / en / zh-CN / ko
       help: { type: 'boolean', short: 'h' },
@@ -141,15 +164,20 @@ const COMMANDS = {
   'auth code': { options: ['open'], run: () => runAuth('code') },
   'auth reset': { options: [], run: () => runAuth('reset') },
   wait: { options: ['card', 'timeout'], run: runWait },
+  backup: { options: ['out'], run: () => runBackup(values) },
+  restore: { options: ['yes', 'keep-sessions', 'force-damaged'], args: 1, run: ([dir]) => runRestore(values, dir) },
+  doctor: { options: ['send-test', 'check-latest'], run: () => runDoctor(values) },
+  upgrade: { options: ['out', 'restart-cmd', 'update-cmd', 'expect-version', 'health-timeout'], run: () => runUpgrade(values) },
 };
 
 const name = Object.keys(COMMANDS).find((key) => key.split(' ').every((word, i) => positionals[i] === word));
 const command = COMMANDS[name];
 const args = positionals.slice(name?.split(' ').length ?? 0);
+if (name === 'restore' && !args.length) exitWithUsage('restore needs <backup-dir>');
 if (positionals.length && (!command || args.length !== (command.args ?? 0))) exitWithUsage(`Unknown command: ${positionals.join(' ')}`);
 for (const [owner, { options }] of Object.entries(COMMANDS)) {
   const wrong = options.find((option) => values[option] !== undefined && !command?.options.includes(option));
-  if (wrong) exitWithUsage(`--${wrong} is only for ${owner}`);
+  if (wrong) exitWithUsage(`--${wrong} is only for ${Object.keys(COMMANDS).filter((key) => COMMANDS[key].options.includes(wrong)).join(' and ')}`);
 }
 if (command) {
   await command.run(args);

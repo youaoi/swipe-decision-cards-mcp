@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 
 const CLI = fileURLToPath(new URL('../bin/cli.mjs', import.meta.url));
 
-const quote = (text) => `'${String(text).replaceAll("'", "'\\''")}'`;
+export const quote = (text) => `'${String(text).replaceAll("'", "'\\''")}'`;
 
 // create_card の戻り値に付ける、回答を待つコマンド。エージェントがバックグラウンドで実行する
 export function waitCommandFor({ cardId, dataDir }) {

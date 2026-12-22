@@ -8,6 +8,7 @@ import { createChanges } from './changes.mjs';
 import { createMcpHttpServer, readKeys } from './mcp.mjs';
 import { createNotifier } from './notify.mjs';
 import { createPush } from './push.mjs';
+import { interruptedRestore } from './restore-marker.mjs';
 import { createSlack, readSlackConfig } from './slack.mjs';
 import { createStore } from './store.mjs';
 import { waitCommandFor } from './wait.mjs';
@@ -53,7 +54,7 @@ export function startLanguage(option, env = process.env) {
 }
 
 // 不正な URL は送信時のエラー文に全文が載るので、起動時に断る。トピックは秘密なので値は出さない
-function checkNtfyUrl(value) {
+export function checkNtfyUrl(value) {
   if (!value) return;
   const url = URL.parse(value);
   if (!url || !['http:', 'https:'].includes(url.protocol) || url.username || url.password) {
@@ -62,7 +63,7 @@ function checkNtfyUrl(value) {
 }
 
 // パスキーは、https のホスト名か localhost でしか使えない
-function checkAuth(mode, webUrl) {
+export function checkAuth(mode, webUrl) {
   if (!AUTH_MODES.includes(mode)) throw new Error(`Unsupported auth mode: ${mode} (use ${AUTH_MODES.join(', ')})`);
   if (mode === 'off' || !webUrl) return;
   const url = URL.parse(webUrl);
@@ -85,6 +86,10 @@ export async function startApp(options) {
   const config = { ...defaults, ...options };
   if (!config.apiKeyFile || !hasKey(config.apiKeyFile)) {
     throw new Error(`Not starting: the API key file is missing or empty: ${config.apiKeyFile ?? '(not set)'}`);
+  }
+  const restore = interruptedRestore(config.dataDir);
+  if (restore) {
+    throw new Error(`Not starting: a restore was interrupted. The previous data is in ${restore.before}. Put it back by hand (README "restore"), then delete ${restore.marker}`);
   }
   checkNtfyUrl(config.ntfyUrl);
   const webUrl = config.webUrl?.replace(/\/+$/, '');
