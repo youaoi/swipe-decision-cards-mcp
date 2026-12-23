@@ -70,10 +70,12 @@ const HELP = `Usage: swipe-decision-cards-mcp --api-key-file <path> [options]
   --public-mcp-url <url>   Public URL of the MCP endpoint (CARDS_PUBLIC_MCP_URL)
   --ntfy-url <url>         ntfy topic or Slack/Discord webhook URL; prefer the variable (CARDS_NTFY_URL)
   --lang <code>            en, ja, zh-CN or ko (CARDS_LANG)
-  --auth <mode>            Passkey login for the web UI, default on (CARDS_AUTH)
+  --auth <mode>            Login for the web UI (passkey or Slack), default on (CARDS_AUTH)
                              on      log in once per device
                              strict  also ask for high-risk approvals and safety settings
                              off     Risky: anyone who can reach the web port can answer
+                             slack   log in with Slack, with the roles of the Slack config. Also needs an https
+                                     --web-url, CARDS_SLACK_CLIENT_ID and CARDS_SLACK_CLIENT_SECRET
   --allow-high-risk-swipe  Risky: allow approving high-risk cards by swiping (CARDS_ALLOW_HIGH_RISK_SWIPE=1)
   --slack-config <path>    Post cards to Slack and let listed users answer (CARDS_SLACK_CONFIG). Also needs
                            CARDS_SLACK_BOT_TOKEN and CARDS_SLACK_APP_TOKEN. See docs/slack.md
@@ -413,6 +415,7 @@ const app = await startApp({
   ...(imageEdge === undefined ? {} : { answerImageEdge: Number(imageEdge) }),
   lang: values.lang ?? env.CARDS_LANG,
   auth: values.auth ?? env.CARDS_AUTH ?? defaults.auth,
+  slackLogin: { clientId: env.CARDS_SLACK_CLIENT_ID, clientSecret: env.CARDS_SLACK_CLIENT_SECRET },
 });
 
 const authMode = values.auth ?? env.CARDS_AUTH ?? defaults.auth;

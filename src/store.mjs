@@ -74,6 +74,10 @@ CREATE INDEX IF NOT EXISTS attachments_card ON attachments(card_id);
 // Web Push の通常カードの受け方。each = 1枚ずつ、digest = まとめて、off = 受けない
 export const PUSH_MODES = ['each', 'digest', 'off'];
 const MAX_PUSH_SUBSCRIPTIONS = 20;
+// Slack ログインの購読（所有者は slack:<userId>）は、1人あたりと全体で別に数える
+const MAX_SLACK_PUSH_PER_USER = 5;
+const MAX_SLACK_PUSH_SUBSCRIPTIONS = 500;
+const isSlackOwner = (credentialId) => credentialId.startsWith('slack:');
 
 // 0.4.0 で足した列。古いデータには起動時に追加する
 const PROJECT_COLUMNS = {
@@ -1245,7 +1249,10 @@ export function createStore({
 
   // 1, 2, 4, 8分後に再送し、5回失敗したら諦める
   function retryNotification(id, error) {
-    const { attempts } = system.prepare('SELECT attempts FROM outbox WHERE id = ?').get(id);
+    const row = system.prepare('SELECT attempts FROM outbox WHERE id = ?').get(id);
+    // 送信中に購読が消えると、待ち行列の行も消える
+    if (!row) return null;
+    const { attempts } = row;
     if (attempts >= 4) return markNotified(id, error);
     return system.prepare('UPDATE outbox SET attempts = ?, due_at = ?, error = ? WHERE id = ?')
       .run(attempts + 1, now() + 60_000 * 2 ** attempts, error, id);
@@ -1306,7 +1313,19 @@ export function createStore({
     if (!PUSH_MODES.includes(normalMode)) fail('error.pushMode', { allowed: PUSH_MODES.join(' / ') });
     const id = crypto.createHash('sha256').update(endpoint).digest('hex');
     const existing = getPushSubscription(id);
-    if (!existing && listPushSubscriptions().length >= MAX_PUSH_SUBSCRIPTIONS) fail('error.pushTooMany', {}, 409);
+    const moved = existing !== undefined && existing.credential_id !== credentialId;
+    const slack = isSlackOwner(credentialId);
+    // この保存で、その側（Slack かパスキー）の購読が増えるか
+    const added = !existing || isSlackOwner(existing.credential_id) !== slack;
+    const all = listPushSubscriptions();
+    const sameSide = all.filter((s) => isSlackOwner(s.credential_id) === slack).length;
+    const full = slack
+      ? (added && sameSide >= MAX_SLACK_PUSH_SUBSCRIPTIONS)
+        || ((!existing || moved) && all.filter((s) => s.credential_id === credentialId).length >= MAX_SLACK_PUSH_PER_USER)
+      : added && sameSide >= MAX_PUSH_SUBSCRIPTIONS;
+    if (full) fail('error.pushTooMany', {}, 409);
+    // 持ち主が変わったら、前の持ち主向けの未送信分は送らない
+    if (moved) system.prepare('DELETE FROM outbox WHERE channel = ? AND sent_at IS NULL').run(`push:${id}`);
     system.prepare(`INSERT INTO push_subscriptions(id, endpoint, p256dh, auth, credential_id, name, normal_mode, created_at)
       VALUES(?,?,?,?,?,?,?,?)
       ON CONFLICT(id) DO UPDATE SET p256dh=excluded.p256dh, auth=excluded.auth, credential_id=excluded.credential_id,

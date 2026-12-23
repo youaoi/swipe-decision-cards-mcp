@@ -54,6 +54,11 @@ const PROJECT_FIELDS = [
 const PUSH_HOSTS = ['fcm.googleapis.com', 'updates.push.services.mozilla.com'];
 const PUSH_HOST_SUFFIXES = ['.push.apple.com', '.notify.windows.com'];
 const SETTING_FIELDS = ['quiet_start', 'quiet_end', 'language', 'project_order'];
+// --auth slack で、管理者だけができる操作
+const ADMIN_ROUTES = /^\/api\/(projects\/[a-z0-9-]+|settings|notifications\/test|requests\/r_[a-f0-9]+)$/;
+// 通知の購読の持ち主。Slack ログインは slack:<user ID>（パスキーの端末の ID に : は入らない）
+const slackOwner = (userId) => `slack:${userId}`;
+const isSlackSub = (sub) => sub.credential_id.startsWith('slack:');
 
 function only(body, allowed) {
   const unknown = Object.keys(body).filter((key) => !allowed.includes(key));
@@ -124,7 +129,8 @@ function serveAttachment(req, res, file) {
   return pipeline(fs.createReadStream(file.filePath, { start, end }), res, () => {});
 }
 
-export function createWebHttpServer({ store, notifier, push, auth, changes, strict, webUrl, serverInfo, log = console.error }) {
+// sso があれば（--auth slack）、ログインはパスキーでなく Slack。見えるものと操作を役割で絞る
+export function createWebHttpServer({ store, notifier, push, auth, sso = null, changes, strict, webUrl, serverInfo, log = console.error }) {
   const publicHost = webUrl ? new URL(webUrl).host : null;
 
   // 別のサイトや DNS rebinding から回答されないようにする
@@ -170,14 +176,48 @@ export function createWebHttpServer({ store, notifier, push, auth, changes, stri
   // 回答と取り消しの返事にも、画像の URL を付ける
   const answered = (result) => (auth ? { ...result, card: withFileUrls(result.card) } : result);
 
+  const pushList = (mine) => store.listPushSubscriptions().filter(mine)
+    .map(({ id, name, normal_mode: mode }) => ({ id, name, normal_mode: mode }));
+
+  // 役割のあるプロジェクト。{ slug: 'admin' | 'high' | 'normal' }
+  async function rolesOf(current) {
+    const found = await Promise.all(store.listProjects().map(async ({ slug }) =>
+      [slug, current.admin ? 'admin' : await sso.roleFor(current.userId, slug)]));
+    return Object.fromEntries(found.filter(([, role]) => role));
+  }
+
+  // 役割のある分だけを返す。件名や方針が、役割のない人に渡らないようにする
+  async function slackState(current) {
+    const roles = await rolesOf(current);
+    const projects = store.listProjects().filter((p) => roles[p.slug]);
+    const settings = store.getSettings();
+    return {
+      projects: current.admin ? projects : projects.map(({ card_guidelines: _, ...rest }) => rest),
+      cards: store.listCards({}, 'human').filter((c) => roles[c.project]).map(withFileUrls),
+      // 並び順には、ほかのプロジェクトの名前も入りうる
+      settings: current.admin ? settings : {
+        ...settings,
+        project_order: Array.isArray(settings.project_order) ? settings.project_order.filter((slug) => roles[slug]) : settings.project_order,
+      },
+      server: serverInfo,
+      push: pushList((sub) => sub.credential_id === slackOwner(current.userId)),
+      language: store.language(),
+      requests: current.admin ? changes.pending() : [],
+      devices: [],
+      notices: [],
+      me: { name: current.name, admin: current.admin, roles },
+    };
+  }
+
   function state(current) {
+    if (sso) return slackState(current);
     const cards = store.listCards({}, 'human');
     const base = {
       projects: store.listProjects(),
       cards,
       settings: store.getSettings(),
       server: serverInfo,
-      push: store.listPushSubscriptions().map(({ id, name, normal_mode: mode }) => ({ id, name, normal_mode: mode })),
+      push: pushList((sub) => !isSlackSub(sub)),
       language: store.language(),
     };
     if (!auth) return base;
@@ -227,13 +267,24 @@ export function createWebHttpServer({ store, notifier, push, auth, changes, stri
   async function pushAct(req, res) {
     const { token, decision } = await readJson(req);
     const verified = push.verifyAction(token);
-    if (!verified || !store.getPushSubscription(verified.subscriptionId)) fail('error.pushToken', {}, 403);
+    const subscription = verified && store.getPushSubscription(verified.subscriptionId);
+    // 認証のモードを切り替える前の購読では、回答できない
+    if (!subscription || isSlackSub(subscription) !== Boolean(sso)) fail('error.pushToken', {}, 403);
     if (decision !== 'approve' && decision !== 'reject') fail('error.decision');
     const card = store.getCard(verified.cardId, 'human');
     // 回答済み・更新済み・重要・選択式のカードには使えない
     if (card.status !== 'open' || card.rev !== verified.rev || !canAct(card)) fail('error.pushToken', {}, 409);
-    store.answer(card.id, { rev: card.rev, decision, method: 'button' }, 'push');
-    return sendJson(res, 200, { title: card.title, decision, badge: notifier.openCount() });
+    let actor;
+    if (sso) {
+      // 通知が届いた後に役割を外された人は、回答できない
+      const userId = subscription.credential_id.slice(slackOwner('').length);
+      if (!await sso.permits(userId, card.project, false)) fail('error.pushToken', {}, 403);
+      actor = { id: userId, name: sso.nameOf(userId) };
+    }
+    // 問い合わせの間に回答された分は、上書きしない
+    store.answer(card.id, { rev: card.rev, decision, method: 'button' }, 'push', sso ? { actor, expected: null } : undefined);
+    const badge = sso ? await notifier.badgeFor(subscription) : notifier.openCount();
+    return sendJson(res, 200, { title: card.title, decision, badge });
   }
 
   function pushSubscription(body, current, req) {
@@ -247,10 +298,83 @@ export function createWebHttpServer({ store, notifier, push, auth, changes, stri
       endpoint,
       p256dh: keys.p256dh,
       auth: keys.auth,
-      credentialId: current?.credentialId ?? '',
+      credentialId: sso ? slackOwner(current.userId) : current?.credentialId ?? '',
       name: deviceName(req.headers['user-agent']),
       normalMode: body.normal_mode ?? 'digest',
     });
+  }
+
+  // --auth slack の POST。ここに書いた操作だけを通す（ほかは 404）
+  async function slackPost(req, res, pathname, current, server) {
+    // 役割のない人には、カードがあるかどうかも返さない
+    const cardOf = async (id) => {
+      const card = store.getCard(id, 'human');
+      if (!await sso.roleFor(current.userId, card.project)) fail('error.noCard', { id }, 404);
+      return card;
+    };
+    const mine = (id) => {
+      const sub = store.getPushSubscription(id);
+      return sub && sub.credential_id === slackOwner(current.userId) ? sub : null;
+    };
+
+    const answer = pathname.match(/^\/api\/cards\/(c_[a-f0-9]+)\/answer$/);
+    if (answer) {
+      const body = await readJson(req);
+      const card = await cardOf(answer[1]);
+      // 権限は今の版で確かめる。問い合わせの間に内容が変われば、answer が版の違いで断る
+      if (body.rev !== card.rev) fail('error.cardUpdated', {}, 409);
+      const actor = await sso.checkAnswer(current, card, body.decision);
+      return sendJson(res, 200, answered(store.answer(card.id, body, 'web', { actor, expected: body.expected ?? null })));
+    }
+    const undo = pathname.match(/^\/api\/cards\/(c_[a-f0-9]+)\/undo$/);
+    if (undo) {
+      const { response_id: responseId } = await readJson(req);
+      const card = await cardOf(undo[1]);
+      // 取り消せるのは、回答した本人と管理者
+      if (!current.admin && card.history.find((r) => r.id === responseId)?.by?.id !== current.userId) {
+        fail('error.adminOnly', {}, 403);
+      }
+      return sendJson(res, 200, answered(store.undo(undo[1], responseId)));
+    }
+    const image = pathname.match(/^\/api\/cards\/(c_[a-f0-9]+)\/uploads$/);
+    if (image) {
+      await cardOf(image[1]);
+      return sendJson(res, 200, store.addAnswerImage(image[1], await readBytes(req, ANSWER_IMAGE_MAX_BYTES)));
+    }
+
+    if (pathname === '/api/push/subscribe') {
+      const body = await readJson(req);
+      if (!current.admin && !Object.keys(await rolesOf(current)).length) fail('slack.notAllowed', {}, 403);
+      const sub = pushSubscription(body, current, req);
+      return sendJson(res, 200, { id: sub.id, normal_mode: sub.normal_mode });
+    }
+    if (pathname === '/api/push/settings') {
+      const { id, normal_mode: mode } = await readJson(req);
+      if (!mine(id)) fail('error.pushNotFound', {}, 404);
+      const saved = store.setPushMode(id, mode);
+      notifier.pushModeChanged(id);
+      return sendJson(res, 200, { id, normal_mode: saved.normal_mode });
+    }
+    if (pathname === '/api/push/unsubscribe') {
+      const { id } = await readJson(req);
+      if (mine(id)) store.deletePushSubscription(id);
+      return sendJson(res, 200, {});
+    }
+    if (pathname === '/api/push/test') {
+      const { id } = await readJson(req);
+      if (!mine(id)) fail('error.pushNotFound', {}, 404);
+      return sendJson(res, 200, await notifier.testPush(id));
+    }
+    if (pathname === '/api/auth/logout') {
+      await readJson(req);
+      sso.logout(current);
+      return sendJson(res, 200, {});
+    }
+    if (ADMIN_ROUTES.test(pathname)) {
+      if (!current.admin) fail('error.adminOnly', {}, 403);
+      return post(req, res, pathname, current, server);
+    }
+    return null;
   }
 
   async function post(req, res, pathname, current, server) {
@@ -375,9 +499,19 @@ export function createWebHttpServer({ store, notifier, push, auth, changes, stri
         }
       }
       if (pathname === '/api/state') {
-        const current = auth?.session(req.headers.authorization);
+        const current = sessionOf(req);
         if (auth && !current) return loginRequired(res);
-        return sendJson(res, 200, state(current));
+        return sendJson(res, 200, await state(current));
+      }
+      if (sso && pathname === '/auth/slack/start') {
+        const { location, cookie } = await sso.start(url.searchParams.get('card'));
+        res.writeHead(302, { ...SECURITY_HEADERS, location, 'set-cookie': cookie });
+        return res.end();
+      }
+      if (sso && pathname === '/auth/slack/callback') {
+        const location = await sso.callback(url.searchParams, req.headers.cookie);
+        res.writeHead(302, { ...SECURITY_HEADERS, location });
+        return res.end();
       }
       // ホーム画面に追加するときの名前を、選んでいる言語にする
       if (pathname === '/manifest.webmanifest') {
@@ -402,18 +536,27 @@ export function createWebHttpServer({ store, notifier, push, auth, changes, stri
 
     if (req.method === 'POST') {
       if (pathname === '/api/push/act') return pushAct(req, res).then(() => undefined);
-      if (auth && await publicAuth(req, res, pathname, server) !== null) return undefined;
-      const current = auth?.session(req.headers.authorization);
+      if (sso && pathname === '/api/auth/slack/session') {
+        const { token, cookie } = sso.exchange((await readJson(req)).ticket, req.headers.cookie);
+        res.setHeader('set-cookie', cookie);
+        return sendJson(res, 200, { token });
+      }
+      if (auth && !sso && await publicAuth(req, res, pathname, server) !== null) return undefined;
+      const current = sessionOf(req);
       if (auth && !current) return loginRequired(res);
-      if (await post(req, res, pathname, current, server) !== null) return undefined;
+      if (await (sso ? slackPost : post)(req, res, pathname, current, server) !== null) return undefined;
     }
 
     return sendJson(res, 404, { error: 'Not Found' });
   }
 
+  const sessionOf = (req) => (sso ?? auth)?.session(req.headers.authorization);
+
   const loginRequired = (res) => sendJson(res, 401, {
     error: translator(store.language())('error.loginRequired'),
-    login: { registered: auth.count() > 0, language: store.language() },
+    login: sso
+      ? { method: 'slack', language: store.language() }
+      : { registered: auth.count() > 0, language: store.language() },
   });
 
   const server = http.createServer((req, res) => {

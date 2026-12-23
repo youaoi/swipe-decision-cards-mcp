@@ -75,7 +75,13 @@ export function quietUntil({ quiet_start: start, quiet_end: end }, from = new Da
   return at.getTime();
 }
 
-export function createNotifier({ store, ntfyUrl, webUrl, push, fetchImpl = fetch, now = () => Date.now(), log = console.error }) {
+// 購読を受け取る人の範囲。指定がなければ、Slack ログインの購読（所有者が slack:）には送らない
+const DEFAULT_AUDIENCE = {
+  owns: (sub) => !sub.credential_id.startsWith('slack:'), // このモードで有効な購読か
+  canSee: async () => true, // その購読の人に、このプロジェクトの役割があるか
+};
+
+export function createNotifier({ store, ntfyUrl, webUrl, push, audience = DEFAULT_AUDIENCE, fetchImpl = fetch, now = () => Date.now(), log = console.error }) {
   const t = (key, params) => translator(store.language())(key, params);
 
   async function send(notification) {
@@ -91,7 +97,7 @@ export function createNotifier({ store, ntfyUrl, webUrl, push, fetchImpl = fetch
   const muted = (project, urgency) =>
     project.paused || !(urgency === 'urgent' ? project.notify_urgent : project.notify_normal);
   const digestTime = (project) => nextDigestTime(project.digest_minutes, new Date(now()), project.digest_offset);
-  const subscriptions = () => (push ? store.listPushSubscriptions() : []);
+  const subscriptions = () => (push ? store.listPushSubscriptions().filter((s) => audience.owns(s)) : []);
   const pushChannel = (sub) => `push:${sub.id}`;
 
   function schedule(card) {
@@ -153,20 +159,56 @@ export function createNotifier({ store, ntfyUrl, webUrl, push, fetchImpl = fetch
     return { sent: true };
   }
 
-  // 回答待ちの枚数（アプリのバッジ）。一時停止中のプロジェクトは数えない
-  const openCount = () => {
+  // 回答待ちのカード。一時停止中のプロジェクトは数えない
+  const openCards = () => {
     const paused = new Set(store.listProjects().filter((p) => p.paused).map((p) => p.slug));
-    return store.listCards({ status: 'open' }, 'human').filter((c) => !paused.has(c.project)).length;
+    return store.listCards({ status: 'open' }, 'human').filter((c) => !paused.has(c.project));
   };
+  // 回答待ちの枚数（アプリのバッジ）
+  const openCount = () => openCards().length;
+
+  // 役割を確かめられない場合は、見せない
+  async function canSee(sub, slug) {
+    try {
+      return (await audience.canSee(sub, slug)) === true;
+    } catch (error) {
+      log(`[swipe-decision-cards] push permission check failed: ${error.message}`);
+      return false;
+    }
+  }
+
+  // 購読の人が見られるプロジェクトのうち、slugs に含まれるものを返す
+  async function visible(sub, slugs) {
+    const unique = [...new Set(slugs)];
+    const allowed = await Promise.all(unique.map((slug) => canSee(sub, slug)));
+    return new Set(unique.filter((_, i) => allowed[i]));
+  }
+
+  // 端末ごとのバッジの枚数
+  async function badgeFor(sub) {
+    if (!audience.owns(sub)) return 0;
+    const cards = openCards();
+    const allowed = await visible(sub, cards.map((c) => c.project));
+    return cards.filter((c) => allowed.has(c.project)).length;
+  }
+
+  // 確認を待つ間に、購読が消えたり持ち主が変わったりしていないか。変わっていなければ今の内容を返す
+  function current(sub) {
+    const latest = store.getPushSubscription(sub.id);
+    return latest && latest.credential_id === sub.credential_id && audience.owns(latest) ? latest : null;
+  }
 
   let lastPushTest = -TEST_COOLDOWN;
   async function testPush(id) {
     const sub = store.getPushSubscription(id);
-    if (!push || !sub) fail('error.pushNotFound', {}, 404);
+    if (!push || !sub || !audience.owns(sub)) fail('error.pushNotFound', {}, 404);
     if (now() - lastPushTest < TEST_COOLDOWN) fail('error.testCooldown', {}, 429);
     lastPushTest = now();
+    const badge = await badgeFor(sub);
+    const target = current(sub);
+    if (!target) fail('error.pushNotFound', {}, 404);
     try {
-      await push.send(sub, { title: t('notify.testTitle'), body: t('notify.testBody'), url: '/', badge: openCount() });
+      await push.send(target, { title: t('notify.testTitle'), body: t('notify.testBody'), url: '/', badge });
     } catch (error) {
       if (error.gone) store.deletePushSubscription(sub.id);
       log(`[swipe-decision-cards] test push failed: ${error.message}`);
@@ -273,11 +315,10 @@ export function createNotifier({ store, ntfyUrl, webUrl, push, fetchImpl = fetch
   }
 
   // Web Push は件名だけを送る。質問文は載せない
-  function pushPayload(batch, sub) {
+  function pushPayload(batch, sub, badge) {
     const mode = sub.normal_mode;
     const [first] = batch;
     const single = batch.length === 1;
-    const badge = openCount();
     if (!single) {
       return {
         title: t('notify.digestTitle', { count: batch.length }),
@@ -297,9 +338,17 @@ export function createNotifier({ store, ntfyUrl, webUrl, push, fetchImpl = fetch
   }
 
   async function flushPush(sub) {
-    for (const batch of batchesOf(collect(pushChannel(sub), sub.normal_mode), sub.normal_mode)) {
+    for (const pending of batchesOf(collect(pushChannel(sub), sub.normal_mode), sub.normal_mode)) {
+      const badge = await badgeFor(sub);
+      // 役割は送る直前に確かめる。見られない分は、件名も枚数も載せずに済みにする
+      const allowed = await visible(sub, pending.map((p) => p.project.slug));
+      const target = current(sub);
+      if (!target) return;
+      const batch = pending.filter((p) => allowed.has(p.project.slug));
+      for (const p of pending) if (!allowed.has(p.project.slug)) store.markNotified(p.item.id);
+      if (!batch.length) continue;
       try {
-        await push.send(sub, pushPayload(batch, sub), { urgent: batch.some((p) => p.card.urgency === 'urgent') });
+        await push.send(target, pushPayload(batch, target, badge), { urgent: batch.some((p) => p.card.urgency === 'urgent') });
         for (const p of batch) store.markNotified(p.item.id);
       } catch (error) {
         // 端末側で購読が消えていたら、この購読を消して終わる
@@ -308,6 +357,7 @@ export function createNotifier({ store, ntfyUrl, webUrl, push, fetchImpl = fetch
           return;
         }
         log(`[swipe-decision-cards] push failed: ${error.message}`);
+        if (!current(sub)) return;
         for (const p of batch) store.retryNotification(p.item.id, error.message);
       }
     }
@@ -357,5 +407,5 @@ export function createNotifier({ store, ntfyUrl, webUrl, push, fetchImpl = fetch
     void flush();
   }
 
-  return { schedule, reschedule, flush, test, testPush, openCount, pushModeChanged };
+  return { schedule, reschedule, flush, test, testPush, openCount, badgeFor, pushModeChanged };
 }

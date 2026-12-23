@@ -9,7 +9,8 @@ import {
 } from '@simplewebauthn/server';
 import { fail } from './errors.mjs';
 
-export const AUTH_MODES = ['off', 'on', 'strict'];
+// slack は、Web のログインを Slack にする（slack-auth.mjs）
+export const AUTH_MODES = ['off', 'on', 'strict', 'slack'];
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS auth_meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -269,6 +270,10 @@ export function createAuth({ store, now = () => Date.now(), log = console.error 
     const removed = count();
     db.exec('DELETE FROM auth_sessions; DELETE FROM auth_codes; DELETE FROM auth_credentials');
     db.prepare("DELETE FROM auth_meta WHERE key = 'file_key'").run();
+    // Slack ログインも消す（--auth slack を使ったことがなければ、表はない）
+    if (db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'slack_sessions'").get()) {
+      db.exec('DELETE FROM slack_sessions');
+    }
     db.prepare("DELETE FROM settings WHERE key IN ('push_action_key', 'vapid')").run();
     store.deletePushSubscriptions();
     Object.values(challenges).forEach((map) => map.clear());

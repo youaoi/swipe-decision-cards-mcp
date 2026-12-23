@@ -111,6 +111,9 @@ export async function diagnose({ values, env = process.env, fetchImpl = fetch })
   let slackConfigured = false;
   if (!valid(() => { slackConfigured = Boolean(readSlackConfig(slack)); })) add('NG', 'cli.doctor.slackBad', {}, 'cli.doctor.slackFix');
   else if (slackConfigured && auth === 'off') add('NG', 'cli.doctor.slackBad', {}, 'cli.doctor.slackFix');
+  if (auth === 'slack' && !(slackConfigured && env.CARDS_SLACK_CLIENT_ID && env.CARDS_SLACK_CLIENT_SECRET)) {
+    add('NG', 'cli.doctor.slackLoginBad', {}, 'cli.doctor.slackLoginFix');
+  }
   // URL と秘密は表示しない
   let webhook = null;
   const webhookInput = { url: values['answer-webhook-url'] ?? env.CARDS_ANSWER_WEBHOOK_URL, secret: env.CARDS_ANSWER_WEBHOOK_SECRET };
@@ -179,7 +182,7 @@ export async function diagnose({ values, env = process.env, fetchImpl = fetch })
       // 壊れている場合は、上の quick_check で知らせている
     }
   }
-  if (devices !== null && auth !== 'off') {
+  if (devices !== null && auth !== 'off' && auth !== 'slack') {
     if (devices) ok('cli.doctor.devices', { count: devices });
     else add('WARN', 'cli.doctor.noDevice', {}, 'cli.doctor.noDeviceFix');
   }

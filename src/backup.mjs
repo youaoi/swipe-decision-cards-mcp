@@ -367,7 +367,7 @@ function cleanUp(staging, { keepSessions }) {
       }
     }
     if (!keepSessions) {
-      for (const table of ['auth_sessions', 'auth_codes']) {
+      for (const table of ['auth_sessions', 'auth_codes', 'slack_sessions']) {
         if (hasTable(db, table)) db.exec(`DELETE FROM ${table}`);
       }
     }

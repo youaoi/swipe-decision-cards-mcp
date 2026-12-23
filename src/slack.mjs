@@ -22,6 +22,10 @@ const SUBMIT_DEADLINE = 2500;
 const DENIED_COOLDOWN = 10_000;
 // 張り直しのとき、古い接続で処理中の返事が届くまで待つ
 const DRAIN = 5000;
+// Web の表示と通常の操作（--auth slack）で、グループの所属を覚えておく時間
+const MEMBERS_TTL = 30_000;
+// Slack に問い合わせられない間、前の所属を使うのはここまで
+const MEMBERS_STALE = 5 * 60_000;
 // 何度も失敗したら、この間隔で試し続ける
 const SLOW_RETRY = 30 * 60_000;
 // 出したメッセージを直せなくなった場合。試し続けても直らない
@@ -101,7 +105,8 @@ export function createSlack({
     }
     const res = await fetchImpl(`https://slack.com/api/${method}`, {
       method: 'POST',
-      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/x-www-form-urlencoded' },
+      // ログインの引換（openid.connect.token）はトークンなしで呼ぶ
+      headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), 'content-type': 'application/x-www-form-urlencoded' },
       body,
       signal: AbortSignal.any([AbortSignal.timeout(timeout), stopping.signal]),
     });
@@ -301,6 +306,54 @@ export function createSlack({
       fail(refusal, {}, 403);
     }
     return { id: userId, name: payload.user.username || payload.user.name || userId };
+  }
+
+  // ---- Web の権限（--auth slack） ----
+
+  const members = new Map();
+
+  // 読み込みのたびに問い合わせないように覚える。分からなければ null
+  async function groupUsers(usergroup) {
+    let entry = members.get(usergroup);
+    if (!entry || now() - entry.tried >= MEMBERS_TTL) {
+      const previous = entry;
+      entry = { users: previous?.users ?? null, at: previous?.at ?? 0, tried: now() };
+      entry.work = api('usergroups.users.list', { usergroup }, { timeout: CHECK_TIMEOUT })
+        .then((res) => Object.assign(entry, { users: res.users ?? [], at: now() }))
+        .catch((error) => report('user group lookup failed', error));
+      members.set(usergroup, entry);
+    }
+    await entry.work;
+    return entry.users && now() - entry.at <= MEMBERS_STALE ? entry.users : null;
+  }
+
+  // 所属していれば true、していなければ false、引けないグループがあって言い切れなければ null
+  async function inRoles(roles, userId) {
+    if (roles.some((r) => r.users.includes(userId))) return true;
+    const found = await Promise.all([...new Set(roles.flatMap((r) => r.usergroups))].map(groupUsers));
+    if (found.some((users) => users?.includes(userId))) return true;
+    return found.includes(null) ? null : false;
+  }
+
+  // Web の操作の前の確認。fresh は覚えた値を使わない（重要な承認）。確かめられなければ例外
+  async function permits(userId, slug, highApproval, { fresh = false } = {}) {
+    if (admins.includes(userId)) return true;
+    const found = projects.get(slug);
+    if (!found) return false;
+    const roles = highApproval ? [found.high] : [found.high, found.normal];
+    if (fresh) return isMember(roles, userId);
+    const result = await inRoles(roles, userId);
+    if (result === null) throw new Error('user group lookup failed');
+    return result;
+  }
+
+  // 何を見せるか・知らせるかに使う役割。確かめられなければ、役割なしと同じに扱う
+  async function roleFor(userId, slug) {
+    if (admins.includes(userId)) return 'admin';
+    const found = projects.get(slug);
+    if (!found) return null;
+    if (await inRoles([found.high], userId)) return 'high';
+    return await inRoles([found.normal], userId) ? 'normal' : null;
   }
 
   // ---- 受信 ----
@@ -554,5 +607,9 @@ export function createSlack({
     await Promise.allSettled([flushing, ...handling]);
   }
 
-  return { start, stop, tick, flush, shares: (slug) => projects.has(slug) };
+  return {
+    start, stop, tick, flush, shares: (slug) => projects.has(slug),
+    // --auth slack の Web が使う
+    api, permits, roleFor, team: () => ownTeam(10_000), isAdmin: (userId) => admins.includes(userId),
+  };
 }

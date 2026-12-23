@@ -9,6 +9,7 @@ import { createMcpHttpServer, readKeys } from './mcp.mjs';
 import { createNotifier } from './notify.mjs';
 import { createPush } from './push.mjs';
 import { interruptedRestore } from './restore-marker.mjs';
+import { createSlackAuth } from './slack-auth.mjs';
 import { createSlack, readSlackConfig } from './slack.mjs';
 import { createStore } from './store.mjs';
 import { checkWebhook, createAnswerWebhook } from './webhook.mjs';
@@ -67,6 +68,11 @@ export function checkNtfyUrl(value) {
 // パスキーは、https のホスト名か localhost でしか使えない
 export function checkAuth(mode, webUrl) {
   if (!AUTH_MODES.includes(mode)) throw new Error(`Unsupported auth mode: ${mode} (use ${AUTH_MODES.join(', ')})`);
+  // Slack からの戻り先は、https でなければ登録できない
+  if (mode === 'slack') {
+    if (URL.parse(webUrl ?? '')?.protocol !== 'https:') throw new Error('Not starting: --auth slack needs an https --web-url');
+    return;
+  }
   if (mode === 'off' || !webUrl) return;
   const url = URL.parse(webUrl);
   const host = url?.hostname ?? '';
@@ -114,6 +120,11 @@ export async function startApp(options) {
   const webhookConfig = checkWebhook(config.answerWebhook);
   // Web を誰でも開ける状態では、Slack で承認者を絞っても意味がない
   if (slackConfig && config.auth === 'off') throw new Error('Not starting: Slack needs --auth on or strict');
+  const slackLogin = config.auth === 'slack';
+  const { clientId, clientSecret } = config.slackLogin ?? {};
+  if (slackLogin && !(slackConfig && clientId && clientSecret)) {
+    throw new Error('Not starting: --auth slack needs the Slack tokens, CARDS_SLACK_CONFIG, CARDS_SLACK_CLIENT_ID and CARDS_SLACK_CLIENT_SECRET');
+  }
   // Slack にはパスキーの確認がないので、strict では重要カードを承認できない
   const allowHighRiskSlack = Boolean(slackConfig && config.allowHighRiskSlack) && !strict;
   const lang = startLanguage(config.lang);
@@ -125,11 +136,17 @@ export async function startApp(options) {
   const auth = config.auth === 'off' ? null : createAuth({ store });
   const changes = auth ? createChanges({ store }) : null;
   const push = createPush({ store });
-  const notifier = createNotifier({ store, ntfyUrl: config.ntfyUrl, webUrl, push });
-  const webhook = webhookConfig ? createAnswerWebhook({ store, ...webhookConfig }) : null;
   const slack = slackConfig
     ? createSlack({ store, config: slackConfig, webUrl, allowHighRisk: allowHighRiskSlack, ...config.slackIo }) // slackIo はテスト用
     : null;
+  const sso = slackLogin ? createSlackAuth({ store, slack, clientId, clientSecret, webUrl }) : null;
+  // Slack ログインでは、役割のあるプロジェクトの通知だけを、ログインした人の端末に送る
+  const audience = sso ? {
+    owns: (sub) => sub.credential_id.startsWith('slack:'),
+    canSee: async (sub, slug) => (await slack.roleFor(sub.credential_id.slice(6), slug)) !== null,
+  } : undefined;
+  const notifier = createNotifier({ store, ntfyUrl: config.ntfyUrl, webUrl, push, audience });
+  const webhook = webhookConfig ? createAnswerWebhook({ store, ...webhookConfig }) : null;
   // upgrade が、同じコンピューターの data-dir を取り違えないための目印（パスは出さない。MCP にだけ返す）
   const { dev, ino } = fs.statSync(path.join(config.dataDir, 'system.sqlite'), { bigint: true });
   const dataId = `${dev}:${ino}`;
@@ -148,10 +165,10 @@ export async function startApp(options) {
     store, notifier, changes, serverInfo, apiKeyFile: config.apiKeyFile, webUrl,
     publicMcpUrl: config.publicMcpUrl?.replace(/\/+$/, ''), version, dataId,
     waitCommand: waitFormat ? (cardIds) => waitCommandFor({ cardIds, dataDir: config.dataDir, format: waitFormat, version }) : null,
-    needsDevice: () => Boolean(auth) && auth.count() === 0,
+    needsDevice: () => Boolean(auth) && !sso && auth.count() === 0,
     sharedToSlack: (project) => Boolean(slack?.shares(project)),
   });
-  const web = createWebHttpServer({ store, notifier, push, auth, changes, strict, webUrl, serverInfo });
+  const web = createWebHttpServer({ store, notifier, push, auth, sso, changes, strict, webUrl, serverInfo });
   let mcpPort;
   let webPort;
   let web6;

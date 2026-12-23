@@ -17,6 +17,9 @@ export const titleText = (card) => (card.kind === 'command' ? visible(card.title
 // 中身を開いて確かめないと承認できない種類（重要カードの制限とは別）
 export const needsDetail = (card) => card.kind === 'diff' || (card.kind === 'command' && commandWarnings(card).length > 0);
 
+// Slack ログインで、重要承認者と管理者にしか承認できないカード（サーバーも同じ判定をする）
+export const needsHighRole = (card) => card.risk === 'high' || (card.kind === 'command' && commandWarnings(card).length > 0);
+
 // 回答画面の詳細シートだけで承認できる種類。重要な command は、スワイプや Slack を許可する設定があっても同じ
 export const sheetOnly = (card) => needsDetail(card) || (card.kind === 'command' && card.risk === 'high');
 
