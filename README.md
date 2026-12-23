@@ -210,6 +210,7 @@ As soon as you start swiping, the card is covered by a color with the label of t
 - Cards with `risk: high`, cards with `kind: "compare"`, and cards whose text does not fit on the screen, must be approved from the details/comparison sheet.
 - `kind: "compare"` cards put images or text proposals side by side (one question per card) with optional reference baselines, equal-scale `focus_box` crops, a synchronized zoom/Before-After wipe modal, blind mode, criteria tables, and line diffs.
 - Approving with a reason or a note sets `has_conditions: true`.
+- Up to 4 images (PNG, JPEG, GIF, WebP) can be attached to an answer with the button next to "Send". The browser scales them to 1024px on the long side (`--answer-image-edge`), which drops EXIF data such as the location. `get_card` returns them to the agent as MCP image content, not while an answer is being changed. An approval with an image counts as conditional (`has_conditions`), so `gate` does not run the command. Images can be attached on the web screen only, not from Slack.
 - "Other" sends the card back to the agent (`returned`), or holds it (`hold`).
 
 ## Card kinds (command, number, datetime, rank, diff)
@@ -221,8 +222,8 @@ Besides `yesno`, `choice` and `compare`, these `kind` values exist. Each one req
 | `command` | `command` (up to 4,000 characters), `cwd` (optional) | Swipe if there is no destructive-operation mark; if there is one, open the details | Run the `command` from `get_card` exactly as it is |
 | `number` | `number: {min, max, step?, unit?}`, `predicted: ["5000"]` | Swipe to approve the predicted value. Open the details to change it | `value`, `unit`, `modified` |
 | `datetime` | `predicted: ["2026-12-24T09:00:00+09:00"]` (the time zone offset is required), `datetime: {min?, max?}` | Same as above. Past and out-of-range values cannot be approved | `value` (UTC, ISO 8601), `modified` |
-| `rank` | `options` (2 to 6 items), `predicted` (all items in the predicted order) | Same as above. Reorder with the up and down buttons | `selected`, `selected_labels`, `modified` |
-| `diff` | `diff` (`git diff` output; up to 50,000 characters and 30 files) | Open the details to approve. Tap a line to comment (up to 20 comments) | `comments: [{file, line, side, code, text}]` |
+| `rank` | `options` (2 to 6 items), `predicted` (all items in the predicted order) | Same as above. Reorder with the up and down buttons, or drag the handle of a row | `selected`, `selected_labels`, `modified` |
+| `diff` | `diff` (`git diff` output; up to 50,000 characters and 30 files) | Open the details to approve. Tap a line to comment (up to 20 comments). A written comment shows as a label: tap to edit, × to delete | `comments: [{file, line, side, code, text}]` |
 
 - If `approved` is true but `modified` is true, follow `value` or `selected`, not the prediction.
 - `command` is stored verbatim. Marks are shown for deleting or overwriting, destructive Git or database operations, `sudo`, `curl … | sh`, and invisible characters (shown like `⟨U+202E⟩`). **Marks are a guide. A card without a mark is not necessarily safe.** `risk` is not changed automatically.
@@ -255,7 +256,7 @@ All card kinds share the **single `/mcp` endpoint** and the same `create_card` /
 | `create_upload` | Get a one-time upload URL (10 minutes). Images 20 MB, videos 95 MB, other files 50 MB. Pass `upload_id` in `attachments`, or in `options[].upload_id` / `references[].upload_id` for `kind: "compare"` (up to 12 files) |
 | `create_card` | Create a card (`kind`: `"yesno"`, `"choice"`, `"compare"`, `"command"`, `"number"`, `"datetime"`, `"rank"`, or `"diff"`). Refused if `guidelines_rev` is out of date, so agents read the guidelines first |
 | `create_cards` | Create 1 to 20 cards at once: all of them or none. `asker` and `tag` are shared values, which can be overridden per card |
-| `get_card` / `list_cards` | Read answers (`verdict.selected` for `choice` / `compare`, `selected_labels` and `selected_meta` for `compare`, `verdict.value` for `number` / `datetime`, `verdict.comments` for `diff`, and `verdict.by` when answered from Slack). `get_card` also reads the status of a setting change request |
+| `get_card` / `list_cards` | Read answers (`verdict.selected` for `choice` / `compare`, `selected_labels` and `selected_meta` for `compare`, `verdict.value` for `number` / `datetime`, `verdict.comments` for `diff`, and `verdict.by` when answered from Slack). `get_card` also returns the images attached to the answer (`verdict.attachments`). `get_card` also reads the status of a setting change request |
 | `search_cards` | Before creating a card, find past cards that were approved or rejected ([Search past decisions](#search-past-decisions)) |
 | `update_card` | Edit a card (its `rev` goes up and earlier answers no longer apply) or close it |
 | `reply_card` | Answer a returned card |
@@ -445,6 +446,7 @@ The cards of the projects you choose can be posted to Slack channels, where only
 | `--lang` | `CARDS_LANG` | from `LANG`, else `en`. One of `en`, `ja`, `zh-CN`, `ko` |
 | `--auth` | `CARDS_AUTH` | `on`. `on`, `strict` or `off` ([Log in with a passkey](#log-in-with-a-passkey)) |
 | `--undo-seconds` | `CARDS_UNDO_SECONDS` | `5` (0 to 60). Seconds during which an answer can be undone on the answer screen. It cannot be changed from the screen or over MCP. A shorter time means a wrongly swiped answer reaches the agent sooner. `0` means it cannot be undone |
+| `--answer-image-edge` | `CARDS_ANSWER_IMAGE_EDGE` | `1024` (256 to 4096). Long side in pixels that images attached to answers are scaled to. Larger values keep more detail and cost the agent more tokens; some AIs refuse images over 2000px |
 | `--wait-command-format` | `CARDS_WAIT_COMMAND_FORMAT` | `path`. The form of `wait_command`. Setting it also enables `--wait-command`. `path` is the absolute path on this computer; `npx` is `npx -y swipe-decision-cards-mcp@<version>`; `name` is `swipe-decision-cards-mcp` (the side that runs it needs the same version or newer as the server). `npx` and `name` do not contain the data directory, so if it is not the default, set `CARDS_DATA_DIR` on the agent side, or `CARDS_URL` and `CARDS_API_KEY_FILE` |
 | `--answer-webhook-url` | `CARDS_ANSWER_WEBHOOK_URL` | none (nothing is sent). Also needs `CARDS_ANSWER_WEBHOOK_SECRET` (environment variable only) ([Answer webhook](#answer-webhook)) |
 | `--slack-config` | `CARDS_SLACK_CONFIG` | none. Also needs `CARDS_SLACK_BOT_TOKEN` and `CARDS_SLACK_APP_TOKEN` ([Answering in Slack](#answering-in-slack-teams)) |

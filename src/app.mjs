@@ -23,6 +23,7 @@ export const defaults = {
   webPort: 8793,
   dataDir: path.join(os.homedir(), '.local', 'share', 'swipe-decision-cards'),
   undoSeconds: 5,
+  answerImageEdge: 1024,
   auth: 'on',
 };
 
@@ -98,6 +99,9 @@ export async function startApp(options) {
   if (!Number.isInteger(config.undoSeconds) || config.undoSeconds < 0 || config.undoSeconds > 60) {
     throw new Error('Not starting: undo seconds must be an integer from 0 to 60');
   }
+  if (!Number.isInteger(config.answerImageEdge) || config.answerImageEdge < 256 || config.answerImageEdge > 4096) {
+    throw new Error('Not starting: the answer image size must be an integer from 256 to 4096');
+  }
   // 形を指定すれば wait_command も有効にする
   const waitFormat = config.waitCommandFormat || (config.waitCommand ? 'path' : null);
   if (waitFormat && !WAIT_COMMAND_FORMATS.includes(waitFormat)) {
@@ -133,6 +137,7 @@ export async function startApp(options) {
     notify_configured: Boolean(config.ntfyUrl),
     high_risk_swipe_available: allowHighRiskSwipe,
     default_language: lang,
+    answer_image_edge: config.answerImageEdge,
     auth: config.auth,
     get push_public_key() { return push.publicKey; },
     ...(waitFormat ? { wait_command_available: true } : {}),

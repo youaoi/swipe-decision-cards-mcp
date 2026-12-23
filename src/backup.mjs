@@ -138,7 +138,14 @@ function missingAttachments(dir, files) {
   const copied = new Set(files.map((f) => f.path));
   return files.filter((f) => f.path.startsWith('projects/')).flatMap((f) => {
     const slug = path.basename(f.path, '.sqlite');
-    return readDb(path.join(dir, f.path), (db) => (hasTable(db, 'attachments') ? db.prepare('SELECT card_id, id FROM attachments').all() : []))
+    return readDb(path.join(dir, f.path), (db) => [
+      ...(hasTable(db, 'attachments') ? db.prepare('SELECT card_id, id FROM attachments').all() : []),
+      // 回答に添えた画像
+      ...(hasTable(db, 'responses') && db.prepare("SELECT 1 FROM pragma_table_info('responses') WHERE name = 'attachments'").get()
+        ? db.prepare('SELECT card_id, attachments FROM responses WHERE attachments IS NOT NULL').all()
+          .flatMap((r) => JSON.parse(r.attachments).map((a) => ({ card_id: r.card_id, id: a.id })))
+        : []),
+    ])
       .map((row) => `files/${slug}/${row.card_id}/${row.id}`)
       .filter((rel) => !copied.has(rel));
   });

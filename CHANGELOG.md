@@ -28,6 +28,12 @@
 - Answer webhook, off by default: `--answer-webhook-url` with `CARDS_ANSWER_WEBHOOK_SECRET`. Events are signed in the Standard Webhooks format and hold IDs and the status only.
 - `create_card`, `create_cards` and `update_card` now reject unknown fields, and `command`, `cwd`, `diff`, `number` or `datetime` on a card of another kind, instead of dropping them.
 - Changing an answer from Slack starts from the approved value, not from the prediction.
+- Up to 4 images (PNG, JPEG, GIF, WebP) can be attached to an answer on the web screen. The browser scales them to 1024px on the long side (new startup option `--answer-image-edge`, `CARDS_ANSWER_IMAGE_EDGE`, 256 to 4096), which drops EXIF data. `get_card` returns them as MCP image content, and an approval with an image counts as conditional (`has_conditions`). An `attachments` column is added to the responses of each project database at startup.
+- **Older versions ignore images attached to answers**, so after going back, an approval that only had an image looks unconditional.
+- The items of a `rank` card can also be dragged by a handle, and moving them is animated.
+- A written line comment on a `diff` card shows as a label and can be deleted; an empty one is removed.
+- Fixed the date and time field being wider than the screen on iPhone.
+- The reason options on the answer sheet are compact chips that wrap, instead of one full-width row each.
 - A damaged project database no longer stops the server from starting.
 - A high-risk or highlighted `command` card can be approved on the web screen only after the sheet was scrolled to its end.
 - Lists and Slack keep working for the other projects when one project database cannot be read.

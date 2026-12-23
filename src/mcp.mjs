@@ -183,7 +183,7 @@ function toolsFor(lang, guarded, waitCommand = false) {
     },
     {
       name: 'get_card',
-      description: 'Read a card and its answer. status open means unanswered. verdict is the answer (for choice/compare/rank, check verdict.selected, plus selected_labels (compare, rank) and selected_meta (compare); for number/datetime use verdict.value; verdict.modified means the approved value differs from your prediction, so follow the approved one; for diff read verdict.comments (file, line, side, code, text); when answered from Slack, verdict.by holds the responder { id, name }). While verdict.changing is true, the user is changing the answer: do not act on it, read the card again. An id starting with r_ is a setting change request (status pending, approved, rejected, stale or replaced).',
+      description: 'Read a card and its answer. status open means unanswered. verdict is the answer (for choice/compare/rank, check verdict.selected, plus selected_labels (compare, rank) and selected_meta (compare); for number/datetime use verdict.value; verdict.modified means the approved value differs from your prediction, so follow the approved one; for diff read verdict.comments (file, line, side, code, text); images the user attached are listed in verdict.attachments and follow the JSON as image content, so look at them before acting; when answered from Slack, verdict.by holds the responder { id, name }). While verdict.changing is true, the user is changing the answer: do not act on it, read the card again. An id starting with r_ is a setting change request (status pending, approved, rejected, stale or replaced).',
       inputSchema: object({ card_id: str('Card ID') }, ['card_id']),
     },
     {
@@ -224,6 +224,20 @@ function toolsFor(lang, guarded, waitCommand = false) {
 }
 
 const MAX_CREATE_CARDS = MAX_WAIT_CARDS;
+
+// 回答に添えた画像は、中身を image として返す。答え直し中は、前の回答のものも渡さない
+function answerImages(store, card) {
+  const { verdict } = card;
+  if (!verdict?.attachments || verdict.changing) return [];
+  return verdict.attachments.flatMap((a) => {
+    try {
+      const data = fs.readFileSync(store.attachmentFile(card.project, a.id).filePath).toString('base64');
+      return [{ type: 'image', data, mimeType: a.mime }];
+    } catch {
+      return [{ type: 'text', text: `Image ${a.id} could not be read` }];
+    }
+  });
+}
 
 // 知らない項目や、その種類では表示しない項目を黙って捨てると、人が中身を見ないまま承認できてしまう
 const SCHEMAS = Object.fromEntries(toolsFor('en').map((tool) => [tool.name, tool.inputSchema]));
@@ -500,7 +514,9 @@ export function createMcpHttpServer({ store, notifier, changes, serverInfo, apiK
         const result = handle(request.params.name, request.params.arguments, {
           baseUrl: baseUrlFrom(extra.requestInfo?.headers ?? {}, publicMcpUrl),
         });
-        return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
+        const content = [{ type: 'text', text: JSON.stringify(result, null, 2) }];
+        if (request.params.name === 'get_card') content.push(...answerImages(store, result));
+        return { content };
       } catch (error) {
         if (!(error instanceof UserError)) log(`[swipe-decision-cards] ${request.params.name}: ${error.stack}`);
         const t = translator(store.language());

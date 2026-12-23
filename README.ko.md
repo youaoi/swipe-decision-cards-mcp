@@ -210,6 +210,7 @@ npx -y swipe-decision-cards-mcp auth code    # --data-dir을 지정해 시작했
 - `risk: high` 카드, `kind: "compare"`(비교 판단 카드), 본문이 화면에 다 들어가지 않는 카드는 상세/비교 화면에서 승인합니다
 - `kind: "compare"` 카드는 1장 1질문으로 이미지나 텍스트 안을 나란히 비교할 수 있으며, 기준 항목, 동일 배율 `focus_box` 크롭, 동기 확대/전후 슬라이더 모달, 블라인드 모드, 비교 기준 표, 줄 단위 차이를 지원합니다
 - 이유나 메모를 붙인 승인은 `has_conditions: true`가 됩니다
+- “보내기” 왼쪽 버튼으로 답에 이미지(PNG, JPEG, GIF, WebP)를 4장까지 붙일 수 있습니다. 브라우저가 긴 변을 1024px(`--answer-image-edge`로 변경 가능)로 줄이므로 위치 정보 같은 EXIF는 남지 않습니다. `get_card`는 이미지를 MCP image 콘텐츠로 AI에게 전달합니다(답을 바꾸는 동안에는 전달하지 않습니다). 이미지를 붙인 승인은 조건부(`has_conditions`)가 되어 `gate`는 명령을 실행하지 않습니다. 첨부는 웹 화면에서만 할 수 있고 Slack에서는 할 수 없습니다
 - “기타”는 카드를 AI에게 되돌리거나(`returned`) 보류합니다(`hold`)
 
 ## 카드 종류 (명령·수치·날짜·순위·차이)
@@ -221,8 +222,8 @@ npx -y swipe-decision-cards-mcp auth code    # --data-dir을 지정해 시작했
 | `command` | `command`(4,000자까지), `cwd`(선택) | 위험 표시가 없으면 스와이프 가능. 있으면 상세를 엽니다 | `get_card`의 `command`를 그대로 실행 |
 | `number` | `number: {min, max, step?, unit?}`, `predicted: ["5000"]` | 예상 값을 스와이프로 승인. 바꾸려면 상세를 엽니다 | `value`, `unit`, `modified` |
 | `datetime` | `predicted: ["2026-12-24T09:00:00+09:00"]`(시차 필수), `datetime: {min?, max?}` | 위와 같음. 과거와 범위 밖은 승인할 수 없습니다 | `value`(UTC의 ISO 8601), `modified` |
-| `rank` | `options`(2~6개), `predicted`(전체를 나열한 순서) | 위와 같음. 순서 변경은 위·아래 버튼으로 합니다 | `selected`, `selected_labels`, `modified` |
-| `diff` | `diff`(`git diff` 출력. 50,000자, 30개 파일까지) | 상세를 열어 승인. 줄을 탭해 댓글을 달 수 있습니다(20개까지) | `comments: [{file, line, side, code, text}]` |
+| `rank` | `options`(2~6개), `predicted`(전체를 나열한 순서) | 위와 같음. 순서 변경은 위·아래 버튼이나 행의 손잡이 드래그로 합니다 | `selected`, `selected_labels`, `modified` |
+| `diff` | `diff`(`git diff` 출력. 50,000자, 30개 파일까지) | 상세를 열어 승인. 줄을 탭해 댓글을 달 수 있습니다(20개까지). 쓴 댓글은 라벨로 표시되며, 탭해서 고치고 ×로 지웁니다 | `comments: [{file, line, side, code, text}]` |
 
 - `approved`가 true여도 `modified`가 true이면 예상이 아니라 `value` 또는 `selected`를 따릅니다
 - `command`는 원문 그대로 저장합니다. 삭제・덮어쓰기, Git이나 데이터베이스의 파괴적 작업, `sudo`, `curl … | sh`, 보이지 않는 문자(`⟨U+202E⟩`처럼 표시)에 표시를 붙입니다. **표시는 참고용이며, 표시가 없다고 안전한 것은 아닙니다.** `risk`는 자동으로 바뀌지 않습니다
@@ -255,7 +256,7 @@ npx -y swipe-decision-cards-mcp auth code    # --data-dir을 지정해 시작했
 | `create_upload` | 일회용 업로드 URL(10분). 이미지 20MB, 동영상 95MB, 기타 50MB. `upload_id`는 `attachments` 또는 `kind: "compare"`의 `options[].upload_id` / `references[].upload_id`에 전달(최대 12개) |
 | `create_card` | 카드 만들기(`kind`: `"yesno"`, `"choice"`, `"compare"`, `"command"`, `"number"`, `"datetime"`, `"rank"`, `"diff"`). `guidelines_rev`가 오래되면 거절하므로 AI는 먼저 방침을 읽습니다 |
 | `create_cards` | 1~20장을 한꺼번에 만듭니다. 전부 만들거나, 한 장도 만들지 않습니다. `asker`와 `tag`는 공통 값이며 카드마다 덮어쓸 수 있습니다 |
-| `get_card` / `list_cards` | 답 읽기(`choice` / `compare`는 `verdict.selected`, `compare`는 `selected_labels` / `selected_meta`, `number` / `datetime`은 `verdict.value`, `diff`는 `verdict.comments`, Slack 답변 시 답변자 `verdict.by` 포함). `get_card`는 설정 변경 요청의 상태도 읽습니다 |
+| `get_card` / `list_cards` | 답 읽기(`choice` / `compare`는 `verdict.selected`, `compare`는 `selected_labels` / `selected_meta`, `number` / `datetime`은 `verdict.value`, `diff`는 `verdict.comments`, Slack 답변 시 답변자 `verdict.by` 포함). 답에 붙인 이미지(`verdict.attachments`)는 `get_card`가 반환합니다. `get_card`는 설정 변경 요청의 상태도 읽습니다 |
 | `search_cards` | 카드를 만들기 전에, 승인・반려가 확정된 과거 카드를 찾습니다([과거 판단 찾기](#과거-판단-찾기)) |
 | `update_card` | 카드 수정(`rev`가 올라가고 이전 답은 무효) 또는 종료 |
 | `reply_card` | 되돌아온 카드에 답장 |
@@ -445,6 +446,7 @@ MCP 도구 `search_cards`는 승인・반려가 확정된 카드(대응 후에 �
 | `--lang` | `CARDS_LANG` | `LANG`에서 판단, 없으면 `en`. `en`, `ja`, `zh-CN`, `ko` 중 하나 |
 | `--auth` | `CARDS_AUTH` | `on`. `on`, `strict`, `off`([패스키로 로그인](#패스키로-로그인)) |
 | `--undo-seconds` | `CARDS_UNDO_SECONDS` | `5`(0~60). 답변 화면에서 되돌릴 수 있는 초입니다. 화면이나 MCP에서는 바꿀 수 없습니다. 짧게 하면 잘못 스와이프한 답변이 더 빨리 AI에게 전달됩니다. `0`이면 되돌릴 수 없습니다 |
+| `--answer-image-edge` | `CARDS_ANSWER_IMAGE_EDGE` | `1024`(256~4096). 답에 붙이는 이미지를 줄이는 긴 변의 픽셀 수입니다. 크게 하면 세부가 더 남지만 AI가 쓰는 토큰이 늘어납니다. 2000px를 넘는 이미지를 받지 않는 AI도 있습니다 |
 | `--wait-command-format` | `CARDS_WAIT_COMMAND_FORMAT` | `path`. `wait_command`의 형식입니다. 지정하면 `--wait-command`도 유효해집니다. `path`는 이 컴퓨터의 절대 경로, `npx`는 `npx -y swipe-decision-cards-mcp@<버전>`, `name`은 `swipe-decision-cards-mcp`입니다(실행하는 쪽에 서버와 같거나 더 새 버전이 필요합니다). `npx`와 `name`에는 데이터 위치가 들어가지 않으므로, 기본값이 아니라면 에이전트 쪽에 `CARDS_DATA_DIR`, 또는 `CARDS_URL`과 `CARDS_API_KEY_FILE`을 설정하세요 |
 | `--answer-webhook-url` | `CARDS_ANSWER_WEBHOOK_URL` | 없음(보내지 않음). `CARDS_ANSWER_WEBHOOK_SECRET`(환경 변수로만)도 필요합니다([답변 시 Webhook](#답변-시-webhook)) |
 | `--slack-config` | `CARDS_SLACK_CONFIG` | 없음. `CARDS_SLACK_BOT_TOKEN`과 `CARDS_SLACK_APP_TOKEN`도 필요([Slack에서 답하기](#slack에서-답하기-팀)) |

@@ -34,6 +34,10 @@ export function limitsFor(lang) {
 // 保存済みの内容を読み直すときの上限（言語を切り替えても、前の言語のカードや理由を弾かない）
 export const MAX_LIMITS = limitsFor('en');
 
+// 回答に添える画像。画面で長辺 2048px に縮めてから送る
+export const ANSWER_IMAGE_MAX_BYTES = 5 * 1024 * 1024;
+export const ANSWER_IMAGE_MAX = 4;
+
 export const UPLOAD_LIMITS = {
   image: 20 * 1024 * 1024,
   video: 95 * 1024 * 1024,

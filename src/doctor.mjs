@@ -99,6 +99,8 @@ export async function diagnose({ values, env = process.env, fetchImpl = fetch })
   const badSetting = (name, value) => add('NG', 'cli.doctor.badSetting', { name, value }, 'cli.doctor.badSettingFix');
   const undo = values['undo-seconds'] ?? env.CARDS_UNDO_SECONDS;
   if (undo !== undefined && !(/^\d+$/.test(undo) && Number(undo) <= 60)) badSetting('CARDS_UNDO_SECONDS', undo);
+  const edge = values['answer-image-edge'] ?? env.CARDS_ANSWER_IMAGE_EDGE;
+  if (edge !== undefined && !(/^\d+$/.test(edge) && Number(edge) >= 256 && Number(edge) <= 4096)) badSetting('CARDS_ANSWER_IMAGE_EDGE', edge);
   const format = values['wait-command-format'] ?? env.CARDS_WAIT_COMMAND_FORMAT;
   if (format && !WAIT_COMMAND_FORMATS.includes(format)) badSetting('CARDS_WAIT_COMMAND_FORMAT', format);
   const slack = {

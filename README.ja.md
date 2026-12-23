@@ -210,6 +210,7 @@ npx -y swipe-decision-cards-mcp auth code    # --data-dir を指定して起動�
 - `risk: high` のカード、`kind: "compare"`（比較判断カード）、本文が画面に収まらないカードは、詳細・比較シートを開いて承認します
 - `kind: "compare"` は1枚1問で、画像や文章案を並べて比較できます（基準画像・`focus_box` の等倍切り出し・同期ズーム／ワイプ比較モーダル・ブラインドモード・比較軸表・行差分に対応）
 - 理由や入力つきの承認は `has_conditions: true`（条件つき承認）になります
+- 送信ボタンの左のボタンで、回答に画像（PNG・JPEG・GIF・WebP）を4枚まで添付できます。画面側で長辺1024px（`--answer-image-edge` で変更可）に縮めるため、位置情報などの EXIF は残りません。`get_card` は画像そのものを MCP の image として AI に渡します（答え直し中は渡しません）。画像つきの承認は条件つき（`has_conditions`）になり、`gate` はコマンドを実行しません。添付できるのは画面からだけで、Slack からはできません
 - 「その他」は差し戻し（`returned`）、理由が「保留」なら `hold` です
 
 ## カードの種類（コマンド・数値・日時・順位・差分）
@@ -221,8 +222,8 @@ npx -y swipe-decision-cards-mcp auth code    # --data-dir を指定して起動�
 | `command` | `command`（4,000字まで）、`cwd`（任意） | 危険な操作の印がなければスワイプ可。あれば詳細を開く | `get_card` の `command` をそのまま実行する |
 | `number` | `number: {min, max, step?, unit?}`、`predicted: ["5000"]` | 予想の値をスワイプで承認。変えるときは詳細 | `value`、`unit`、`modified` |
 | `datetime` | `predicted: ["2026-12-24T09:00:00+09:00"]`（時差が必須）、`datetime: {min?, max?}` | 同上。過去と範囲外は承認できない | `value`（UTC の ISO 8601）、`modified` |
-| `rank` | `options`（2〜6件）、`predicted`（全件を並べた順） | 同上。並べ替えは上へ・下へのボタン | `selected`、`selected_labels`、`modified` |
-| `diff` | `diff`（`git diff` の出力。50,000字、30ファイルまで） | 詳細を開いて承認。行をタップしてコメント（20件まで） | `comments: [{file, line, side, code, text}]` |
+| `rank` | `options`（2〜6件）、`predicted`（全件を並べた順） | 同上。並べ替えは上へ・下へのボタンか、行のつまみのドラッグ | `selected`、`selected_labels`、`modified` |
+| `diff` | `diff`（`git diff` の出力。50,000字、30ファイルまで） | 詳細を開いて承認。行をタップしてコメント（20件まで）。書いたコメントはラベルになり、タップで直し、×で消せる | `comments: [{file, line, side, code, text}]` |
 
 - `approved` が true でも `modified` が true なら、予想ではなく `value` か `selected` に従います
 - `command` は原文のまま保存します。削除・上書き、Git やデータベースの破壊的な操作、`sudo`、`curl … | sh`、見えない文字（`⟨U+202E⟩` のように表示）に印を付けます。**印は目安で、印がなくても安全とは限りません**。`risk` は自動では変わりません
@@ -255,7 +256,7 @@ npx -y swipe-decision-cards-mcp auth code    # --data-dir を指定して起動�
 | `create_upload` | 添付用の使い捨て URL（10分間有効）。画像20MB、動画95MB、その他50MBまで。`upload_id` は `attachments`、または `kind: "compare"` の `options[].upload_id` / `references[].upload_id` に渡す（最大12件） |
 | `create_card` | カードを作る（`kind`: `"yesno"` / `"choice"` / `"compare"` / `"command"` / `"number"` / `"datetime"` / `"rank"` / `"diff"`）。`guidelines_rev` が古いと拒否するので、AI は方針を読んでから作る |
 | `create_cards` | 1〜20枚をまとめて作る。全部作るか、1枚も作らない。`asker` と `tag` は共通の値（カードごとに上書き可） |
-| `get_card` / `list_cards` | 回答を読む（`choice` / `compare` は `verdict.selected`、`compare` は `selected_labels` / `selected_meta`、`number` / `datetime` は `verdict.value`、`diff` は `verdict.comments`、Slack 回答時は回答者 `verdict.by` も返す）。`get_card` は設定の変更リクエストの状態も返す |
+| `get_card` / `list_cards` | 回答を読む（`choice` / `compare` は `verdict.selected`、`compare` は `selected_labels` / `selected_meta`、`number` / `datetime` は `verdict.value`、`diff` は `verdict.comments`、Slack 回答時は回答者 `verdict.by` も返す）。回答に添えた画像（`verdict.attachments`）は `get_card` が返す。`get_card` は設定の変更リクエストの状態も返す |
 | `search_cards` | カードを作る前に、承認・否認が確定した過去のカードを探す（[過去の判断を探す](#過去の判断を探す)） |
 | `update_card` | 直す（`rev` が上がり、前の回答は無効）／終了にする |
 | `reply_card` | 差し戻されたカードに返事をする |
@@ -445,6 +446,7 @@ MCP ツール `search_cards` は、承認・否認が確定したカード（対
 | `--lang` | `CARDS_LANG` | `LANG` から判定し、なければ `en`。`en`、`ja`、`zh-CN`、`ko` |
 | `--auth` | `CARDS_AUTH` | `on`。`on`、`strict`、`off`（[パスキーでログイン](#パスキーでログイン)） |
 | `--undo-seconds` | `CARDS_UNDO_SECONDS` | `5`（0〜60）。回答画面で取り消せる秒数。画面や MCP からは変えられません。短くすると、誤ってスワイプした回答が早く AI に届きます。`0` では取り消せません |
+| `--answer-image-edge` | `CARDS_ANSWER_IMAGE_EDGE` | `1024`（256〜4096）。回答に添える画像を縮める長辺のピクセル数。大きくすると細部が残りますが、AI が使うトークンが増えます。2000 を超える画像は受け付けない AI があります |
 | `--wait-command-format` | `CARDS_WAIT_COMMAND_FORMAT` | `path`。`wait_command` の形。指定すると `--wait-command` も有効になります。`path` は今のコンピューターの絶対パス、`npx` は `npx -y swipe-decision-cards-mcp@<版>`、`name` は `swipe-decision-cards-mcp`（実行する側に、サーバーと同じ版以上が必要です）。`npx` と `name` はデータの場所を含まないので、既定以外の場合はエージェント側に `CARDS_DATA_DIR`、または `CARDS_URL` と `CARDS_API_KEY_FILE` を設定します |
 | `--answer-webhook-url` | `CARDS_ANSWER_WEBHOOK_URL` | なし（送らない）。`CARDS_ANSWER_WEBHOOK_SECRET`（環境変数だけ）も必要（[回答時の Webhook](#回答時の-webhook)） |
 | `--slack-config` | `CARDS_SLACK_CONFIG` | なし。`CARDS_SLACK_BOT_TOKEN` と `CARDS_SLACK_APP_TOKEN` も必要（[Slack で回答する](#slack-で回答するチーム向け)） |
