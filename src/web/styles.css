@@ -273,13 +273,17 @@ svg.inline { width: 13px; height: 13px; margin-right: 4px; vertical-align: -2px;
 .grid figure > .file { display: block; border-radius: 8px; background: var(--sunken); }
 .grid figcaption { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .panel { display: flex; flex: 0 0 auto; flex-direction: column; gap: 8px; max-height: calc(100dvh - 180px); overflow-y: auto; padding: 8px 16px 12px; border-top: 1px solid var(--border); }
-.panel .option { padding: 8px 12px; }
+/* 理由の選択肢は、場所を取らないように横に並べて折り返す */
+.panel .options { flex-direction: row; flex-wrap: wrap; gap: 6px; }
+.panel .option { width: auto; max-width: 100%; padding: 8px 14px; border-radius: 99px; overflow-wrap: anywhere; }
+.panel .option::before { display: none; }
+/* 太字にすると幅が変わって並びがずれるので、枠を太く見せる */
+.panel .option[aria-checked='true'] { font-weight: inherit; box-shadow: inset 0 0 0 1px var(--accent); }
 /* 理由と送信は、選んでいる回答の色にする（違う回答を選んでいると気付けるように） */
 .panel[data-decision='approve'] { --accent: var(--yes); }
 .panel[data-decision='reject'] { --accent: var(--no); }
 .panel[data-decision='other'] { --accent: var(--other); }
 .panel[data-decision] { --accent-fg: color-mix(in srgb, var(--accent) 65%, var(--text)); --accent-tint: color-mix(in srgb, var(--accent) 12%, var(--surface)); --on-accent: #fff; }
-.panel .option::before { border-color: var(--accent); }
 .panel :focus-visible { outline-color: var(--accent); }
 .panel > * { flex: none; }
 .panel .actions { gap: 44px; padding: 0; }

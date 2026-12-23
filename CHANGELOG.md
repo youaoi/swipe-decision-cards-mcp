@@ -33,6 +33,7 @@
 - The items of a `rank` card can also be dragged by a handle, and moving them is animated.
 - A written line comment on a `diff` card shows as a label and can be deleted; an empty one is removed.
 - Fixed the date and time field being wider than the screen on iPhone.
+- The reason options on the answer sheet are compact chips that wrap, instead of one full-width row each.
 - A damaged project database no longer stops the server from starting.
 - A high-risk or highlighted `command` card can be approved on the web screen only after the sheet was scrolled to its end.
 - Lists and Slack keep working for the other projects when one project database cannot be read.
