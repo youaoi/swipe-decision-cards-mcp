@@ -166,7 +166,7 @@ Roles are per project, as in section 3. Administrators have every project.
 - This mode does not change what the Slack buttons can do: approving a high-risk card from Slack still needs `--allow-high-risk-slack`.
 - Passkeys and device registration are not used. Registered passkeys are kept, so you can go back to `--auth on`. Security notices are not shown.
 - A login lasts 24 hours. `auth reset` and `restore` end Slack logins too (`restore --keep-sessions` keeps them).
-- Push notifications cover only the projects you have a role in. A subscription belongs to one person (up to 5 each, 500 in all), and subscriptions made with a passkey login are not used in this mode. The approve and reject buttons on a notification work without a current login (for 24 hours), and the role is checked when you press one.
+- Push notifications cover only the projects you have a role in. A subscription belongs to one person (up to 5 each, 500 in all), and subscriptions made with a passkey login are not used in this mode. In this mode notifications have no approve or reject buttons: tap one to open the screen, log in and answer there.
 - Logging out on the screen also turns off push notifications on that device. A login expiring **does not stop them**. Before you hand a device to someone else, log out or turn notifications off under Settings on it.
 - `CARDS_NTFY_URL` notifications are not filtered by role. Whoever reads that destination sees every project.
 
@@ -175,7 +175,7 @@ Roles are per project, as in section 3. Administrators have every project.
 - **Role check.** Approving a high-risk card, or a highlighted `command`, asks Slack every time. Other actions use user group membership up to 30 seconds old. While Slack cannot be reached, it is used for 5 minutes at most.
 - **What can linger.** After someone is removed from a user group, the screen and push notifications can still show the project for up to a few minutes. Links to attachments already loaded on a screen work for up to 2 hours. Anything already seen or downloaded stays with them.
 - **The configuration file** is read at startup. After removing a member ID from it, restart the server.
-- **Deactivated Slack accounts.** Slack signs a deactivated member out and [they cannot sign back in](https://slack.com/help/articles/204475027), so they cannot start a new login here. **The server does not check whether an account is deactivated**, though: a login made earlier lasts up to 24 hours, and push notifications and their buttons keep working as long as the role remains. Slack's documentation does not say that deactivation removes someone from user groups. So **remove them from the configuration file (and restart) and from the listed user groups**. To end every login and push subscription at once, run `auth reset` (this also removes registered passkeys).
+- **Deactivated Slack accounts.** Slack signs a deactivated member out and [they cannot sign back in](https://slack.com/help/articles/204475027), so they cannot start a new login here. **The server does not check whether an account is deactivated**, though: a login made earlier lasts up to 24 hours, and push notifications keep arriving as long as the role remains. Slack's documentation does not say that deactivation removes someone from user groups. So **remove them from the configuration file (and restart) and from the listed user groups**. To end every login and push subscription at once, run `auth reset` (this also removes registered passkeys).
 
 ### If you expose it to the internet
 

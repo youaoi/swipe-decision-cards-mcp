@@ -767,47 +767,18 @@ test('プッシュ：他人の購読は、変更・解除・テストができ�
   assert.equal(sent[0].badge, 0);
 });
 
-test('プッシュ：通知のボタンは、役割を外した後とパスキー時代の購読では回答できない', async (t) => {
-  const { app, slackApi, sent, call, post, login, status } = await ssoApp(t);
+test('プッシュ：通知にボタンを付けず、通知からは回答できない', async (t) => {
+  const { app, sent, call, post, login, status } = await ssoApp(t);
   const token = await login('UNORMAL');
   const mine = (await post('/api/push/subscribe', { subscription: sub('mine'), normal_mode: 'each' }, { token })).body;
-  app.store.savePushSubscription(stored('passkey', 'cred'));
-  const passkey = app.store.listPushSubscriptions().find((s) => s.credential_id === 'cred');
-  const act = (actionToken, decision = 'approve') => post('/api/push/act', { token: actionToken, decision });
-  const notified = async (title) => {
-    sent.length = 0;
-    const { card_id: id } = await call('create_card', card({ title }));
-    await until(() => sent.length >= 1, title);
-    return { id, token: sent[0].token };
-  };
-
-  const first = await notified('一枚目');
-  assert.equal((await act(app.push.actionToken(first.id, 1, passkey.id))).status, 403);
-  assert.equal(status(first), 'open');
-  const ok = await act(first.token);
-  assert.equal(ok.status, 200);
-  assert.equal(ok.body.badge, 0);
-  assert.deepEqual(app.store.getCard(first.id, 'human').verdict.by, { id: 'UNORMAL', name: 'unormal' });
-  assert.equal((await act(first.token, 'reject')).status, 409, '回答済みは上書きしない');
-
-  // ログアウトした後でも、役割があれば回答できる（名前は ID になる）
-  const second = await notified('二枚目');
-  await post('/api/auth/logout', {}, { token });
-  slackApi.groups.SNORMAL = [];
-  slackApi.clock.now += 31_000;
-  const refused = await act(second.token);
-  assert.equal(refused.status, 403);
-  assert.equal(status(second), 'open');
-  slackApi.groups.SNORMAL = ['UNORMAL'];
-  slackApi.clock.now += 31_000;
-  assert.equal((await act(second.token)).status, 200);
-
-  // 重要カードや役割のないプロジェクトには使えない
-  const high = app.store.createCard(card({ risk: 'high' }));
-  assert.equal((await act(app.push.actionToken(high.id, 1, mine.id))).status, 409);
-  const hidden = app.store.createCard(card({ project: 'secretproj' }));
-  assert.equal((await act(app.push.actionToken(hidden.id, 1, mine.id))).status, 403);
-  assert.equal(status(hidden), 'open');
+  const { card_id: id } = await call('create_card', card());
+  await until(() => sent.length >= 1, '通知');
+  assert.equal(sent[0].token, undefined);
+  assert.equal(sent[0].actions, undefined);
+  // 署名が正しいトークンでも、ログインしていても受け付けない
+  const res = await post('/api/push/act', { token: app.push.actionToken(id, 1, mine.id), decision: 'approve' }, { token });
+  assert.equal(res.status, 403);
+  assert.equal(status({ id }), 'open');
 });
 
 test('プッシュ：購読は1人5件まで。パスキーの購読は数えない', async (t) => {

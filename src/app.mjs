@@ -144,6 +144,8 @@ export async function startApp(options) {
   const audience = sso ? {
     owns: (sub) => sub.credential_id.startsWith('slack:'),
     canSee: async (sub, slug) => (await slack.roleFor(sub.credential_id.slice(6), slug)) !== null,
+    // 通知はログインが切れた端末にも届くので、回答のボタンは付けない
+    actions: false,
   } : undefined;
   const notifier = createNotifier({ store, ntfyUrl: config.ntfyUrl, webUrl, push, audience });
   const webhook = webhookConfig ? createAnswerWebhook({ store, ...webhookConfig }) : null;

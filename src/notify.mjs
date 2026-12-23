@@ -332,7 +332,7 @@ export function createNotifier({ store, ntfyUrl, webUrl, push, audience = DEFAUL
     const { card, project } = first;
     const payload = { title: `${project.emoji} ${project.name}`, body: titleText(card), url: `/#card=${card.id}`, tag: card.id, badge };
     // 操作ボタンは、1枚ずつ受ける通常カードだけに付ける
-    if (mode === 'each' && canAct(card)) {
+    if (mode === 'each' && audience.actions !== false && canAct(card)) {
       payload.token = push.actionToken(card.id, card.rev, sub.id);
       payload.messages = { approve: t('push.approved'), reject: t('push.rejected'), failed: t('push.actionFailed') };
       payload.actions = [{ action: 'approve', title: card.yes_label }, { action: 'reject', title: card.no_label }];

@@ -112,10 +112,6 @@ export function createSlackAuth({ store, slack, clientId, clientSecret, webUrl, 
 
   const logout = (current) => db.prepare('DELETE FROM slack_sessions WHERE hash = ?').run(current.hash);
 
-  // 通知のボタンには名前がないので、直近のログインの名前を使う
-  const nameOf = (userId) =>
-    db.prepare('SELECT name FROM slack_sessions WHERE user_id = ? ORDER BY expires_at DESC').get(userId)?.name ?? userId;
-
   const unavailable = (error) => {
     log(`[swipe-decision-cards] Slack permission check failed: ${error.message}`);
     fail('slack.checkFailed', {}, 502);
@@ -150,5 +146,5 @@ export function createSlackAuth({ store, slack, clientId, clientSecret, webUrl, 
     return { id: current.userId, name: current.name };
   }
 
-  return { start, callback, exchange, session, logout, nameOf, checkAnswer, roleFor, permits };
+  return { start, callback, exchange, session, logout, checkAnswer, roleFor, permits };
 }

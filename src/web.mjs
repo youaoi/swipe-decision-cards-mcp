@@ -272,23 +272,14 @@ export function createWebHttpServer({ store, notifier, push, auth, sso = null, c
     const { token, decision } = await readJson(req);
     const verified = push.verifyAction(token);
     const subscription = verified && store.getPushSubscription(verified.subscriptionId);
-    // 認証のモードを切り替える前の購読では、回答できない
-    if (!subscription || isSlackSub(subscription) !== Boolean(sso)) fail('error.pushToken', {}, 403);
+    // Slack ログインでは、通知から回答できない。認証のモードを切り替える前の購読でも回答できない
+    if (sso || !subscription || isSlackSub(subscription)) fail('error.pushToken', {}, 403);
     if (decision !== 'approve' && decision !== 'reject') fail('error.decision');
     const card = store.getCard(verified.cardId, 'human');
     // 回答済み・更新済み・重要・選択式のカードには使えない
     if (card.status !== 'open' || card.rev !== verified.rev || !canAct(card)) fail('error.pushToken', {}, 409);
-    let actor;
-    if (sso) {
-      // 通知が届いた後に役割を外された人は、回答できない
-      const userId = subscription.credential_id.slice(slackOwner('').length);
-      if (!await sso.permits(userId, card.project, false)) fail('error.pushToken', {}, 403);
-      actor = { id: userId, name: sso.nameOf(userId) };
-    }
-    // 問い合わせの間に回答された分は、上書きしない
-    store.answer(card.id, { rev: card.rev, decision, method: 'button' }, 'push', sso ? { actor, expected: null } : undefined);
-    const badge = sso ? await notifier.badgeFor(subscription) : notifier.openCount();
-    return sendJson(res, 200, { title: card.title, decision, badge });
+    store.answer(card.id, { rev: card.rev, decision, method: 'button' }, 'push');
+    return sendJson(res, 200, { title: card.title, decision, badge: notifier.openCount() });
   }
 
   function pushSubscription(body, current, req) {
