@@ -9,7 +9,10 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { UserError, fail } from './errors.mjs';
 import { limitsFor } from './rules.mjs';
+import { searchCards } from './search.mjs';
+import { MAX_WAIT_CARDS, createCheck, waitFor, waitQuery } from './wait.mjs';
 import { LANGUAGES, translator } from './web/i18n.js';
+import { KINDS } from './web/kinds.js';
 
 const str = (description, extra = {}) => ({ type: 'string', description, ...extra });
 const object = (properties, required = []) => ({ type: 'object', properties, required, additionalProperties: false });
@@ -38,9 +41,22 @@ function toolsFor(lang, guarded, waitCommand = false) {
     title: str(`Title (up to ${limits.title} characters)`),
     question: str(`Question (up to ${limits.question} characters). Bullet points are fine; use actual newline characters (JSON \\n, not double-escaped \\\\n) for line breaks. For yesno, word it so that Yes is the expected answer`),
     supplement: str('Extra context, shown in the details sheet. Use actual newline characters (JSON \\n, not double-escaped \\\\n) for line breaks'),
-    kind: str('yesno (default: approve/reject one proposal), choice (2-6 short options with a predicted pick), or compare (side-by-side image/text/proposal comparison; one question per card, reuse tag across related cards)', { enum: ['yesno', 'choice', 'compare'] }),
+    kind: str('yesno (default: approve/reject one proposal), choice (2-6 short options with a predicted pick), compare (side-by-side image/text/proposal comparison; one question per card, reuse tag across related cards), command (approve running one shell command, shown verbatim), number (pick a value in a range), datetime (pick a date and time), rank (order 2-6 options), or diff (review a unified diff, with line comments)', { enum: KINDS }),
+    command: str('For command: the exact command, up to 4000 characters. Stored and shown verbatim; after approval run exactly the command returned by get_card'),
+    cwd: str('For command: the directory it runs in'),
+    diff: str('For diff: unified diff text as printed by git diff, up to 50000 characters and 30 files. Pass it verbatim, without any other text'),
+    number: object({
+      min: { type: 'number' },
+      max: { type: 'number' },
+      step: { type: 'number', description: 'Allowed increment, counted from min' },
+      unit: str('Unit shown after the value'),
+    }, ['min', 'max']),
+    datetime: object({
+      min: str('Earliest allowed (ISO 8601 with Z or an offset)'),
+      max: str('Latest allowed (ISO 8601 with Z or an offset)'),
+    }),
     yes_label: str(`What happens on Yes (right swipe), up to ${limits.label} characters`),
-    no_label: str(`What happens on No (left swipe), up to ${limits.label} characters. Required for yesno`),
+    no_label: str(`What happens on No (left swipe), up to ${limits.label} characters. Required except for choice and compare`),
     yes_reason: str(`Why you expect the user to answer Yes (up to ${limits.yesReason} characters). Optional for compare`),
     urgency: str('urgent = notify now / normal = digest / low = no notification', { enum: ['urgent', 'normal', 'low'] }),
     complexity: { type: 'integer', enum: [1, 2, 3], description: '1 = quick 2 = read the supplement 3 = take time' },
@@ -49,7 +65,7 @@ function toolsFor(lang, guarded, waitCommand = false) {
     due_at: str('Deadline (ISO 8601)'),
     options: {
       type: 'array',
-      description: 'Options for choice or compare (2 to 6)',
+      description: 'Options for choice, compare or rank (2 to 6)',
       items: object({
         value: str('Identifier'),
         label: str('Label'),
@@ -62,7 +78,7 @@ function toolsFor(lang, guarded, waitCommand = false) {
       }, ['value', 'label']),
     },
     multi: { type: 'boolean', description: 'Whether several options can be picked (choice or compare)' },
-    predicted: { type: 'array', items: { type: 'string' }, description: 'For choice (required) or compare (optional): the values you expect the user to pick' },
+    predicted: { type: 'array', items: { type: 'string' }, description: 'What you expect the user to pick. choice (required) and compare (optional): option values. rank (required): every option value in order. number (required): one value as a string, e.g. ["5000"]. datetime (required): one ISO 8601 value with Z or an offset. A swipe approves this prediction' },
     blind: { type: 'boolean', description: 'Hide meta and predicted until answered (compare)' },
     criteria: { type: 'array', items: { type: 'string' }, description: 'Comparison criteria labels, up to 5 (compare)' },
     references: {
@@ -149,8 +165,25 @@ function toolsFor(lang, guarded, waitCommand = false) {
       }, ['project', 'guidelines_rev', 'asker', 'title', 'question']),
     },
     {
+      name: 'create_cards',
+      description: `Create 1 to ${MAX_CREATE_CARDS} cards at once: all of them are created, or none. The rules and limits of create_card apply to each card.${waitCommand ? ' wait_command in the result waits for all of the created cards.' : ''}`,
+      inputSchema: object({
+        project: str('Project'),
+        guidelines_rev: { type: 'integer', description: 'The revision read with get_project' },
+        asker: str('asker of every card (a card may override it)'),
+        tag: str('tag of every card (a card may override it)'),
+        cards: {
+          type: 'array',
+          minItems: 1,
+          maxItems: MAX_CREATE_CARDS,
+          description: 'Each item takes the same fields as create_card, except project and guidelines_rev',
+          items: { type: 'object' },
+        },
+      }, ['project', 'guidelines_rev', 'cards']),
+    },
+    {
       name: 'get_card',
-      description: 'Read a card and its answer. status open means unanswered. verdict is the answer (for choice/compare, check verdict.selected, plus selected_labels and selected_meta for compare; when answered from Slack, verdict.by holds the responder { id, name }). An id starting with r_ is a setting change request (status pending, approved, rejected, stale or replaced).',
+      description: 'Read a card and its answer. status open means unanswered. verdict is the answer (for choice/compare/rank, check verdict.selected, plus selected_labels (compare, rank) and selected_meta (compare); for number/datetime use verdict.value; verdict.modified means the approved value differs from your prediction, so follow the approved one; for diff read verdict.comments (file, line, side, code, text); when answered from Slack, verdict.by holds the responder { id, name }). While verdict.changing is true, the user is changing the answer: do not act on it, read the card again. An id starting with r_ is a setting change request (status pending, approved, rejected, stale or replaced).',
       inputSchema: object({ card_id: str('Card ID') }, ['card_id']),
     },
     {
@@ -161,6 +194,16 @@ function toolsFor(lang, guarded, waitCommand = false) {
         asker: str('Asker'),
         status: str('Status', { enum: ['open', 'hold', 'returned', 'answered', 'closed'] }),
       }),
+    },
+    {
+      name: 'search_cards',
+      description: 'Search past cards the user approved or rejected, before making a new one. A past answer is only a hint about the user\'s preference, not approval of the current action: create a new card for anything irreversible, when ask_again is true, or when the premises differ.',
+      inputSchema: object({
+        query: str('What you are about to ask (up to 200 characters)'),
+        project: str('Project (omit to search all)'),
+        tag: str('Topic'),
+        limit: { type: 'integer', minimum: 1, maximum: 10, description: 'Default 5' },
+      }, ['query']),
     },
     {
       name: 'update_card',
@@ -180,13 +223,57 @@ function toolsFor(lang, guarded, waitCommand = false) {
   ];
 }
 
+const MAX_CREATE_CARDS = MAX_WAIT_CARDS;
+
+// 知らない項目や、その種類では表示しない項目を黙って捨てると、人が中身を見ないまま承認できてしまう
+const SCHEMAS = Object.fromEntries(toolsFor('en').map((tool) => [tool.name, tool.inputSchema]));
+const CARD_SCHEMA = SCHEMAS.update_card.properties.patch;
+const VALUE_PREDICTION = ['choice', 'compare', 'rank', 'number', 'datetime'];
+const KIND_FIELDS = {
+  command: ['command'], cwd: ['command'], diff: ['diff'], number: ['number'], datetime: ['datetime'],
+  options: ['choice', 'compare', 'rank'], predicted: VALUE_PREDICTION, multi: ['choice', 'compare'],
+  blind: ['compare'], criteria: ['compare'], references: ['compare'], focus_box: ['compare'],
+};
+const COMPARE_OPTION_FIELDS = ['detail', 'badge', 'upload_id', 'attachment_id', 'meta', 'metrics'];
+const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+// 既定値を埋めて送る呼び出しは通す
+const given = (value) => value !== undefined && value !== null && value !== '' && value !== false
+  && !(typeof value === 'object' && !Object.keys(value).length);
+
+// additionalProperties: false の入れ子を、スキーマに沿って調べる
+function checkUnknown(schema, value, prefix = '') {
+  if (schema.type === 'array' && Array.isArray(value)) {
+    value.forEach((item) => checkUnknown(schema.items, item, prefix));
+  }
+  if (schema.type !== 'object' || schema.additionalProperties !== false || !isObject(value)) return;
+  for (const [name, item] of Object.entries(value)) {
+    if (!given(item)) continue;
+    // attachment_id は、保存された形の options をそのまま送り返す場合のもの
+    if (Object.hasOwn(schema.properties, name)) checkUnknown(schema.properties[name], item, `${prefix}${name}.`);
+    else if (name !== 'attachment_id') fail('error.unknownField', { name: `${prefix}${name}` });
+  }
+}
+
+function checkKind(input, kind) {
+  for (const [name, value] of Object.entries(input)) {
+    if (given(value) && Object.hasOwn(KIND_FIELDS, name) && !KIND_FIELDS[name].includes(kind)) {
+      fail('error.fieldKind', { name, kind: KIND_FIELDS[name].join(' / ') });
+    }
+  }
+  if (kind === 'compare' || !Array.isArray(input.options)) return;
+  for (const option of input.options) {
+    const name = COMPARE_OPTION_FIELDS.find((key) => isObject(option) && given(option[key]));
+    if (name) fail('error.fieldKind', { name: `options.${name}`, kind: 'compare' });
+  }
+}
+
 const summary = (c) => ({
   card_id: c.id, project: c.project, asker: c.asker, title: c.title, status: c.status, rev: c.rev,
-  urgency: c.urgency, verdict: c.verdict && { approved: c.verdict.approved, decision: c.verdict.decision, has_conditions: c.verdict.has_conditions },
+  urgency: c.urgency, verdict: c.verdict && { approved: c.verdict.approved, decision: c.verdict.decision, has_conditions: c.verdict.has_conditions, modified: c.verdict.modified, changing: c.verdict.changing },
 });
 
 // changes があれば（認証が有効なら）、安全に関わる設定の変更は承認待ちにする
-export function createToolHandler({ store, notifier, changes, webUrl, serverInfo, needsDevice = () => false, sharedToSlack = () => false, waitCommand = null }) {
+export function createToolHandler({ store, notifier, changes, webUrl, serverInfo, dataId, needsDevice = () => false, sharedToSlack = () => false, waitCommand = null }) {
   const cardUrl = (id) => (webUrl ? `${webUrl}/#card=${id}` : undefined);
   const t = (key, params) => translator(store.language())(key, params);
   // カードを書く言語、その言語の固定ルールと文字数の上限
@@ -210,6 +297,17 @@ export function createToolHandler({ store, notifier, changes, webUrl, serverInfo
   };
   // 端末がまだないと、ユーザーは回答できない。登録は受け付けて、AI から案内してもらう（コードは渡さない）
   const setup = () => (needsDevice() ? { setup_notice: t('notice.noDevice') } : {});
+  // 作ったカードを通知して、戻り値の形にする
+  const announce = (cards) => cards.map((card) => {
+    notifier.schedule(card);
+    return { card_id: card.id, rev: card.rev, status: card.status, url: cardUrl(card.id) };
+  });
+  // 作成の戻り値に付けるもの。まとめて作るカードは、同じプロジェクト
+  const afterCreate = (cards) => ({
+    notice: store.getProject(cards[0].project).paused ? t('notice.pausedProject') : undefined,
+    ...(waitCommand ? { wait_command: waitCommand(cards.map((card) => card.id)) } : {}),
+    ...setup(),
+  });
   const handlers = {
     get_project: ({ project }) => (project
       ? {
@@ -224,7 +322,7 @@ export function createToolHandler({ store, notifier, changes, webUrl, serverInfo
       if (args.digest_minutes !== undefined || args.digest_offset !== undefined) notifier.reschedule(project.slug);
       return { project, ...waiting(requests), ...setup() };
     },
-    get_settings: () => ({ settings: store.getSettings(), server: serverInfo, projects: store.listProjects() }),
+    get_settings: () => ({ settings: store.getSettings(), server: { ...serverInfo, data_id: dataId }, projects: store.listProjects() }),
     update_settings: (args) => {
       const { settings, requests } = changes ? changes.updateSettings(args) : { settings: store.updateSettings(args), requests: [] };
       notifier.reschedule();
@@ -237,20 +335,41 @@ export function createToolHandler({ store, notifier, changes, webUrl, serverInfo
       return { ...upload, upload_url: url, curl: `curl -fsS -T <FILE> '${url}'`, expires_in_seconds: 600 };
     },
     create_card: (args) => {
+      checkUnknown(SCHEMAS.create_card, args);
+      checkKind(args, args.kind || 'yesno');
       const card = store.createCard(args);
-      notifier.schedule(card);
-      const notice = store.getProject(card.project).paused
-        ? t('notice.pausedProject')
-        : undefined;
-      return {
-        card_id: card.id, rev: card.rev, status: card.status, url: cardUrl(card.id), notice,
-        ...(waitCommand ? { wait_command: waitCommand(card.id) } : {}),
-        ...setup(),
-      };
+      return { ...announce([card])[0], ...afterCreate([card]) };
+    },
+    create_cards: (args) => {
+      checkUnknown(SCHEMAS.create_cards, args);
+      const { project, guidelines_rev, asker, tag, cards } = args;
+      if (!Array.isArray(cards) || !cards.length || cards.length > MAX_CREATE_CARDS || !cards.every(isObject)) {
+        fail('error.cards', { max: MAX_CREATE_CARDS });
+      }
+      cards.forEach((card, i) => {
+        try {
+          checkUnknown(SCHEMAS.create_card, card);
+          checkKind(card, card.kind || 'yesno');
+          // カードごとの project と guidelines_rev は使わないので、違う指定は拒否する
+          const outside = Object.entries({ project, guidelines_rev })
+            .find(([name, value]) => given(card[name]) && card[name] !== value);
+          if (outside) fail('error.cardOutside', { name: outside[0] });
+        } catch (error) {
+          error.cardAt = i + 1;
+          throw error;
+        }
+      });
+      const created = store.createCards(cards.map((card) => (
+        { ...card, asker: card.asker ?? asker, tag: card.tag ?? tag, project, guidelines_rev })));
+      return { cards: announce(created), ...afterCreate(created) };
     },
     get_card: ({ card_id }) => (changes && String(card_id).startsWith('r_') ? changes.get(card_id) : store.getCard(card_id)),
     list_cards: (args) => ({ cards: store.listCards(args).map(summary) }),
+    search_cards: (args) => searchCards(store, args),
     update_card: (args) => {
+      checkUnknown(SCHEMAS.update_card, args);
+      const { patch, close_reason: closing } = args;
+      if (closing === undefined && isObject(patch)) checkKind(patch, patch.kind || store.getCard(args.card_id).kind);
       const card = store.updateCard(args);
       if (card.status === 'open') notifier.schedule(card);
       return { card_id: card.id, rev: card.rev, status: card.status };
@@ -317,6 +436,37 @@ async function receiveUpload(req, store, token) {
   return { upload_id: upload.id, size };
 }
 
+const WAIT_HOLD_SECONDS = 25;
+const MAX_WAIT_HOLD_SECONDS = 55; // プロキシの時間切れより短くする
+const MAX_CONCURRENT_WAITS = 50; // 保留中の応答は、毎秒データを調べるので、全体で制限する
+
+// GET /wait：回答が付くまで応答を保留する。読むだけで、回答は作れない
+async function serveWait(req, res, store, params) {
+  const hold = params.has('hold') ? Number(params.get('hold') || NaN) : WAIT_HOLD_SECONDS;
+  if (!Number.isInteger(hold) || hold < 0 || hold > MAX_WAIT_HOLD_SECONDS) {
+    fail('error.integer', { name: 'hold', min: 0, max: MAX_WAIT_HOLD_SECONDS });
+  }
+  const query = waitQuery({
+    cardIds: params.getAll('card'),
+    mode: params.get('mode') ?? undefined,
+    project: params.get('project') ?? undefined,
+    since: params.get('since') ?? undefined,
+  });
+  // 指定がなければ、この要求を受けた後の回答を待つ
+  if (query.project !== undefined) query.since ??= store.now();
+  const check = createCheck(store, query);
+  const abort = new AbortController();
+  res.on('close', () => abort.abort());
+  const result = await waitFor({
+    // 接続が切れた後は、閉じたかもしれない store に触れない
+    check: () => (req.socket.destroyed ? { done: true } : check()),
+    timeoutMs: hold * 1000,
+    intervalMs: 1000,
+    signal: abort.signal,
+  });
+  if (!req.socket.destroyed) sendJson(res, 200, result);
+}
+
 const sendJson = (res, status, body) => {
   res.writeHead(status, { 'content-type': 'application/json; charset=utf-8' });
   res.end(JSON.stringify(body));
@@ -332,16 +482,16 @@ export function baseUrlFrom(headers, publicUrl) {
   return `${local ? 'http' : 'https'}://${host}`;
 }
 
-export function createMcpHttpServer({ store, notifier, changes, serverInfo, apiKeyFile, webUrl, publicMcpUrl, needsDevice, sharedToSlack, waitCommand, version, log = console.error }) {
+export function createMcpHttpServer({ store, notifier, changes, serverInfo, apiKeyFile, webUrl, publicMcpUrl, needsDevice, sharedToSlack, waitCommand, version, dataId, log = console.error }) {
   const verify = createKeyVerifier(apiKeyFile);
-  const handle = createToolHandler({ store, notifier, changes, webUrl, serverInfo, needsDevice, sharedToSlack, waitCommand });
+  const handle = createToolHandler({ store, notifier, changes, webUrl, serverInfo, dataId, needsDevice, sharedToSlack, waitCommand });
 
   function createServer() {
     const server = new Server(
       { name: 'swipe-decision-cards', version },
       {
         capabilities: { tools: {} },
-        instructions: `When you need a decision from the user, make a decision card instead of waiting in chat. Read the guidelines with get_project first. Keep working on other things while you wait. Choose kind by decision shape: "yesno" (default) to approve/reject one proposal, "choice" for 2-6 short options, or "compare" (one question per card; give related cards the same tag to group them) when the user needs to compare images, text diffs, or multiple detailed proposals side by side.\n${englishRules(store.language())}`,
+        instructions: `When you need a decision from the user, make a decision card instead of waiting in chat. Read the guidelines with get_project first. Keep working on other things while you wait. Before asking, you can look up similar past answers with search_cards (they are not approval of the current action). Choose kind by decision shape: "yesno" (default) to approve/reject one proposal, "choice" for 2-6 short options, or "compare" (one question per card; give related cards the same tag to group them) when the user needs to compare images, text diffs, or multiple detailed proposals side by side.\n${englishRules(store.language())}`,
       },
     );
     server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: toolsFor(store.language(), Boolean(changes), Boolean(waitCommand)) }));
@@ -353,9 +503,11 @@ export function createMcpHttpServer({ store, notifier, changes, serverInfo, apiK
         return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
       } catch (error) {
         if (!(error instanceof UserError)) log(`[swipe-decision-cards] ${request.params.name}: ${error.stack}`);
+        const t = translator(store.language());
+        const message = t(...(error instanceof UserError ? [error.key, error.params] : ['error.internal']));
         return {
           isError: true,
-          content: [{ type: 'text', text: translator(store.language())(...(error instanceof UserError ? [error.key, error.params] : ['error.internal'])) }],
+          content: [{ type: 'text', text: error.cardAt ? t('error.cardAt', { n: error.cardAt, message }) : message }],
         };
       }
     });
@@ -374,16 +526,29 @@ export function createMcpHttpServer({ store, notifier, changes, serverInfo, apiK
   }, 60_000);
   sweeper.unref();
 
+  let waiting = 0;
+
   async function onRequest(req, res) {
-    const { pathname } = new URL(req.url || '/', 'http://localhost');
+    const { pathname, searchParams } = new URL(req.url || '/', 'http://localhost');
     if (req.method === 'GET' && pathname === '/healthz') {
       res.writeHead(200, { 'content-type': 'text/plain' });
       return res.end('ok');
     }
     const upload = pathname.match(/^\/uploads\/([a-f0-9]{48})$/);
     if (upload && req.method === 'PUT') return sendJson(res, 201, await receiveUpload(req, store, upload[1]));
-    if (pathname !== '/mcp') return sendJson(res, 404, { error: 'Not Found' });
+    if (pathname !== '/mcp' && pathname !== '/wait') return sendJson(res, 404, { error: 'Not Found' });
     if (!verify(req.headers.authorization)) return sendJson(res, 401, { error: 'Unauthorized' });
+    if (pathname === '/wait') {
+      if (req.method !== 'GET') return sendJson(res, 405, { error: 'Method Not Allowed' });
+      res.setHeader('cache-control', 'no-store');
+      if (waiting >= MAX_CONCURRENT_WAITS) return sendJson(res, 429, { error: 'Too Many Requests' });
+      waiting += 1;
+      try {
+        return await serveWait(req, res, store, searchParams);
+      } finally {
+        waiting -= 1;
+      }
+    }
 
     const sid = req.headers['mcp-session-id'];
     if (sid) {

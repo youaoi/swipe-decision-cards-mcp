@@ -106,6 +106,15 @@ Slack has no passkey check. So by default a high-risk card can only be rejected 
 
 With `--allow-high-risk-slack` (`CARDS_ALLOW_HIGH_RISK_SLACK=1`), administrators and high-risk approvers can approve it from Slack after a confirmation dialog. With `--auth strict` the option is ignored: high-risk cards are always approved with a passkey in the web UI.
 
+### Cards that cannot be approved from Slack
+
+Whatever the options and roles, these are approved in the details sheet of the web UI.
+
+- `diff` cards
+- `command` cards with a highlighted operation (such as deleting or overwriting), high-risk `command` cards, and commands too long to be shown in full in Slack
+
+A `rank` card can only be approved in the predicted order from Slack. Reorder it in the web UI.
+
 ## 6. Staying safe
 
 - **The web UI is the administrator's screen.** Anyone with a registered device there can answer every card and change settings. Do not register team members' devices, not even to let them read.

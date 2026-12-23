@@ -2,6 +2,40 @@
 
 ## Unreleased
 
+- While an answer is being changed (during the undo time), `verdict.changing` is true and `wait` keeps waiting, so the agent does not act on the earlier approval.
+- New command `backup [--out <dir>]` copies the cards, attachments and settings into a folder with a manifest and SHA-256 checksums while the server keeps running. `restore <dir> [--yes]` verifies the backup, refuses while the data is in use, moves the current data aside instead of deleting it, clears logins (`--keep-sessions` keeps them) and unsent notifications (including Slack posts). It only restores into a new, empty or data directory, needs `--force-damaged` when the current database cannot be checked, and leaves a marker so that the server does not start after an interrupted restore. Without `--yes` it only shows what would be restored (exit 2). Backups contain push keys and registered devices; the API key file and the Slack config are not included.
+- New command `doctor` checks the settings, the API key file, the databases, the listeners and the running version without changing anything, and prints `[OK|WARN|NG]` with how to fix it (exit 2 on `NG`). No secret is printed. `--send-test` sends a test notification and `--check-latest` asks npm for the latest version.
+- New command `upgrade --restart-cmd <cmd> [--update-cmd <cmd>]` takes a backup, runs the update and restart commands, then waits until the server answers with the new version (exit 1 nothing changed, 2 update failed, 3 restart or check failed). It refuses when the running server does not use the given data directory. Nothing is rolled back automatically.
+- `wait` can wait for several cards (`--card` repeated, up to 20, `--mode all|any`) or for the next answer in a project (`--project`, `--since <cursor>`). With one card, the output and exit codes are unchanged.
+- `wait --url` (`CARDS_URL`) waits over HTTP with an API key, through the new `GET /wait` on the MCP port, so agents on another computer or in a container can wait.
+- `wait` opens the data read-only and no longer migrates it. With data in an older format it asks to start the server once.
+- New MCP tool `create_cards` and command `create [--file] [--wait]`: create 1 to 20 cards at once (all or none), and optionally wait for the answers.
+- New startup option `--wait-command-format path|npx|name` (`CARDS_WAIT_COMMAND_FORMAT`), so `wait_command` does not have to contain local paths.
+- New startup option `--undo-seconds 0-60` (`CARDS_UNDO_SECONDS`, default 5). Shorter values leave less time to notice a wrong answer; with 0 it cannot be undone (the web screen still offers to add a reason to a rejection).
+- At startup, cards missing from the card index (left by an interrupted creation) are added back to it.
+- Commands no longer cut off large output written to a pipe.
+- New card kinds. `command` approves one shell command, stored and shown verbatim, with destructive operations and invisible characters highlighted. `number`, `datetime` and `rank` show your prediction, which can be approved by swiping or changed in the details sheet; the verdict then has `modified` (and `value` or `selected`), and `list_cards` shows `modified` too. `diff` shows a unified diff with line comments, returned in `verdict.comments`.
+- The server enforces the approval conditions: a `diff` card, or a `command` with a highlighted operation, can be approved only from the details sheet of the web screen, never by swiping, from a notification or from Slack. A command too long to show in Slack cannot be approved there.
+- A screen that was open before the update cannot approve `command`, `diff`, `number`, `datetime` or `rank` cards; it is asked to reload. Under `--auth strict`, approving a `diff` or a highlighted `command` also needs the passkey.
+- A card face that changed is shown from its first page again, and can be approved from the face only after its body was fully shown for that revision.
+- A `comments` column is added to the responses of each project database at startup.
+- **Before going back to 0.12.0 or earlier, close every open card of the new kinds** (`command`, `number`, `datetime`, `rank`, `diff`). Older versions do not know them: they show them like `yesno` cards without the command or the diff, and allow approving them.
+- New MCP tool `search_cards`: find past cards that were approved or rejected. Past answers are a hint, not approval of the current action.
+- New command `ask`: create a card from a shell script and get the answer as the exit code (0 approved, 3 rejected, 4 approved with conditions, 5 on hold or returned, 6 closed or changed, 2 time limit, 1 error).
+- New command `gate -- <command>`: run a command only after it is approved without conditions on a high-risk `command` card. It is a guard against accidents, not a sandbox.
+- A high-risk `command` card can only be approved on the details sheet, even where swiping or Slack approval of high-risk cards is allowed.
+- `doctor` also checks the answer webhook settings and send errors.
+- Answer webhook, off by default: `--answer-webhook-url` with `CARDS_ANSWER_WEBHOOK_SECRET`. Events are signed in the Standard Webhooks format and hold IDs and the status only.
+- `create_card`, `create_cards` and `update_card` now reject unknown fields, and `command`, `cwd`, `diff`, `number` or `datetime` on a card of another kind, instead of dropping them.
+- Changing an answer from Slack starts from the approved value, not from the prediction.
+- A damaged project database no longer stops the server from starting.
+- A high-risk or highlighted `command` card can be approved on the web screen only after the sheet was scrolled to its end.
+- Lists and Slack keep working for the other projects when one project database cannot be read.
+- Long words no longer push the undo button or the answer history off the screen.
+- Only one `restore` can run on a data directory at a time, and `upgrade` compares the data file itself (not the project names) with the one the running server uses.
+- `datetime` values are kept to whole seconds, so two approved values never look the same while being different.
+- The free text field of the answer sheet grows with the text, and while it has focus the decision buttons and reason choices are folded away to make room. Line comment fields of diffs grow too.
+
 ## 0.12.0
 
 - Cards can be posted to Slack and answered there (including comparison cards with `kind: "compare"`, blind mode hiding, and thread details). Each project has its own channel and approvers, with three roles: administrators, high-risk approvers and approvers. The server connects with Socket Mode, so nothing is exposed to the internet, and no dependency was added. High-risk cards can be approved from Slack only with `--allow-high-risk-slack`. See [docs/slack.md](docs/slack.md).

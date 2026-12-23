@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { UserError, fail } from './errors.mjs';
 import { slackText } from './notify.mjs';
-import { clip, compareChunks, messageFor, modalFor, parseValue, supplementChunks } from './slack-view.mjs';
+import { clip, compareChunks, messageFor, modalFor, parseValue, shownValues, supplementChunks } from './slack-view.mjs';
 import { translator } from './web/i18n.js';
 
 const ID = {
@@ -204,8 +204,13 @@ export function createSlack({
   function sweep() {
     for (const { slug, paused } of store.listProjects()) {
       if (paused || !projects.has(slug)) continue;
-      for (const id of store.unclosedCardIds(slug)) {
-        if (!store.slackPost(id) && store.getCard(id, 'human').status === 'open') store.slackTouch(id);
+      // 1つのプロジェクトが読めなくても、残りは処理する
+      try {
+        for (const id of store.unclosedCardIds(slug)) {
+          if (!store.slackPost(id) && store.getCard(id, 'human').status === 'open') store.slackTouch(id);
+        }
+      } catch (error) {
+        report(`job failed (${slug})`, error);
       }
     }
   }
@@ -379,6 +384,20 @@ export function createSlack({
     });
   }
 
+  // 入力画面の値を、回答の selected の形にする
+  function selectedFrom(card, picks) {
+    if (card.kind === 'number') return [picks.value ?? ''];
+    if (card.kind === 'datetime') {
+      if (!Number.isInteger(picks.selected_date_time)) return [];
+      const picked = picks.selected_date_time * 1000;
+      // 分の単位が変わっていなければ、見せていた値（秒を含む）のままとする
+      const [shown] = shownValues(card);
+      const same = Math.floor(picked / 60_000) === Math.floor(Date.parse(shown) / 60_000);
+      return [same ? shown : new Date(picked).toISOString()];
+    }
+    return (picks.selected_options ?? [picks.selected_option].filter(Boolean)).map((o) => o.value);
+  }
+
   // 戻り値は、ack に載せる応答。エラーは入力画面の中に出す
   async function submitted(payload) {
     const received = now();
@@ -390,6 +409,9 @@ export function createSlack({
       const decision = values.decision?.decision?.selected_option?.value;
       if (!['approve', 'reject', 'other'].includes(decision)) fail('slack.pickDecision');
       const actor = await authorize(payload, found, decision === 'approve' && card.risk === 'high');
+      // 承認の入力欄が出る前に送ると、見せていない値で承認してしまう。入力欄のない rank は、本文に出した順を使う
+      if (decision === 'approve' && !values.selected && card.kind !== 'rank' && card.verdict?.approved
+        && card.verdict.selected?.length) fail('notice.choose');
       // 期限を過ぎると画面は失敗と表示するので、保存もしない
       if (now() - received > SUBMIT_DEADLINE) fail('slack.checkFailed', {}, 502);
       const picks = values.selected?.value;
@@ -399,7 +421,8 @@ export function createSlack({
         method: 'sheet',
         reasons: (values[`reasons_${decision}`]?.value?.selected_options ?? []).map((o) => o.value),
         note: values.note?.value?.value ?? '',
-        selected: picks ? (picks.selected_options ?? [picks.selected_option].filter(Boolean)).map((o) => o.value) : undefined,
+        selected: picks ? selectedFrom(card, picks)
+          : card.kind === 'rank' && card.verdict?.approved ? card.verdict.selected : undefined,
       }, 'slack', { actor, expected: meta.response });
       return undefined;
     } catch (error) {

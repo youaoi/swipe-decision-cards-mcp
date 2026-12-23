@@ -8,9 +8,11 @@ import { createChanges } from './changes.mjs';
 import { createMcpHttpServer, readKeys } from './mcp.mjs';
 import { createNotifier } from './notify.mjs';
 import { createPush } from './push.mjs';
+import { interruptedRestore } from './restore-marker.mjs';
 import { createSlack, readSlackConfig } from './slack.mjs';
 import { createStore } from './store.mjs';
-import { waitCommandFor } from './wait.mjs';
+import { checkWebhook, createAnswerWebhook } from './webhook.mjs';
+import { WAIT_COMMAND_FORMATS, waitCommandFor } from './wait.mjs';
 import { matchLanguage } from './web/i18n.js';
 import { createWebHttpServer } from './web.mjs';
 
@@ -53,7 +55,7 @@ export function startLanguage(option, env = process.env) {
 }
 
 // 不正な URL は送信時のエラー文に全文が載るので、起動時に断る。トピックは秘密なので値は出さない
-function checkNtfyUrl(value) {
+export function checkNtfyUrl(value) {
   if (!value) return;
   const url = URL.parse(value);
   if (!url || !['http:', 'https:'].includes(url.protocol) || url.username || url.password) {
@@ -62,7 +64,7 @@ function checkNtfyUrl(value) {
 }
 
 // パスキーは、https のホスト名か localhost でしか使えない
-function checkAuth(mode, webUrl) {
+export function checkAuth(mode, webUrl) {
   if (!AUTH_MODES.includes(mode)) throw new Error(`Unsupported auth mode: ${mode} (use ${AUTH_MODES.join(', ')})`);
   if (mode === 'off' || !webUrl) return;
   const url = URL.parse(webUrl);
@@ -86,13 +88,26 @@ export async function startApp(options) {
   if (!config.apiKeyFile || !hasKey(config.apiKeyFile)) {
     throw new Error(`Not starting: the API key file is missing or empty: ${config.apiKeyFile ?? '(not set)'}`);
   }
+  const restore = interruptedRestore(config.dataDir);
+  if (restore) {
+    throw new Error(`Not starting: a restore was interrupted. The previous data is in ${restore.before}. Put it back by hand (README "restore"), then delete ${restore.marker}`);
+  }
   checkNtfyUrl(config.ntfyUrl);
   const webUrl = config.webUrl?.replace(/\/+$/, '');
   checkAuth(config.auth, webUrl);
+  if (!Number.isInteger(config.undoSeconds) || config.undoSeconds < 0 || config.undoSeconds > 60) {
+    throw new Error('Not starting: undo seconds must be an integer from 0 to 60');
+  }
+  // 形を指定すれば wait_command も有効にする
+  const waitFormat = config.waitCommandFormat || (config.waitCommand ? 'path' : null);
+  if (waitFormat && !WAIT_COMMAND_FORMATS.includes(waitFormat)) {
+    throw new Error(`Unsupported wait command format: ${waitFormat} (use ${WAIT_COMMAND_FORMATS.join(', ')})`);
+  }
   const strict = config.auth === 'strict';
   // strict では、重要カードは毎回パスキーで承認するので、スワイプ承認は使えない
   const allowHighRiskSwipe = Boolean(config.allowHighRiskSwipe) && !strict;
   const slackConfig = readSlackConfig(config.slack ?? {});
+  const webhookConfig = checkWebhook(config.answerWebhook);
   // Web を誰でも開ける状態では、Slack で承認者を絞っても意味がない
   if (slackConfig && config.auth === 'off') throw new Error('Not starting: Slack needs --auth on or strict');
   // Slack にはパスキーの確認がないので、strict では重要カードを承認できない
@@ -101,26 +116,33 @@ export async function startApp(options) {
   const store = createStore({
     dataDir: config.dataDir, undoSeconds: config.undoSeconds, allowHighRiskSwipe, allowHighRiskSlack, strict, lang,
   });
+  // 作成の途中で止まると、索引がないカードが残ることがある
+  store.repairCardIndex();
   const auth = config.auth === 'off' ? null : createAuth({ store });
   const changes = auth ? createChanges({ store }) : null;
   const push = createPush({ store });
   const notifier = createNotifier({ store, ntfyUrl: config.ntfyUrl, webUrl, push });
+  const webhook = webhookConfig ? createAnswerWebhook({ store, ...webhookConfig }) : null;
   const slack = slackConfig
     ? createSlack({ store, config: slackConfig, webUrl, allowHighRisk: allowHighRiskSlack, ...config.slackIo }) // slackIo はテスト用
     : null;
+  // upgrade が、同じコンピューターの data-dir を取り違えないための目印（パスは出さない。MCP にだけ返す）
+  const { dev, ino } = fs.statSync(path.join(config.dataDir, 'system.sqlite'), { bigint: true });
+  const dataId = `${dev}:${ino}`;
   const serverInfo = {
     notify_configured: Boolean(config.ntfyUrl),
     high_risk_swipe_available: allowHighRiskSwipe,
     default_language: lang,
     auth: config.auth,
     get push_public_key() { return push.publicKey; },
-    ...(config.waitCommand ? { wait_command_available: true } : {}),
+    ...(waitFormat ? { wait_command_available: true } : {}),
+    ...(webhook ? { answer_webhook_configured: true } : {}),
     ...(slack ? { slack_configured: true, high_risk_slack_available: allowHighRiskSlack } : {}),
   };
   const mcp = createMcpHttpServer({
     store, notifier, changes, serverInfo, apiKeyFile: config.apiKeyFile, webUrl,
-    publicMcpUrl: config.publicMcpUrl?.replace(/\/+$/, ''), version,
-    waitCommand: config.waitCommand ? (cardId) => waitCommandFor({ cardId, dataDir: config.dataDir }) : null,
+    publicMcpUrl: config.publicMcpUrl?.replace(/\/+$/, ''), version, dataId,
+    waitCommand: waitFormat ? (cardIds) => waitCommandFor({ cardIds, dataDir: config.dataDir, format: waitFormat, version }) : null,
     needsDevice: () => Boolean(auth) && auth.count() === 0,
     sharedToSlack: (project) => Boolean(slack?.shares(project)),
   });
@@ -134,6 +156,7 @@ export async function startApp(options) {
     web6 = await listenLoopback6(web, webPort);
   } catch (error) {
     for (const server of [mcp, web]) server.close();
+    await webhook?.close();
     store.close();
     throw error;
   }
@@ -146,11 +169,14 @@ export async function startApp(options) {
       console.error(`[swipe-decision-cards] cleanup failed: ${error.message}`);
     }
     void notifier.flush();
+    void webhook?.flush();
     void slack?.tick();
   }, 60_000);
   timer.unref();
   // Slack につながらなくても、サーバーは起動する（接続はやり直し続ける）
   slack?.start();
+  // 前回の起動で送れなかった分
+  void webhook?.flush();
 
   return {
     store,
@@ -160,6 +186,7 @@ export async function startApp(options) {
     async close() {
       clearInterval(timer);
       await slack?.stop();
+      await webhook?.close();
       for (const server of [mcp, web]) server.closeAllConnections();
       for (const server of [mcp, web, web6]) {
         if (server) await new Promise((resolve) => server.close(resolve));

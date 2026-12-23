@@ -202,15 +202,37 @@ While no device is registered, cards and projects from agents are still accepted
 | Swipe right | → | Approve (what the agent expected) |
 | Swipe left | ← | Reject |
 | Swipe up | ↑ | Details, attachments, and an answer with a reason |
-| — | ⌘/Ctrl+Z | Undo (within 5 seconds) |
+| — | ⌘/Ctrl+Z | Undo (within 5 seconds by default) |
 
 As soon as you start swiping, the card is covered by a color with the label of that choice (for example "Ship it" / "Wait"). Every gesture also has a button, which plays the same motion.
 
-- An answer is stored immediately and becomes final after 5 seconds. Agents cannot see it before that.
+- An answer is stored immediately and becomes final after 5 seconds (change it with `--undo-seconds`, from 0 to 60). Agents cannot see it before that. While an answer is being changed, `verdict.changing` is `true`; agents should not act on it and should read the card again.
 - Cards with `risk: high`, cards with `kind: "compare"`, and cards whose text does not fit on the screen, must be approved from the details/comparison sheet.
 - `kind: "compare"` cards put images or text proposals side by side (one question per card) with optional reference baselines, equal-scale `focus_box` crops, a synchronized zoom/Before-After wipe modal, blind mode, criteria tables, and line diffs.
 - Approving with a reason or a note sets `has_conditions: true`.
 - "Other" sends the card back to the agent (`returned`), or holds it (`hold`).
+
+## Card kinds (command, number, datetime, rank, diff)
+
+Besides `yesno`, `choice` and `compare`, these `kind` values exist. Each one requires `yes_label`, `no_label` and `yes_reason`, and swiping left rejects.
+
+| `kind` | What to pass | How to approve | Answer (`verdict`) |
+| --- | --- | --- | --- |
+| `command` | `command` (up to 4,000 characters), `cwd` (optional) | Swipe if there is no destructive-operation mark; if there is one, open the details | Run the `command` from `get_card` exactly as it is |
+| `number` | `number: {min, max, step?, unit?}`, `predicted: ["5000"]` | Swipe to approve the predicted value. Open the details to change it | `value`, `unit`, `modified` |
+| `datetime` | `predicted: ["2026-12-24T09:00:00+09:00"]` (the time zone offset is required), `datetime: {min?, max?}` | Same as above. Past and out-of-range values cannot be approved | `value` (UTC, ISO 8601), `modified` |
+| `rank` | `options` (2 to 6 items), `predicted` (all items in the predicted order) | Same as above. Reorder with the up and down buttons | `selected`, `selected_labels`, `modified` |
+| `diff` | `diff` (`git diff` output; up to 50,000 characters and 30 files) | Open the details to approve. Tap a line to comment (up to 20 comments) | `comments: [{file, line, side, code, text}]` |
+
+- If `approved` is true but `modified` is true, follow `value` or `selected`, not the prediction.
+- `command` is stored verbatim. Marks are shown for deleting or overwriting, destructive Git or database operations, `sudo`, `curl … | sh`, and invisible characters (shown like `⟨U+202E⟩`). **Marks are a guide. A card without a mark is not necessarily safe.** `risk` is not changed automatically.
+- A `diff`, and a `command` with a mark, cannot be approved by swiping, from notification buttons or from Slack; the server refuses. Under `--auth strict`, approving these two also requires a passkey.
+- A high-risk `command` is approved only in the details sheet, even without a mark. This is the case even with `--allow-high-risk-swipe` or `--allow-high-risk-slack`.
+- Marks also cover fetching and running code, rewriting Git history, overwrites and deletions, `eval`, `base64 -d`, and hard-to-read forms such as quotes or `\` inside a word. CR (the difference in line endings) is also shown as an invisible character.
+- A `diff` also shows deletions, renames, permission changes and binary files (their contents cannot be shown) in the collapsed file headings, and shows the number of files not yet opened above the approve button.
+- A screen that was open before the update cannot approve `command`, `diff`, `number`, `datetime` or `rank` cards. Reload the page.
+- Notification buttons are for `yesno` cards only. In Slack, `number` and `datetime` can be changed on the input screen, and `rank` can only be approved in the predicted order. A `command` longer than 3,000 characters cannot be approved from Slack.
+- **Before going back to 0.12.0 or earlier, close every open card of the new kinds.** Older versions show them like `yesno` cards without the command or the diff, and allow approving them.
 
 ## Project settings
 
@@ -223,7 +245,7 @@ Swipe approval of high-risk cards cannot be changed without the `--allow-high-ri
 
 ## MCP tools
 
-All card kinds (`yesno`, `choice`, `compare`) share the **single `/mcp` endpoint** and the same `create_card` / `create_upload` tools.
+All card kinds share the **single `/mcp` endpoint** and the same `create_card` / `create_upload` tools.
 
 | Tool | What it does |
 | --- | --- |
@@ -231,12 +253,147 @@ All card kinds (`yesno`, `choice`, `compare`) share the **single `/mcp` endpoint
 | `update_project` | Create or change a project: name, color, icon, order, pause, notifications, guidelines, reason choices |
 | `get_settings` / `update_settings` | Read all settings / change global settings (language, quiet hours) |
 | `create_upload` | Get a one-time upload URL (10 minutes). Images 20 MB, videos 95 MB, other files 50 MB. Pass `upload_id` in `attachments`, or in `options[].upload_id` / `references[].upload_id` for `kind: "compare"` (up to 12 files) |
-| `create_card` | Create a card (`kind`: `"yesno"`, `"choice"`, or `"compare"`). Refused if `guidelines_rev` is out of date, so agents read the guidelines first |
-| `get_card` / `list_cards` | Read answers (`verdict.selected`, plus `selected_labels` and `selected_meta` for `compare`, and `verdict.by` when answered from Slack). `get_card` also reads the status of a setting change request |
+| `create_card` | Create a card (`kind`: `"yesno"`, `"choice"`, `"compare"`, `"command"`, `"number"`, `"datetime"`, `"rank"`, or `"diff"`). Refused if `guidelines_rev` is out of date, so agents read the guidelines first |
+| `create_cards` | Create 1 to 20 cards at once: all of them or none. `asker` and `tag` are shared values, which can be overridden per card |
+| `get_card` / `list_cards` | Read answers (`verdict.selected` for `choice` / `compare`, `selected_labels` and `selected_meta` for `compare`, `verdict.value` for `number` / `datetime`, `verdict.comments` for `diff`, and `verdict.by` when answered from Slack). `get_card` also reads the status of a setting change request |
+| `search_cards` | Before creating a card, find past cards that were approved or rejected ([Search past decisions](#search-past-decisions)) |
 | `update_card` | Edit a card (its `rev` goes up and earlier answers no longer apply) or close it |
 | `reply_card` | Answer a returned card |
 
 No tool creates an answer. Answers come from the web UI.
+
+## Wait for answers
+
+`wait` waits for answers to cards and prints the result as JSON. When an agent runs it in the background, it can resume when it finishes. `swipe-decision-cards-mcp` in the examples below works the same as `npx -y swipe-decision-cards-mcp`.
+
+```bash
+swipe-decision-cards-mcp wait --card c_a                                  # one card
+swipe-decision-cards-mcp wait --card c_a --card c_b --mode all            # several (up to 20). any = any one of them
+swipe-decision-cards-mcp wait --project my-app                            # the next answer confirmed in that project
+swipe-decision-cards-mcp wait --project my-app --since 1766460000000      # from the cursor of a previous result
+swipe-decision-cards-mcp wait --url https://cards.example --api-key-file ./api.key --card c_a   # wait over HTTP
+```
+
+- Exit codes: `0` no longer waiting (answered, held, returned, or closed), `2` time limit (`--timeout` minutes, default 30), `1` error. **`0` does not mean approved.** Check `verdict` or `get_card` for whether it was approved and for any conditions.
+- With one card, the output is `{done, card_id, rev, status, verdict}`. With two or more, it is `{done, mode, cards, pending}`.
+- `--project` returns the answers, holds and returns confirmed after it started (a close without an answer is not counted; a card closed after an answer is returned). With `--url`, the starting point is when the server is first reached. If that first connection fails, it is not retried and the command fails. Pass the `cursor` of a result as the next `--since` to catch answers given in between. When waiting for cards you created, use `--card`.
+- `--url` (`CARDS_URL`) lets you wait from another computer or from a container. The URL must be `https`, or `http` to this computer only. Pass the key with `--api-key-file` (`CARDS_API_KEY_FILE`). Dropped connections, 429 and 5xx responses are retried within the time limit (except the first connection for `--project`). Without it, the data directory is opened read-only. This does not change the data, but SQLite creates a working file there, so the command needs write permission to the data folder. The priority is `--url`, `--data-dir`, `CARDS_URL`, `CARDS_DATA_DIR`.
+- If right after an update you see that the data is in an old format, start the server once.
+
+`create` creates cards in bulk on the running server. The JSON is the same as the input of `create_cards`. `guidelines_rev` can be omitted: cards are then made with the current version, and this does not check that the guidelines were read.
+
+```bash
+swipe-decision-cards-mcp create --api-key-file ./api.key --file cards.json --wait
+```
+
+```json
+{ "project": "my-app", "asker": "release-bot", "cards": [
+  { "title": "Migrate the DB", "question": "Migrate tonight?", "yes_label": "Migrate", "no_label": "Skip", "yes_reason": "Traffic is low then" }
+] }
+```
+
+If `--file` is omitted, standard input is read. The target is `--url` (default `http://127.0.0.1:8792`). With `--wait`, the creation result goes to standard error and the wait result to standard output, and the exit code is the same as `wait`. Creation is not retried automatically.
+
+`GET /wait` (on the MCP port, Bearer authentication) is the endpoint that `wait --url` uses. Give `card` (one or more) and `mode`, or `project` and `since`. It holds the response for up to `hold` seconds (0 to 55, default 25). It only reads; it cannot create answers. At most 50 requests can be held at the same time in total; beyond that it returns 429.
+
+## Ask from the shell: `ask` and `gate`
+
+Both create a card on the running server and wait for the answer. The target is `--url` (`CARDS_URL`, default `http://127.0.0.1:8792`), and the key is `--api-key-file` (`CARDS_API_KEY_FILE`). Put `ask` or `gate` as the first argument.
+
+### `ask`: receive the answer as an exit code
+
+```bash
+swipe-decision-cards-mcp ask --project my-app --title "Delete logs" \
+  --question "Delete the old logs?" --yes Delete --no Keep --api-key-file ./api.key
+```
+
+Standard output is one line of JSON: `{done, card_id, rev, status, verdict}`. For a choice, use `--option value=label` (two or more) and `--predicted value` (`--multi` for multiple selection), and read `verdict.selected`. Other options are `--yes-reason`, `--supplement`, `--risk high`, `--urgency`, `--tag`, `--asker`, and `--timeout` (minutes, default 30).
+
+| Exit code | Meaning |
+| --- | --- |
+| `0` | Approved without conditions |
+| `1` | Error (including when the project is paused or no device is registered) |
+| `2` | Time limit. The card remains, and you can keep waiting with `wait --card` |
+| `3` | Rejected |
+| `4` | **Approved with conditions**. Check `verdict.reasons` and `note` |
+| `5` | On hold or returned |
+| `6` | Closed, or its content was changed |
+
+### `gate`: run a command once it is approved
+
+```bash
+swipe-decision-cards-mcp gate --project my-app --api-key-file ./api.key -- git push origin "$(git rev-parse HEAD)":refs/heads/main
+```
+
+- The card is always a **high-risk card**. Approve it in the details sheet (with a passkey too under `strict`); notification buttons cannot approve it. Notifications default to `urgent` (change with `--urgency normal`).
+- The card is of kind `command`, and the command is approved in the details sheet, even where swiping or Slack approval is allowed. The command runs without a shell. For pipes and the like, write `-- sh -c '…'`. The whole command is shown on the card. Use an absolute path for an executable found through `PATH`, and it starts the path shown on the card. The arguments are shown quoted and separated on the card, and invisible characters are shown as `⟨U+202E⟩` on the answer screen. A command longer than 4,000 characters, or a working folder name with leading or trailing spaces or longer than 500 characters, is refused without creating a card.
+- Just before starting, the card is read again. The command runs only when the card is **approved without conditions**, its content is the same as what was sent, no reply has been appended, and it is within the time limit (`--timeout` minutes, default 30). It does not run for conditional, held, returned or changing answers, or on a communication error.
+- A card that ends without running is closed. An approval given later runs nothing. Each approval uses a new card.
+
+| Exit code | Meaning |
+| --- | --- |
+| The command's own code | It ran (if it ended by a signal, 128+n) |
+| `124` | Time limit; not run |
+| `125` | Not approved, so not run; or an error of `gate` |
+| `126` / `127` | Cannot be started / command not found |
+
+The command itself can also return 124 to 127. When it did not run, the last line of standard error is `{"gate":"swipe-decision-cards","ran":false,"reason":"…","card_id":"…"}`. Standard output is used only by the command.
+
+**Limits of `gate`**
+
+- It is a guard against accidents, not a sandbox. An AI that can use a shell can run the command without `gate`, and can point `CARDS_URL` at a fake server. To enforce it, give the permission to run the command only to CI or to another OS user.
+- `gate` does not authenticate the server it connects to. While the real server is stopped, another process that uses port 8792 (the `--url` target) receives the API key and is trusted when it says the card was approved. Do not use it on a computer where another OS user runs the server.
+- If the response to the request that creates the card is lost (for example, a dropped connection), `gate` ends without running, but it cannot close that card because it does not know the card ID. An approval given later still runs nothing, so check the answer screen for unneeded cards.
+- The approval covers the command string only. It does not check the contents of a script that is run, environment variables, or what `PATH` leads to.
+- The command is saved on the card, and in projects that use Slack it is also shown in Slack (it cannot be approved there). Do not put secrets in arguments.
+- With git's pre-push hook, the pushed content is passed on standard input and does not appear on the card. If you use it, put the SHA in `--supplement`, or run the push itself through `gate` as in the example above.
+
+## Answer webhook
+
+Once an answer is final (after the undo time has passed), it is sent by POST to the URL given at startup. It is off by default.
+
+```bash
+export CARDS_ANSWER_WEBHOOK_URL=https://automation.example/hooks/cards
+export CARDS_ANSWER_WEBHOOK_SECRET="whsec_$(openssl rand -base64 32)"
+```
+
+- It is enabled only when both are set. With only one, or with an invalid value, the server does not start. The URL must be `https` (`http` is also allowed for this computer), and it cannot contain a user name or password. The secret is `whsec_` followed by 24 to 64 bytes of base64, and it is received only from an environment variable. The destination is set only by the startup settings; it cannot be changed from the AI, the screen or a card.
+- The body contains only IDs and the status. **It does not say whether the answer was approval or rejection.** The receiver should read the latest content with `get_card`.
+
+```json
+{"type":"card.answered","timestamp":"2026-01-01T00:00:00.000Z","data":{"card_id":"c_…","project":"my-app","rev":1,"response_id":12,"status":"answered"}}
+```
+
+- `status` is `answered`, `hold` or `returned`. Cancelled answers, answers replaced by a new answer, and cards whose content was updated or that were closed are not sent.
+- A response other than 2xx is retried after 1, 2, 4 and 8 minutes, and given up after 5 tries. Redirects are not followed, and the request is cut off after 10 seconds. Deliveries delayed by 24 hours or more, for example by a stop, are discarded at startup. Occasionally a delivery can be missed, so for important flows also check with `list_cards` or `wait`.
+
+The format is [Standard Webhooks](https://www.standardwebhooks.com/). The receiver should compare the signature in constant time, accept timestamps within 5 minutes of its clock, and drop duplicates by `webhook-id` (it is the same on retries).
+
+```js
+import crypto from 'node:crypto';
+
+const key = Buffer.from(process.env.CARDS_ANSWER_WEBHOOK_SECRET.slice('whsec_'.length), 'base64');
+const seen = new Set(); // in practice, store this where it survives a restart
+
+// headers: lowercase names; body: the raw string as received
+export function verify(headers, body) {
+  const id = headers['webhook-id'];
+  const timestamp = headers['webhook-timestamp'];
+  if (!(Math.abs(Date.now() / 1000 - Number(timestamp)) <= 300)) return false;
+  const expected = Buffer.from(`v1,${crypto.createHmac('sha256', key).update(`${id}.${timestamp}.${body}`).digest('base64')}`);
+  const actual = Buffer.from(String(headers['webhook-signature'] ?? ''));
+  if (actual.length !== expected.length || !crypto.timingSafeEqual(actual, expected)) return false;
+  if (seen.has(id)) return false;
+  seen.add(id);
+  return true;
+}
+```
+
+## Search past decisions
+
+The MCP tool `search_cards` looks for similar content among cards that were approved or rejected (including those closed after the answer). It takes `query` (up to 200 characters), `project`, `tag`, and `limit` (1 to 10, default 5). Japanese, Chinese and Korean are matched in units of two characters; other text is matched by word. It does not check meaning.
+
+**Past answers are a reference for preferences, not approval of the current action.** For an action that cannot be undone, when the result's `ask_again` is `true` (high-risk card, conditional, or being changed), or when the premise is different, create a new card.
 
 ## Notifications
 
@@ -287,16 +444,115 @@ The cards of the projects you choose can be posted to Slack channels, where only
 | `--ntfy-url` | `CARDS_NTFY_URL` | none (no notifications). ntfy, Slack or Discord ([Notifications](#notifications)). The URL is a secret, so prefer the variable |
 | `--lang` | `CARDS_LANG` | from `LANG`, else `en`. One of `en`, `ja`, `zh-CN`, `ko` |
 | `--auth` | `CARDS_AUTH` | `on`. `on`, `strict` or `off` ([Log in with a passkey](#log-in-with-a-passkey)) |
+| `--undo-seconds` | `CARDS_UNDO_SECONDS` | `5` (0 to 60). Seconds during which an answer can be undone on the answer screen. It cannot be changed from the screen or over MCP. A shorter time means a wrongly swiped answer reaches the agent sooner. `0` means it cannot be undone |
+| `--wait-command-format` | `CARDS_WAIT_COMMAND_FORMAT` | `path`. The form of `wait_command`. Setting it also enables `--wait-command`. `path` is the absolute path on this computer; `npx` is `npx -y swipe-decision-cards-mcp@<version>`; `name` is `swipe-decision-cards-mcp` (the side that runs it needs the same version or newer as the server). `npx` and `name` do not contain the data directory, so if it is not the default, set `CARDS_DATA_DIR` on the agent side, or `CARDS_URL` and `CARDS_API_KEY_FILE` |
+| `--answer-webhook-url` | `CARDS_ANSWER_WEBHOOK_URL` | none (nothing is sent). Also needs `CARDS_ANSWER_WEBHOOK_SECRET` (environment variable only) ([Answer webhook](#answer-webhook)) |
 | `--slack-config` | `CARDS_SLACK_CONFIG` | none. Also needs `CARDS_SLACK_BOT_TOKEN` and `CARDS_SLACK_APP_TOKEN` ([Answering in Slack](#answering-in-slack-teams)) |
 
 ## Risky options
 
 | Option | Environment variable | What you give up |
 | --- | --- | --- |
-| `--allow-high-risk-swipe` | `CARDS_ALLOW_HIGH_RISK_SWIPE=1` | With the project setting `allow_swipe_high_risk`, high-risk cards can be approved with a single swipe |
-| `--allow-high-risk-slack` | `CARDS_ALLOW_HIGH_RISK_SLACK=1` | Administrators and high-risk approvers can approve high-risk cards from Slack, without a passkey |
-| `--wait-command` | `CARDS_WAIT_COMMAND=1` | `create_card` also returns `wait_command`. The agent runs it in the background and is woken when the card is answered (needs the agent to run on the same computer; it opens the data directory, no key) |
+| `--allow-high-risk-swipe` | `CARDS_ALLOW_HIGH_RISK_SWIPE=1` | With the project setting `allow_swipe_high_risk`, high-risk cards can be approved with a single swipe (except `command` cards) |
+| `--allow-high-risk-slack` | `CARDS_ALLOW_HIGH_RISK_SLACK=1` | Administrators and high-risk approvers can approve high-risk cards from Slack, without a passkey (except `command` cards) |
+| `--undo-seconds` (less than 5) | `CARDS_UNDO_SECONDS` | The time to notice a wrong answer and undo it. With `0`, the answer is visible to the agent immediately |
+| `--wait-command` | `CARDS_WAIT_COMMAND=1` | `create_card` and `create_cards` also return `wait_command`. The agent runs it in the background and is woken when the card is answered (the agent needs to run on the same computer. With the default `path` format it only opens the data directory read-only, no key needed) |
 | `--auth off` | `CARDS_AUTH=off` | Anyone who can reach the web port, including an agent on this computer, can read and answer cards and change settings |
+
+---
+
+## Updating and backups
+
+Run the following on the computer that runs the server, **as the user who owns the data** (do not use `sudo`). If you started the server with `--data-dir`, give the same option. The output is in four languages (the language chosen on the screen, or `--lang`).
+
+### Back up and restore
+
+```bash
+npx -y swipe-decision-cards-mcp backup                      # the server can keep running
+npx -y swipe-decision-cards-mcp restore <backup-dir>       # only shows what would be restored (exit code 2)
+npx -y swipe-decision-cards-mcp restore <backup-dir> --yes # restores (stop the server first)
+```
+
+- Backups are made in `<data-dir>-backups/cards-backup-YYYYMMDD-HHMMSS/` (`--out` sets the backup folder). They include cards, attachments, settings and registered devices. It is an uncompressed folder; old backups are not deleted automatically.
+- Backups contain **secrets (push keys, subscriptions and so on)**, so do not show them to anyone. The API key file and the Slack config are not included, so keep them separately.
+- If there is a symbolic link under `data-dir`, or under `files/` or `projects/`, no backup is made. If an attachment is missing, the backup is made and a list is shown. A failed backup is not kept.
+- `restore` verifies the backup (the manifest and sha256, database corruption, whether triggers and views are present, and that the version is not too new), and refuses if the data is in use. Stop the resident server and remove any setting that restarts it automatically before running it.
+- The restore target (`--data-dir`) must be a missing or empty folder, or a folder that has `system.sqlite`. It refuses the backup folder itself and any location that overlaps with it. Without `--yes`, it shows the target without changing anything.
+- If the current database is broken and cannot be opened, the server's stop cannot be confirmed by the tool. Confirm the server is stopped yourself, then add `--yes --force-damaged`.
+- The current data is not deleted. It is moved aside to `<data-dir>/.before-restore-<date-time>/`.
+- Answers given after the backup are lost, and devices removed after the backup come back.
+- All logins are cleared, so log in again with a passkey (`--keep-sessions` keeps them). Old notifications that were not yet sent (including Slack posts and updates) are not sent.
+
+#### Revert by hand
+
+Stop the server first. Replace `<data-dir>` with your data directory and `<date-time>` with the name of the moved-aside folder.
+
+**To go back to the state before the restore** (when `<data-dir>/.restore-in-progress` does not exist): move the current data to another place, then put back everything in the moved-aside folder. Move the auxiliary files such as `system.sqlite-wal` together with the rest, because keeping the current ones would corrupt the database.
+
+```bash
+cd <data-dir>
+mkdir .undo-restore
+for f in system.sqlite system.sqlite-wal system.sqlite-shm system.sqlite-journal projects files incoming; do
+  [ -e "$f" ] && mv "$f" .undo-restore/
+done
+mv .before-restore-<date-time>/* ./
+```
+
+**If the restore stopped midway** (`.restore-in-progress` remains and the server does not start): put back only the names that are in the moved-aside folder. Anything not there is still in `<data-dir>` as it was, so leave it alone.
+
+```bash
+cd <data-dir>
+cat .restore-in-progress          # check the moved-aside folder
+mkdir .undo-restore
+for f in .before-restore-<date-time>/*; do
+  name=${f##*/}
+  [ -e "$name" ] && mv "$name" .undo-restore/
+  mv "$f" "$name"
+done
+rm -rf .restore-in-progress .restore-tmp
+```
+
+After reverting, check with `doctor` before starting the server.
+
+### Check
+
+```bash
+npx -y swipe-decision-cards-mcp doctor --api-key-file api.key
+```
+
+Checks the runtime, settings, API key file, databases, listeners, the running version, the notification destination and registered devices, and prints `[OK|WARN|NG]` with how to fix each one. It changes nothing, and it does not print notification URLs or API keys. The exit code is 0 when everything is OK or there are only warnings, and 2 when there is any `NG`.
+
+The settings are checked from the arguments and environment variables of **the environment where this command runs**. Values written in the resident server's configuration file cannot be read, so give the same values. `--send-test` sends one test notification to the destination, and `--check-latest` also asks npm for the latest version (it contacts the outside only when you pass it).
+
+### Update
+
+```bash
+npm install -g swipe-decision-cards-mcp@latest   # a 0.x version may not be updated by npm update
+```
+
+Instead of updating by hand, `upgrade` runs the backup, update, restart and check in one go. How to restart depends on the environment, so you give the command (`CARDS_UPDATE_CMD` and `CARDS_RESTART_CMD` also work). Replace `<label>` and `<unit>` with your own names.
+
+```bash
+# installed globally (launchd on macOS)
+swipe-decision-cards-mcp upgrade --api-key-file api.key \
+  --update-cmd 'npm install -g swipe-decision-cards-mcp@latest' \
+  --restart-cmd 'launchctl kickstart -k gui/$(id -u)/<label>'
+
+# installed in a folder (systemd on Linux)
+npx swipe-decision-cards-mcp upgrade --api-key-file api.key \
+  --update-cmd 'npm install swipe-decision-cards-mcp@latest' \
+  --restart-cmd 'systemctl --user restart <unit>'
+
+# when the resident server runs npx -y swipe-decision-cards-mcp@latest (only a restart is needed; give the version that should come up)
+npx -y swipe-decision-cards-mcp@latest upgrade --api-key-file api.key --expect-version <version> \
+  --restart-cmd 'systemctl --user restart <unit>'
+```
+
+- It checks that the server running is using the given `--data-dir`, and shows where it is. If not, it does nothing and exits with 1.
+- It takes a backup (the same as `backup`, recording the running version), then runs `--update-cmd` (optional) and `--restart-cmd`, and waits until the server answers with the expected version (`--health-timeout`, default 60 seconds). The expected version is given by `--expect-version`; if omitted, it is the version of this command after the update.
+- Exit codes: 0 success; 1 a precondition or the backup failed (nothing changed); 2 the update command failed (no restart); 3 the restart or the check failed.
+- **It does not roll back automatically.** Exit code 2 does not restart the server, so the data is unchanged and no restore is needed. For 3, restore the backup shown only if the data has a problem (answers given after the backup are lost). Revert the version yourself, according to how you installed it.
+- In the layout that runs under a separate OS user (see the [secure install guide](docs/secure-install.md)), do not use `upgrade`; update by following the steps in the guide.
 
 ---
 
@@ -306,7 +562,7 @@ Both listeners accept connections from this computer only (`127.0.0.1`). The web
 
 | Listener | Serves | Expose it to |
 | --- | --- | --- |
-| MCP (8792) | `/mcp` (Bearer token), `/uploads/<one-time token>`, `/healthz` | The internet is possible (for example through Cloudflare Tunnel). There is no rate limiting |
+| MCP (8792) | `/mcp` and `/wait` (Bearer token), `/uploads/<one-time token>`, `/healthz` | The internet is possible (for example through Cloudflare Tunnel). There is no rate limiting |
 | Web (8793) | The web UI and the answer API | **Only your own devices** |
 
 **The web UI and its API need a passkey login** (unless `--auth off`). An agent on the same computer that calls the API directly cannot answer cards or change settings. Never expose the web port to the internet.
@@ -329,7 +585,7 @@ What it does do:
 
 ## Not yet
 
-Answer buttons inside notifications on iPhone (it only shows the tap), returning results to an agent's session (webhooks), Telegram.
+Answer buttons inside notifications on iPhone (it only shows the tap), Telegram.
 
 ## Development
 

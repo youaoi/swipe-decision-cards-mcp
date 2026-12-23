@@ -1,6 +1,11 @@
 // Slack に出すメッセージと入力画面を、カードから組み立てる。
 // カードの文は AI が書くので、すべて plain_text にする（メンションやリンク記法にならない）。
 import { translator } from './web/i18n.js';
+import { visible } from './web/danger.js';
+import { fileStates, parseDiff } from './web/diff.js';
+import {
+  SLACK_COMMAND_MAX, VALUE_KINDS, commandWarnings, constraintTexts, dateTimeText, numberText, slackApprovable, titleText, valueText,
+} from './web/kinds.js';
 
 // Block Kit の上限
 const LIMIT = { header: 150, section: 3000, button: 75, option: 75, value: 150, supplement: 2800 };
@@ -11,7 +16,8 @@ export const clip = (value, max) => {
   return text.length <= max ? text : `${text.slice(0, max - 1).replace(/[\uD800-\uDBFF]$/, '')}…`;
 };
 
-const plain = (text, max = LIMIT.section) => ({ type: 'plain_text', text: clip(text, max) });
+// emoji: false にして、:name: のような文字列が絵文字に置き換わらないようにする
+const plain = (text, max = LIMIT.section) => ({ type: 'plain_text', text: clip(text, max), emoji: false });
 const section = (text) => ({ type: 'section', text: plain(text) });
 const context = (text) => ({ type: 'context', elements: [plain(text)] });
 const button = (actionId, text, value, extra = {}) => ({
@@ -77,18 +83,70 @@ function optionLabels(card, values) {
   });
 }
 
-function resultText(card, t) {
+// コマンドは整形済みの欄に出す。文字はそのまま扱われ、メンションやリンク記法にならない
+const preformatted = (text) => ({
+  type: 'rich_text',
+  elements: [{ type: 'rich_text_preformatted', elements: [{ type: 'text', text }] }],
+});
+
+// 画面で見せて、そのまま送る値。承認済みなら人が承認した値で、そうでなければ予想
+export const shownValues = (card) => (card.verdict?.approved && card.verdict.selected?.length ? card.verdict.selected : card.predicted);
+const predictedMark = (card, t) => (shownValues(card).join('\n') === card.predicted.join('\n') ? t('predicted') : '');
+
+// 種類ごとの中身（command・number・datetime・rank・diff）
+function kindBlocks(card, lang, t) {
+  if (card.kind === 'command') {
+    const reasons = [...new Set(commandWarnings(card).map((w) => t(`danger.${w.reason}`)))];
+    return [
+      preformatted(clip(visible(card.command), SLACK_COMMAND_MAX)),
+      ...(card.cwd ? [context(t('command.cwd', { cwd: visible(card.cwd) }))] : []),
+      ...(reasons.length ? [context(`⚠️ ${reasons.join(t('listSeparator'))}`)] : []),
+      context(t('command.disclaimer')),
+    ];
+  }
+  if (card.kind === 'diff') {
+    const files = parseDiff(card.diff) ?? [];
+    return [section(files.map((f) => {
+      const name = f.oldPath !== f.path ? `${f.oldPath} → ${f.path}` : f.path;
+      const states = fileStates(f).map((key) => t(`diff.${key}`)).join(' · ');
+      return `• ${visible(name)}  +${f.added} / -${f.removed}${states ? `  [${states}]` : ''}`;
+    }).join('\n'))];
+  }
+  if (card.kind === 'number' || card.kind === 'datetime') {
+    const [shown] = shownValues(card);
+    const value = card.kind === 'number' ? numberText(card, shown) : dateTimeText(shown, lang);
+    const constraints = constraintTexts(card, t, lang);
+    return [
+      section(`${value}${predictedMark(card, t)}`),
+      ...(constraints.length ? [context(constraints.join('\n'))] : []),
+    ];
+  }
+  if (card.kind === 'rank') {
+    return [section(shownValues(card)
+      .map((v, i) => {
+        const found = card.options.find((o) => o.value === v);
+        return `${i + 1}. ${found?.label ?? v}${found?.desc ? ` — ${found.desc}` : ''}`;
+      })
+      .join('\n'))];
+  }
+  return [];
+}
+
+function resultText(card, t, lang) {
   const verdict = card.verdict;
   const { decision, reasons, note, selected, by } = verdict;
   const picked = (card.kind === 'choice' || card.kind === 'compare') && decision === 'approve'
     ? optionLabels(card, selected).join(t('listSeparator'))
-    : { approve: card.yes_label, reject: card.no_label }[decision];
+    : VALUE_KINDS.includes(card.kind) && decision === 'approve'
+      ? valueText(card, selected, lang)
+      : { approve: card.yes_label, reject: card.no_label }[decision];
   const mark = { approve: '✅', reject: '❌', other: '↩️' }[decision];
   const head = card.status === 'answered' ? t(`decision.${decision}`) : t(`status.${card.status}`);
   return [
     `${mark} ${head}${picked ? `: ${picked}` : ''}`,
     reasons.length ? reasons.join(t('listSeparator')) : '',
     note,
+    ...(verdict.comments ?? []).map((c) => `${visible(c.file)}:${c.line} ${c.text}`),
     by ? t('slack.by', { name: by.name }) : t('slack.byWeb'),
   ].filter(Boolean).join('\n');
 }
@@ -97,7 +155,7 @@ export function messageFor(card, project, { lang, webUrl, allowHighRisk }) {
   const t = translator(lang);
   const high = card.risk === 'high';
   const blind = isBlind(card);
-  const title = `${project.emoji} ${project.name}: ${card.title}`;
+  const title = `${project.emoji} ${project.name}: ${titleText(card)}`;
   const blocks = [{ type: 'header', text: plain(title, LIMIT.header) }];
   blocks.push(context([
     high ? `⚠️ ${t('important')}` : '',
@@ -132,6 +190,7 @@ export function messageFor(card, project, { lang, webUrl, allowHighRisk }) {
     const extra = compareChunks(card).length ? `\n${t('slack.moreInThread')}` : '';
     blocks.push(section(`${lines.join('\n')}${extra}`));
   }
+  blocks.push(...kindBlocks(card, lang, t));
   if (card.supplement) {
     blocks.push(section(isLongSupplement(card)
       ? `${clip(card.supplement, LIMIT.supplement)}\n${t('slack.moreInThread')}`
@@ -154,7 +213,8 @@ export function messageFor(card, project, { lang, webUrl, allowHighRisk }) {
         blocks.push(context(t('slack.webOnly')));
       }
     } else {
-      if (!high || allowHighRisk) {
+      const approvable = slackApprovable(card);
+      if (approvable && (!high || allowHighRisk)) {
         const confirm = high ? {
           confirm: {
             title: plain(t('slack.confirmTitle'), 100),
@@ -166,17 +226,18 @@ export function messageFor(card, project, { lang, webUrl, allowHighRisk }) {
         // 先頭の語と色はサーバーが決める（AI がラベルで意味を取り違えさせないように）
         elements.push(button('approve', `${t('decision.approve')}: ${card.yes_label}`, value, { style: 'primary', ...confirm }));
       }
-      if (card.kind === 'yesno') {
+      if (card.kind !== 'choice') {
         elements.push(button('reject', `${t('decision.reject')}: ${card.no_label}`, value, { style: 'danger' }));
       }
       elements.push(button('details', t('slack.details'), value));
-      if (high && !allowHighRisk) blocks.push(context(t('slack.webOnly')));
+      if (!approvable) blocks.push(context(t('slack.webOnlyContent')));
+      else if (high && !allowHighRisk) blocks.push(context(t('slack.webOnly')));
     }
   } else if (card.status === 'closed') {
-    if (card.verdict) blocks.push(section(resultText({ ...card, status: 'answered' }, t)));
+    if (card.verdict) blocks.push(section(resultText({ ...card, status: 'answered' }, t, lang)));
     blocks.push(context(t('sheet.closed', { reason: card.closed_reason })));
   } else {
-    blocks.push(section(resultText(card, t)));
+    blocks.push(section(resultText(card, t, lang)));
     elements.push(button('change', t('slack.change'), value));
   }
   if (card.status !== 'closed' && webUrl?.startsWith('https:')) {
@@ -189,12 +250,15 @@ export function messageFor(card, project, { lang, webUrl, allowHighRisk }) {
 export function modalFor(card, project, { lang, allowHighRisk, decision, meta }) {
   const t = translator(lang);
   const blind = isBlind(card);
+  const approvable = slackApprovable(card);
   const decisions = ['approve', 'reject', 'other']
-    .filter((d) => d !== 'approve' || card.risk !== 'high' || allowHighRisk);
+    .filter((d) => d !== 'approve' || (approvable && (card.risk !== 'high' || allowHighRisk)));
   const decisionOptions = decisions.map((d) => option(d, t(`decision.${d}`)));
   const initialDecision = decisionOptions.find((o) => o.value === decision);
   const blocks = [
-    section(`${project.emoji} ${project.name}: ${card.title}\n\n${card.question}`),
+    section(`${project.emoji} ${project.name}: ${titleText(card)}\n\n${card.question}`),
+    ...kindBlocks(card, lang, t),
+    ...(approvable ? [] : [context(t('slack.webOnlyContent'))]),
     ...(card.supplement ? [context(isLongSupplement(card) ? t('slack.confirmClipped') : card.supplement)] : []),
     ...(blind ? [context(t('compare.blindNote'))] : []),
     ...(card.risk === 'high' ? [context(allowHighRisk ? `⚠️ ${t('slack.confirmText')}` : t('slack.webOnly'))] : []),
@@ -214,12 +278,30 @@ export function modalFor(card, project, { lang, allowHighRisk, decision, meta })
       const desc = [!blind && o.meta ? o.meta : '', o.desc].filter(Boolean).join(' · ');
       return option(o.value, label, desc);
     });
-    const initial = blind ? [] : options.filter((o) => card.predicted.includes(o.value));
+    const initial = blind && !card.verdict?.approved ? [] : options.filter((o) => shownValues(card).includes(o.value));
     blocks.push({
       type: 'input', block_id: 'selected', label: plain(t('slack.choices')),
       element: card.multi
         ? { type: 'checkboxes', action_id: 'value', options, ...(initial.length ? { initial_options: initial } : {}) }
         : { type: 'radio_buttons', action_id: 'value', options, ...(initial[0] ? { initial_option: initial[0] } : {}) },
+    });
+  }
+  if (initialDecision?.value === 'approve' && card.kind === 'number') {
+    const { min, max } = card.number;
+    blocks.push({
+      type: 'input', block_id: 'selected', label: plain(card.number.unit || t('slack.value')),
+      element: {
+        type: 'number_input', action_id: 'value', is_decimal_allowed: true,
+        // 指数表記の値は渡さない（Slack が数として読めないおそれがある）
+        ...Object.fromEntries(Object.entries({ initial_value: shownValues(card)[0], min_value: String(min), max_value: String(max) })
+          .filter(([, value]) => !value.includes('e'))),
+      },
+    });
+  }
+  if (initialDecision?.value === 'approve' && card.kind === 'datetime') {
+    blocks.push({
+      type: 'input', block_id: 'selected', label: plain(t('slack.value')),
+      element: { type: 'datetimepicker', action_id: 'value', initial_date_time: Math.floor(Date.parse(shownValues(card)[0]) / 1000) },
     });
   }
   if (initialDecision && ['approve', 'reject', 'other'].includes(initialDecision.value)) {

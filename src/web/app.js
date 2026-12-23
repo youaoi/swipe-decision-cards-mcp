@@ -2,6 +2,11 @@
 import { LANGUAGES, matchLanguage, translator } from '/i18n.js';
 import { actionChallenge, createPasskey, getPasskey, supported } from '/passkey.js';
 import { attachSwipe, playSwipe, settle } from '/swipe.js';
+import { detectDanger, markParts, visible } from '/danger.js';
+import { fileStates, parseDiff } from '/diff.js';
+import {
+  VALUE_KINDS, commandWarnings, constraintTexts, dateTimeProblem, dateTimeText, needsDetail, numberText, parseNumber, sheetOnly, titleText, valueText,
+} from '/kinds.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -27,10 +32,12 @@ const state = {
   listTab: 'waiting',
   topId: null, // 表示中のカードは、新しいカードが届いても入れ替えない
   focusId: null,
-  page: { id: null, n: 0 },
+  page: { id: null, rev: 0, n: 0 },
   choice: new Map(),
+  comments: new Map(), // 差分カードの行コメントの下書き（カードID:版 ごと）
   pending: new Set(),
-  clipped: new Set(),
+  clipped: new Set(), // 本文が入りきらないカード（カードID:版）
+  read: new Set(), // 本文の全体を表示したカード（カードID:版）
   refreshing: false,
   refreshStarted: 0,
   push: [], // サーバーに登録されている購読（id・端末名・通常カードの受け方）
@@ -176,7 +183,17 @@ const cardById = (id) => state.cards.find((c) => c.id === id);
 // 一時停止中のプロジェクトのカードは、束にも一覧にも出さない
 const activeCards = () => state.cards.filter((c) => !projectOf(c.project)?.paused);
 const askerText = (card) => (card.source ? t('asker', { asker: card.asker, source: card.source }) : card.asker);
-const needsSheet = (card) => card.kind === 'compare' || (card.risk === 'high' && !projectOf(card.project).allow_swipe_high_risk);
+const needsSheet = (card) => card.kind === 'compare' || sheetOnly(card)
+  || (card.risk === 'high' && !projectOf(card.project).allow_swipe_high_risk);
+// 詳細で承認する理由
+const guardKey = (card) => (card.kind === 'diff' ? 'guard.diff' : needsDetail(card) ? 'guard.command' : 'guard');
+const isPick = (card) => card.kind === 'choice' || card.kind === 'compare';
+// 回答に値を含む種類
+const hasSelected = (card) => isPick(card) || VALUE_KINDS.includes(card.kind);
+const pickedText = (card, values) => {
+  if (isPick(card)) return optionLabels(card, values);
+  return VALUE_KINDS.includes(card.kind) ? valueText(card, values, state.lang) : card.yes_label;
+};
 const selectedOf = (card) => state.choice.get(card.id) ?? card.predicted ?? [];
 const optionLabels = (card, values) => values.map((v) => card.options.find((o) => o.value === v)?.label ?? v).join(t('listSeparator'));
 const yesLabel = (card) => (card.kind === 'choice' ? optionLabels(card, selectedOf(card)) || card.yes_label : card.yes_label);
@@ -304,6 +321,10 @@ async function refresh() {
     state.linkedCode = null; // ログイン済みなら使わない
     state.projects = data.projects;
     state.cards = data.cards;
+    // 版が変わったカードのコメントの下書きは、送れないので捨てる
+    for (const key of state.comments.keys()) {
+      if (!data.cards.some((c) => `${c.id}:${c.rev}` === key && c.status !== 'closed')) state.comments.delete(key);
+    }
     state.settings = data.settings;
     state.push = data.push ?? [];
     state.server = data.server;
@@ -628,12 +649,14 @@ function notify(message) {
   noticeTimer = setTimeout(() => dismiss(box), 4000);
 }
 
-const latestUndo = () => state.undo.filter((u) => u.until > Date.now()).at(-1);
+// final は、取り消せる時間が 0 秒の回答。お知らせ（理由の追加）だけを出し、元に戻すことはできない
+const latestAnswered = () => state.undo.filter((u) => u.until > Date.now()).at(-1);
+const latestUndo = () => state.undo.filter((u) => !u.final && u.until > Date.now()).at(-1);
 
 // 秒数の表示だけを書き換える（作り直すと、押している最中のボタンが消える）
 function tickUndo() {
   state.undo = state.undo.filter((u) => u.until > Date.now());
-  const entry = latestUndo();
+  const entry = latestAnswered();
   let box = $('toast').querySelector('.answered');
   const id = entry && `${entry.cardId}:${entry.responseId}`;
   if (box && box.dataset.id !== id) {
@@ -644,12 +667,12 @@ function tickUndo() {
     box = h('div', { class: 'toast answered', 'data-id': id },
       h('span', { class: 'grow' }, t('toast.answered', { label: entry.label })),
       entry.decision === 'reject' && h('button', { onclick: () => openSheet(entry.cardId, 'reject', '', true) }, t('toast.addReason')),
-      h('button', { onclick: () => undo(entry) }, `${t('undo')} `, h('span', { class: 'count' })),
+      !entry.final && h('button', { onclick: () => undo(entry) }, `${t('undo')} `, h('span', { class: 'count' })),
     );
     $('toast').append(box);
   }
-  if (box) box.querySelector('.count').textContent = String(Math.ceil((entry.until - Date.now()) / 1000));
-  document.querySelectorAll('[data-undo]').forEach((button) => { button.disabled = !entry; });
+  if (box && !entry.final) box.querySelector('.count').textContent = String(Math.ceil((entry.until - Date.now()) / 1000));
+  document.querySelectorAll('[data-undo]').forEach((button) => { button.disabled = !latestUndo(); });
 }
 
 // ---- 回答 ----
@@ -659,10 +682,12 @@ async function submit(card, body, label) {
   state.pending.add(card.id);
   render();
   try {
-    const res = await send(`/api/cards/${card.id}/answer`, { rev: card.rev, ...body }, body.decision === 'approve' && card.risk === 'high');
+    const res = await send(`/api/cards/${card.id}/answer`, { rev: card.rev, ...body },
+      body.decision === 'approve' && (card.risk === 'high' || needsDetail(card)));
     if (!res) return false;
     replaceCard(res.card);
-    state.undo.push({ cardId: card.id, responseId: res.response_id, until: Date.now() + res.undo_seconds * 1000, label, decision: body.decision });
+    const final = !res.undo_seconds;
+    state.undo.push({ cardId: card.id, responseId: res.response_id, until: Date.now() + (final ? 5 : res.undo_seconds) * 1000, label, decision: body.decision, rev: card.rev, comments: body.comments, final });
     return true;
   } catch (error) {
     notify(error.message);
@@ -681,6 +706,8 @@ async function undo(entry = latestUndo()) {
   try {
     const res = await api(`/api/cards/${entry.cardId}/undo`, { response_id: entry.responseId });
     replaceCard(res.card);
+    // 取り消した回答の行コメントは、下書きに戻す
+    restoreComments({ id: entry.cardId, rev: entry.rev }, entry.comments);
     state.focusId = entry.cardId;
     state.project = null;
     state.view = 'deck';
@@ -723,17 +750,30 @@ async function act(card, decision, method) {
     openSheet(card.id, 'approve');
     return;
   }
+  // 書きかけの行コメントは、シートから一緒に送る
+  if (decision === 'reject' && card.kind === 'diff' && draftComments(card).length) {
+    openSheet(card.id, 'reject');
+    return;
+  }
   if (decision === 'approve' && needsSheet(card)) {
-    notify(t('notice.needsSheet'));
+    notify(t(needsDetail(card) ? guardKey(card) : 'notice.needsSheet'));
     openSheet(card.id, 'approve');
     return;
   }
-  if (decision === 'approve' && state.clipped.has(card.id)) {
+  // 本文をこの版で最後まで表示していなければ、詳細で確認してもらう
+  if (decision === 'approve' && !state.read.has(commentKey(card))) {
     notify(t('notice.clipped'));
     openSheet(card.id, 'approve');
     return;
   }
-  const body = { decision, method };
+  // 予想の日時を過ぎていたら、選び直してもらう
+  if (decision === 'approve' && card.kind === 'datetime' && dateTimeProblem(card.datetime, card.predicted[0], Date.now())) {
+    notify(t('error.datetimePast'));
+    openSheet(card.id, 'approve');
+    return;
+  }
+  const body = { decision, method, shown: card.kind };
+  if (decision === 'approve' && VALUE_KINDS.includes(card.kind)) body.selected = card.predicted;
   if (card.kind === 'choice') {
     body.selected = selectedOf(card);
     if (!body.selected.length) {
@@ -826,6 +866,252 @@ function optionList(card, selected, onToggle, readonly = false) {
   );
 }
 
+// ---- 種類ごとの表示 ----
+
+// 危険な箇所は印と文字で示す。横に隠れないように折り返す
+function commandView(card) {
+  const reasons = [...new Set(commandWarnings(card).map((w) => t(`danger.${w.reason}`)))];
+  return h('div', { class: 'command' },
+    h('pre', {}, markParts(card.command, detectDanger(card.command)).map((part) => (part.marked ? h('mark', {}, part.text) : part.text))),
+    card.cwd && h('p', { class: 'note' }, t('command.cwd', { cwd: visible(card.cwd) })),
+    reasons.length > 0 && h('p', { class: 'guard' }, icon('alert', 'inline'), reasons.join(t('listSeparator'))),
+    h('p', { class: 'note' }, t('command.disclaimer')));
+}
+
+const diffStat = (file) => h('span', { class: 'diff-stat' },
+  h('span', { class: 'plus' }, `+${file.added}`), ' ', h('span', { class: 'minus' }, `-${file.removed}`));
+
+const fileName = (file) => visible(file.oldPath && file.oldPath !== file.path ? `${file.oldPath} → ${file.path}` : file.path);
+// 開かなくても分かるように、状態は見出しに出す
+const fileStatus = (file) => {
+  const states = fileStates(file).map((key) => t(`diff.${key}`)).join(' · ');
+  return states && h('span', { class: 'diff-state' }, states);
+};
+
+const diffSign = { add: '+ ', del: '- ', eq: '  ', note: '' };
+const diffText = (line) => `${diffSign[line.kind]}${visible(line.text)}\n`;
+
+function diffSummary(card) {
+  const files = parseDiff(card.diff) ?? [];
+  return h('div', { class: 'diff-summary' },
+    h('p', { class: 'note' }, t('diff.files', { count: files.length })),
+    h('ul', {}, files.map((file) => h('li', {}, h('span', { class: 'diff-path' }, fileName(file), fileStatus(file)), diffStat(file)))));
+}
+
+const commentKey = (card) => `${card.id}:${card.rev}`;
+const lineKey = (file, side, line) => `${file}\0${side}\0${line}`;
+// 送った行コメントを下書きに戻す。書きかけがあれば、そちらを残す
+function restoreComments(card, comments) {
+  if (!comments?.length || state.comments.has(commentKey(card))) return;
+  state.comments.set(commentKey(card), new Map(comments.map((c) => [
+    lineKey(c.file, c.side, c.line), { file: c.file, line: c.line, side: c.side, text: c.text },
+  ])));
+}
+
+const draftComments = (card) => [...(state.comments.get(commentKey(card))?.values() ?? [])].filter((c) => c.text.trim());
+
+// 行をタップすると、下に入力欄が出る。下書きは閉じても残す
+function diffView(card, sheet) {
+  const files = parseDiff(card.diff) ?? [];
+  const sent = card.verdict?.comments ?? [];
+  const drafts = () => state.comments.get(commentKey(card));
+  let unfold;
+  const lineView = (file, line) => {
+    if (line.kind === 'note') return h('span', { class: 'diff-line eq' }, diffText(line));
+    const side = line.kind === 'del' ? 'old' : 'new';
+    const number = line[side];
+    const key = lineKey(file.path, side, number);
+    const box = h('div', { class: 'line-comment' });
+    const input = () => {
+      const label = t('diff.commentAt', { file: visible(file.path), line: `${number}${side === 'old' ? t('diff.before') : ''}` });
+      const area = h('textarea', { rows: '2', maxlength: '500', 'aria-label': label, placeholder: t('diff.comment') });
+      area.value = drafts()?.get(key)?.text ?? '';
+      autoGrow(area);
+      // 低い画面でも書いている行が見えるように、判定ボタンと理由を畳む
+      const fold = (on) => area.closest('.dialog')?.querySelector('.panel')?.classList.toggle('commenting', on);
+      area.addEventListener('focus', () => {
+        clearTimeout(unfold);
+        fold(true);
+      });
+      area.addEventListener('blur', () => {
+        unfold = setTimeout(() => fold(false), 250);
+      });
+      area.addEventListener('input', () => {
+        const map = drafts() ?? new Map();
+        if (area.value.trim()) map.set(key, { file: file.path, line: number, side, text: area.value });
+        else map.delete(key);
+        if (map.size) state.comments.set(commentKey(card), map);
+        else state.comments.delete(commentKey(card));
+        sheet.updatePanel?.();
+      });
+      return area;
+    };
+    if (sheet.editing && drafts()?.has(key)) box.append(input());
+    else {
+      box.append(...sent.filter((c) => !sheet.editing && c.file === file.path && c.side === side && c.line === number)
+        .map((c) => h('p', { class: 'message' }, c.text)));
+    }
+    return [
+      h('button', {
+        class: `diff-line ${line.kind}`,
+        type: 'button',
+        disabled: !sheet.editing,
+        onclick: () => {
+          if (box.querySelector('textarea')) return box.querySelector('textarea').focus();
+          const area = input();
+          box.append(area);
+          return area.focus();
+        },
+      }, h('span', { class: 'diff-number', 'aria-hidden': 'true' }, String(number)), diffText(line)),
+      box,
+    ];
+  };
+  return h('div', { class: 'code-diff' }, files.map((file, i) => h('details', {
+    open: i === 0,
+    ontoggle: (event) => {
+      if (!event.target.open || sheet.opened.has(i)) return;
+      sheet.opened.add(i);
+      sheet.updatePanel?.();
+    },
+  },
+    h('summary', {}, h('span', { class: 'diff-path' }, fileName(file), fileStatus(file)), diffStat(file)),
+    file.meta.length > 0 && h('p', { class: 'note' }, visible(file.meta.join('\n'))),
+    file.hunks.map((hunk) => h('div', { class: 'diff-body' },
+      h('span', { class: 'diff-line hunk' }, `${visible(hunk.header)}\n`),
+      hunk.lines.map((line) => lineView(file, line)))))));
+}
+
+const optionOf = (card, value) => card.options.find((o) => o.value === value);
+
+function rankRows(card, values, move) {
+  return h('ol', { class: 'rank' }, values.map((value, i) => {
+    const found = optionOf(card, value);
+    const label = found?.label ?? value;
+    const button = (dir, offset) => h('button', {
+      class: 'move',
+      type: 'button',
+      'data-key': `rank-${dir}-${value}`,
+      'aria-label': t('rank.move', { label, dir: t(`rank.${dir}`) }),
+      disabled: i + offset < 0 || i + offset >= values.length,
+      onclick: () => move(i, offset, `rank-${dir}-${value}`),
+    }, icon(dir));
+    return h('li', {},
+      h('span', { class: 'rank-number' }, String(i + 1)),
+      h('span', { class: 'rank-label' }, label, found?.desc && h('small', {}, found.desc)),
+      move && [button('up', -1), button('down', 1)]);
+  }));
+}
+
+const constraints = (card) => constraintTexts(card, t, state.lang).map((text) => h('small', { class: 'note' }, text));
+
+// カードの表面。入力欄は置かず、予想の値を大きく出す
+function kindFace(card) {
+  if (card.kind === 'command') return commandView(card);
+  if (card.kind === 'diff') return diffSummary(card);
+  if (card.kind === 'rank') return rankRows(card, card.predicted);
+  if (card.kind === 'number') {
+    return h('div', { class: 'big-value' }, h('strong', {}, numberText(card, card.predicted[0])), constraints(card));
+  }
+  if (card.kind === 'datetime') {
+    return h('div', { class: 'big-value' }, h('strong', {}, dateTimeText(card.predicted[0], state.lang)), constraints(card));
+  }
+  return null;
+}
+
+// datetime-local は端末の時間帯の 'YYYY-MM-DDTHH:mm'
+function localInput(iso) {
+  if (!iso) return '';
+  const date = new Date(iso);
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+}
+
+// 送れない値なら、その理由の文言
+function valueError(card, values) {
+  if (card.kind === 'number') return parseNumber(card.number, values[0]) === null ? t('error.numberValue') : '';
+  if (card.kind !== 'datetime') return '';
+  const problem = dateTimeProblem(card.datetime, values[0], Date.now());
+  return problem ? t(`error.datetime${{ format: 'Format', past: 'Past', range: 'Range' }[problem]}`) : '';
+}
+
+function numberField(card, sheet) {
+  const { min, max, step } = card.number;
+  const integers = [min, max, Number(card.predicted[0])].every(Number.isInteger);
+  const slidable = step === undefined ? integers && max - min <= 1000 : (max - min) / step <= 1000;
+  const attrs = { min: String(min), max: String(max), step: String(step ?? (slidable ? 1 : 'any')), disabled: !sheet.editing };
+  const number = h('input', { type: 'number', inputmode: min < 0 ? undefined : 'decimal', 'aria-label': t('number.label'), ...attrs, step: String(step ?? 'any') });
+  number.value = sheet.selected[0] ?? '';
+  const slider = slidable ? h('input', { type: 'range', 'aria-label': t('number.slider'), ...attrs }) : null;
+  if (slider) slider.value = number.value;
+  const error = h('p', { class: 'field-error', role: 'alert' }, valueError(card, sheet.selected));
+  const change = (value) => {
+    sheet.selected = [value];
+    error.textContent = valueError(card, sheet.selected);
+    sheet.updatePanel?.();
+  };
+  number.addEventListener('input', () => {
+    if (slider) slider.value = number.value;
+    change(number.value);
+  });
+  slider?.addEventListener('input', () => {
+    number.value = slider.value;
+    change(slider.value);
+  });
+  return h('div', { class: 'value-field' },
+    h('div', { class: 'value-row' }, number, card.number.unit && h('span', {}, card.number.unit)),
+    slider,
+    constraints(card),
+    error);
+}
+
+function dateTimeField(card, sheet) {
+  const input = h('input', {
+    type: 'datetime-local',
+    'aria-label': titleText(card),
+    min: localInput(card.datetime.min),
+    max: localInput(card.datetime.max),
+    disabled: !sheet.editing,
+  });
+  input.value = localInput(sheet.selected[0]);
+  const error = h('p', { class: 'field-error', role: 'alert' }, sheet.editing ? valueError(card, sheet.selected) : '');
+  // 入力欄は分までなので、秒がある値は文でも出す
+  const exact = () => (new Date(sheet.selected[0]).getUTCSeconds() ? dateTimeText(sheet.selected[0], state.lang) : '');
+  const precise = h('p', { class: 'note' }, exact());
+  input.addEventListener('input', () => {
+    const date = new Date(input.value);
+    sheet.selected = [Number.isNaN(date.getTime()) ? '' : date.toISOString()];
+    precise.textContent = exact();
+    error.textContent = valueError(card, sheet.selected);
+    sheet.updatePanel?.();
+  });
+  return h('div', { class: 'value-field' },
+    input,
+    precise,
+    h('p', { class: 'note' }, t('datetime.zone', { zone: Intl.DateTimeFormat().resolvedOptions().timeZone })),
+    constraints(card),
+    error);
+}
+
+// 詳細シートの中身。変わったら redraw で描き直す
+function kindSheet(card, sheet, redraw) {
+  if (card.kind === 'command') return commandView(card);
+  if (card.kind === 'diff') return diffView(card, sheet);
+  if (card.kind === 'number') return numberField(card, sheet);
+  if (card.kind === 'datetime') return dateTimeField(card, sheet);
+  if (card.kind === 'rank') {
+    return rankRows(card, sheet.selected, sheet.editing && ((i, offset, focus) => {
+      const next = [...sheet.selected];
+      [next[i], next[i + offset]] = [next[i + offset], next[i]];
+      sheet.selected = next;
+      redraw();
+      // 端に着いて押せなくなったら、反対のボタンに移る
+      const buttons = [...document.querySelectorAll('.dialog .rank .move')];
+      const same = buttons.find((b) => b.dataset.key === focus);
+      (same?.disabled ? same.parentElement.querySelector('.move:not(:disabled)') : same)?.focus({ preventScroll: true });
+    }));
+  }
+  return null;
+}
+
 function media(card, attachment) {
   const url = fileUrl(card, attachment);
   if (attachment.kind === 'image') return h('img', { src: url, alt: attachment.caption || attachment.name, draggable: 'false' });
@@ -891,20 +1177,21 @@ function cardFace(card, page) {
     ? [h('div', { class: 'media' }, media(card, attachment)), h('p', { class: 'caption' }, attachment.caption || attachment.name)]
     : [
       chips(card),
-      h('h1', {}, card.title),
+      h('h1', {}, titleText(card)),
       h('div', { class: 'question' }, card.question),
       card.kind === 'choice' && optionList(card, selectedOf(card), (values) => {
         state.choice.set(card.id, values);
         render();
       }),
       isCompare && compareMiniPreview(card),
-      !isCompare && needsSheet(card) && h('p', { class: 'guard' }, icon('lock', 'inline'), t('guard')),
+      kindFace(card),
+      !isCompare && needsSheet(card) && h('p', { class: 'guard' }, icon('lock', 'inline'), t(guardKey(card))),
     ];
-  const el = h('article', { class: `card top${isCompare ? ' compare-card' : ''}`, accent: project.color, 'aria-label': card.title },
+  const el = h('article', { class: `card top${isCompare ? ' compare-card' : ''}`, accent: project.color, 'aria-label': titleText(card) },
     h('div', { class: 'bars' }, Array.from({ length: pages }, (_, i) => h('i', { class: i === page ? 'on' : '' }))),
     h('div', { class: 'card-head' }, h('span', { class: 'badge' }, `${project.emoji} ${project.name}`), h('span', { class: 'asker' }, askerText(card))),
     h('div', { class: 'card-body' }, body),
-    card.kind === 'yesno' && h('div', { class: 'yes-box' }, h('strong', {}, t('yesArrow', { label: card.yes_label })), h('small', {}, t('yesReason', { reason: card.yes_reason }))),
+    !isPick(card) && h('div', { class: 'yes-box' }, h('strong', {}, t('yesArrow', { label: card.yes_label })), h('small', {}, t('yesReason', { reason: card.yes_reason }))),
     card.kind === 'choice' && !attachment && h('p', { class: 'reason' }, t('yesReason', { reason: card.yes_reason })),
     h('div', { class: 'card-foot' },
       h('span', {}, pages > 1 && [icon('clip', 'inline'), t('attachments', { count: card.attachments.length })]),
@@ -918,7 +1205,7 @@ function cardFace(card, page) {
     onTap: (side) => {
       const next = Math.max(0, Math.min(pages - 1, page + (side === 'right' ? 1 : -1)));
       if (next !== page) {
-        state.page = { id: card.id, n: next };
+        state.page = { id: card.id, rev: card.rev, n: next };
         render();
       }
     },
@@ -940,7 +1227,8 @@ function deckView() {
   const list = queue();
   const card = list[0];
   state.topId = card?.id ?? null;
-  const page = card && state.page.id === card.id ? Math.min(state.page.n, card.attachments.length) : 0;
+  // 版が変わったら、本文の1ページ目に戻す
+  const page = card && state.page.id === card.id && state.page.rev === card.rev ? Math.min(state.page.n, card.attachments.length) : 0;
   const held = activeCards().filter((c) => c.status === 'hold').length;
   return [
     h('div', { class: 'stack' },
@@ -1015,7 +1303,7 @@ function listView() {
       ].filter(Boolean).join(' · ');
       return h('li', {}, h('button', { accent: project.color, onclick: () => openSheet(c.id, c.verdict?.decision ?? 'other') },
         h('span', { class: 'dot', 'aria-label': project.name }, project.emoji),
-        h('span', { class: 'row-main' }, h('strong', {}, c.title), h('small', {}, meta)),
+        h('span', { class: 'row-main' }, h('strong', {}, titleText(c)), h('small', {}, meta)),
         tone && h('span', { class: 'verdict-pill', 'data-verdict': tone },
           icon(verdictIcon(tone), 'inline'), verdictLabel(c))));
     })),
@@ -1468,8 +1756,12 @@ function fitCard(body) {
     if (overflows()) body.querySelector('.question')?.classList.add(size);
   }
   body.classList.toggle('clipped', overflows());
-  if (overflows()) state.clipped.add(state.topId);
-  else if (body.querySelector('.question')) state.clipped.delete(state.topId);
+  // 添付のページでは、本文を読んだかは変わらない
+  const card = cardById(state.topId);
+  if (!card || !body.querySelector('.question')) return;
+  const key = commentKey(card);
+  state.clipped[overflows() ? 'add' : 'delete'](key);
+  state.read[overflows() ? 'delete' : 'add'](key);
 }
 
 // 見た目に関わる値が変わったときだけ作り直す（定期読み込みで操作を邪魔しない）
@@ -1520,7 +1812,8 @@ function render() {
   fitCard(main.querySelector('.card.top .card-body'));
   // 本文が切れているカードは、右に引いても詳細が開く
   const hint = main.querySelector('.card.top .stamp.right small');
-  if (hint && state.clipped.has(state.topId)) hint.textContent = t('stamp.lockedHint');
+  const top = cardById(state.topId);
+  if (hint && top && !state.read.has(commentKey(top))) hint.textContent = t('stamp.lockedHint');
   renderNav();
   // 切り替わったときだけ動かす（選択肢の操作や定期読み込みでは動かさない）
   const currentPage = state.topId && state.page.id === state.topId ? state.page.n : 0;
@@ -2007,11 +2300,26 @@ function compareView(card, sheet, onChange) {
 
 function verdictText(card, response) {
   const parts = [t('sheet.version', { rev: response.rev, decision: t(`decision.${response.decision}`) })];
-  if (response.selected.length) parts.push(optionLabels(card, response.selected));
+  if (response.selected.length) parts.push(pickedText(card, response.selected));
+  for (const c of response.comments ?? []) parts.push(`${visible(c.file)}:${c.line} ${c.text}`);
   if (response.reasons.length) parts.push(response.reasons.join(t('listSeparator')));
   if (response.note) parts.push(t('sheet.quote', { text: response.note }));
   if (response.by) parts.push(`Slack: ${response.by.name}`);
   return parts.join(' ／ ');
+}
+
+// 入力した行に合わせて高くする。上限は CSS の max-height で、超えた分は欄の中でスクロールする
+function autoGrow(area) {
+  const fit = () => {
+    area.style.height = 'auto';
+    if (area.scrollHeight) area.style.height = `${area.scrollHeight + 2}px`;
+  };
+  area.addEventListener('input', fit);
+  // 閉じたファイルの中の欄は、作った時点では高さを測れない
+  area.addEventListener('focus', fit);
+  area.fit = fit;
+  requestAnimationFrame(fit);
+  return area;
 }
 
 function answerPanel(card, sheet) {
@@ -2020,9 +2328,11 @@ function answerPanel(card, sheet) {
   const reasons = h('div', { class: 'options', role: 'group', 'aria-label': t('sheet.reasons') });
   const note = h('textarea', { rows: card.kind === 'compare' ? '1' : '2', maxlength: '2000', placeholder: t('sheet.note'), 'aria-label': t('sheet.note') });
   note.value = sheet.note;
+  autoGrow(note);
   const send = h('button', { class: 'send' });
 
-  const panel = h('div', { class: 'panel' }, decisions, reasons, note, send);
+  const unopened = h('p', { class: 'note unopened' });
+  const panel = h('div', { class: 'panel' }, decisions, reasons, note, unopened, send);
   // ボタンを毎回作り直さず属性だけ変えることで、色の変化を滑らかにする
   const choiceButtons = [['reject', 'cross'], ['other', 'up'], ['approve', 'check']].map(([key, iconName]) => {
     const item = roundButton(key, iconName, t(`decision.${key}`), () => {
@@ -2059,16 +2369,43 @@ function answerPanel(card, sheet) {
     updateSend();
   };
   const updateSend = () => {
-    const filled = Boolean(sheet.reason || sheet.note.trim());
+    const commented = card.kind === 'diff' ? draftComments(card).length : 0;
+    const filled = Boolean(sheet.reason || sheet.note.trim() || commented);
     send.textContent = t({
       approve: filled ? 'sheet.approveWith' : 'sheet.approve',
       reject: 'sheet.reject',
       other: 'sheet.other',
     }[sheet.decision]);
+    if (card.kind === 'diff') {
+      const rest = (parseDiff(card.diff)?.length ?? 0) - sheet.opened.size;
+      unopened.textContent = sheet.decision === 'approve' && rest > 0 ? t('diff.unopened', { count: rest }) : '';
+    }
+    if (commented > 20) send.textContent = t('diff.commentsMax');
     send.disabled = (sheet.decision === 'other' && !filled)
-      || (card.kind === 'compare' && sheet.decision === 'approve' && !sheet.selected.length);
+      || commented > 20
+      || (card.kind === 'compare' && sheet.decision === 'approve' && !sheet.selected.length)
+      || (sheet.decision === 'approve' && Boolean(valueError(card, sheet.selected)));
+    // 長いコマンドは、末尾まで表示してから承認する
+    if (card.kind === 'command' && sheetOnly(card) && sheet.decision === 'approve' && !sheet.seenEnd) {
+      send.textContent = t('command.readToEnd');
+      send.disabled = true;
+      requestAnimationFrame(() => sheet.checkEnd?.());
+    }
   };
   sheet.updatePanel = updateSend;
+  // 入力中は判定ボタンと理由の選択肢を畳んで、書く場所を広げる
+  let collapse;
+  note.addEventListener('focus', () => {
+    clearTimeout(collapse);
+    panel.classList.add('writing');
+  });
+  // すぐ戻すと、押そうとしたボタンの位置がずれて押せなくなる
+  note.addEventListener('blur', () => {
+    collapse = setTimeout(() => {
+      panel.classList.remove('writing');
+      note.fit(); // 入力中の高さが残らないように、測り直す
+    }, 250);
+  });
   note.addEventListener('input', () => {
     sheet.note = note.value;
     updateSend();
@@ -2080,13 +2417,16 @@ function answerPanel(card, sheet) {
       method: 'sheet',
       reasons: sheet.reason ? [sheet.reason] : [],
       note: sheet.note.trim(),
+      shown: card.kind,
     };
-    if ((card.kind === 'choice' || card.kind === 'compare') && sheet.decision === 'approve') body.selected = sheet.selected;
+    if (hasSelected(card) && sheet.decision === 'approve') body.selected = sheet.selected;
+    if (card.kind === 'diff') body.comments = draftComments(card);
     const label = sheet.decision === 'approve'
-      ? (card.kind === 'choice' || card.kind === 'compare' ? optionLabels(card, sheet.selected) : card.yes_label)
+      ? pickedText(card, sheet.selected)
       : sheet.decision === 'reject' ? card.no_label : (sheet.reason ?? t('decision.other'));
     // rev はシートを開いた時点の値を送る（読んでいない内容には回答しない）
     if (await submit(card, body, label)) {
+      state.comments.delete(commentKey(card));
       closeSheet();
     } else if (state.sheet === sheet) {
       if (cardById(card.id)?.rev !== card.rev) openSheet(card.id, sheet.decision, sheet.note, true);
@@ -2100,8 +2440,8 @@ function answerPanel(card, sheet) {
 function verdictBanner(card, tone) {
   if (!tone) return null;
   const picked = card.verdict
-    ? ((card.kind === 'choice' || card.kind === 'compare') && card.verdict.decision === 'approve'
-      ? optionLabels(card, card.verdict.selected)
+    ? (hasSelected(card) && card.verdict.decision === 'approve'
+      ? pickedText(card, card.verdict.selected)
       : { approve: card.yes_label, reject: card.no_label }[card.verdict.decision])
     : '';
   const headline = card.status === 'answered' && card.verdict
@@ -2136,12 +2476,16 @@ function openSheet(cardId, decision, draft = '', forceEdit = false) {
     editing: card.status === 'open' || Boolean(forceEdit),
     selected: card.kind === 'compare'
       ? (card.status === 'open' ? [] : [...(card.verdict?.selected ?? [])])
-      : [...selectedOf(card)],
+      : VALUE_KINDS.includes(card.kind) && card.verdict?.approved
+        ? [...card.verdict.selected]
+        : [...selectedOf(card)],
+    opened: new Set([0]), // 差分で一度でも開いたファイル
     tab: 'criteria',
     refIdx: 0,
     updatePanel: null,
   };
   state.sheet = sheet;
+  if (sheet.editing && card.status !== 'open') restoreComments(card, card.verdict?.comments);
 
   const options = h('div');
   const drawOptions = () => options.replaceChildren(...(
@@ -2149,7 +2493,7 @@ function openSheet(cardId, decision, draft = '', forceEdit = false) {
       ? [optionList(card, sheet.selected, (values) => { sheet.selected = values; drawOptions(); }, !sheet.editing)]
       : card.kind === 'compare'
         ? [compareView(card, sheet, () => sheet.updatePanel?.())]
-        : []
+        : [kindSheet(card, sheet, drawOptions)].filter(Boolean)
   ));
   drawOptions();
 
@@ -2192,6 +2536,7 @@ function openSheet(cardId, decision, draft = '', forceEdit = false) {
           class: 'button wide change-answer',
           onclick: () => {
             sheet.editing = true;
+            restoreComments(card, card.verdict?.comments);
             drawOptions();
             const next = answerPanel(card, sheet);
             footEl.replaceWith(next);
@@ -2205,13 +2550,13 @@ function openSheet(cardId, decision, draft = '', forceEdit = false) {
     role: 'dialog',
     'aria-modal': 'true',
     tabindex: '-1',
-    'aria-label': card.title,
+    'aria-label': titleText(card),
     accent: project.color,
     'data-verdict': tone,
   },
   grab,
   h('div', { class: 'dialog-head' },
-    h('h2', {}, card.title),
+    h('h2', {}, titleText(card)),
     h('button', { class: 'close', 'aria-label': t('close'), onclick: closeSheet }, icon('cross'))),
   h('div', { class: 'dialog-body' },
     verdictBanner(card, tone),
@@ -2235,6 +2580,15 @@ function openSheet(cardId, decision, draft = '', forceEdit = false) {
   $('sheet').replaceChildren(backdrop, dialog);
   $('app').inert = true;
   dialog.focus();
+  const body = dialog.querySelector('.dialog-body');
+  sheet.checkEnd = () => {
+    if (sheet.seenEnd || !body.clientHeight || body.scrollTop + body.clientHeight < body.scrollHeight - 4) return;
+    sheet.seenEnd = true;
+    sheet.updatePanel?.();
+  };
+  body.addEventListener('scroll', sheet.checkEnd, { passive: true });
+  // 監視を始めた直後と、画面の回転などで大きさが変わったときに呼ばれる
+  new ResizeObserver(sheet.checkEnd).observe(body);
 }
 
 // ---- 起動 ----
@@ -2303,8 +2657,14 @@ if ('serviceWorker' in navigator) {
   // 操作中は待って、落ち着いたときに読み込み直す
   const hadController = Boolean(navigator.serviceWorker.controller);
   let updated = false;
+  // 回答し直すために戻しただけで、直していない行コメントは、下書きとして数えない
+  const unsentComments = () => [...state.comments].some(([key, drafts]) => {
+    const sent = state.cards.find((c) => commentKey(c) === key)?.verdict?.comments ?? [];
+    return [...drafts.values()].some((d) => d.text.trim()
+      && !sent.some((s) => s.file === d.file && s.line === d.line && s.side === d.side && s.text === d.text));
+  });
   const busy = () => state.sheet || state.dragging || state.pressing || state.login
-    || state.drafts.size || state.undo.length || codeActive() || editing();
+    || state.drafts.size || unsentComments() || state.undo.length || codeActive() || editing();
   const applyUpdate = () => {
     if (updated && !busy()) location.reload();
   };

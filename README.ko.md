@@ -202,15 +202,37 @@ npx -y swipe-decision-cards-mcp auth code    # --data-dir을 지정해 시작했
 | 오른쪽 스와이프 | → | 승인 (AI가 예상한 답) |
 | 왼쪽 스와이프 | ← | 반려 |
 | 위로 스와이프 | ↑ | 상세와 첨부, 이유를 붙여 답하기 |
-| — | ⌘/Ctrl+Z | 되돌리기 (5초 이내) |
+| — | ⌘/Ctrl+Z | 되돌리기 (기본은 5초 이내) |
 
 스와이프를 시작하면 카드가 색으로 덮이고 선택지 이름(예: “구현” / “넘기기”)이 표시됩니다. 모든 제스처에는 버튼도 있으며 같은 동작을 합니다.
 
-- 답은 바로 저장되고 5초 뒤에 확정됩니다. 확정 전에는 AI가 볼 수 없습니다
+- 답은 바로 저장되고 5초 뒤(`--undo-seconds`로 0~60초까지 변경 가능)에 확정됩니다. 확정 전에는 AI가 볼 수 없습니다. 답을 바꾸는 동안에는 `verdict.changing`이 `true`이므로, AI는 실행하지 말고 다시 읽어야 합니다
 - `risk: high` 카드, `kind: "compare"`(비교 판단 카드), 본문이 화면에 다 들어가지 않는 카드는 상세/비교 화면에서 승인합니다
 - `kind: "compare"` 카드는 1장 1질문으로 이미지나 텍스트 안을 나란히 비교할 수 있으며, 기준 항목, 동일 배율 `focus_box` 크롭, 동기 확대/전후 슬라이더 모달, 블라인드 모드, 비교 기준 표, 줄 단위 차이를 지원합니다
 - 이유나 메모를 붙인 승인은 `has_conditions: true`가 됩니다
 - “기타”는 카드를 AI에게 되돌리거나(`returned`) 보류합니다(`hold`)
+
+## 카드 종류 (명령·수치·날짜·순위·차이)
+
+`yesno`·`choice`·`compare` 외에 다음 `kind`가 있습니다. 모두 `yes_label`·`no_label`·`yes_reason`이 필수이며, 왼쪽 스와이프는 반려입니다.
+
+| `kind` | 전달하는 값 | 승인 방법 | 답변 (`verdict`) |
+| --- | --- | --- | --- |
+| `command` | `command`(4,000자까지), `cwd`(선택) | 위험 표시가 없으면 스와이프 가능. 있으면 상세를 엽니다 | `get_card`의 `command`를 그대로 실행 |
+| `number` | `number: {min, max, step?, unit?}`, `predicted: ["5000"]` | 예상 값을 스와이프로 승인. 바꾸려면 상세를 엽니다 | `value`, `unit`, `modified` |
+| `datetime` | `predicted: ["2026-12-24T09:00:00+09:00"]`(시차 필수), `datetime: {min?, max?}` | 위와 같음. 과거와 범위 밖은 승인할 수 없습니다 | `value`(UTC의 ISO 8601), `modified` |
+| `rank` | `options`(2~6개), `predicted`(전체를 나열한 순서) | 위와 같음. 순서 변경은 위·아래 버튼으로 합니다 | `selected`, `selected_labels`, `modified` |
+| `diff` | `diff`(`git diff` 출력. 50,000자, 30개 파일까지) | 상세를 열어 승인. 줄을 탭해 댓글을 달 수 있습니다(20개까지) | `comments: [{file, line, side, code, text}]` |
+
+- `approved`가 true여도 `modified`가 true이면 예상이 아니라 `value` 또는 `selected`를 따릅니다
+- `command`는 원문 그대로 저장합니다. 삭제・덮어쓰기, Git이나 데이터베이스의 파괴적 작업, `sudo`, `curl … | sh`, 보이지 않는 문자(`⟨U+202E⟩`처럼 표시)에 표시를 붙입니다. **표시는 참고용이며, 표시가 없다고 안전한 것은 아닙니다.** `risk`는 자동으로 바뀌지 않습니다
+- `diff`와 표시가 있는 `command`는 스와이프・알림 버튼・Slack으로 승인할 수 없습니다(서버에서 거부합니다). `--auth strict`에서는 이 두 가지 승인에도 패스키 확인이 필요합니다
+- `risk`가 `high`인 `command`는 표시가 없어도 상세 시트에서만 승인합니다. `--allow-high-risk-swipe`나 `--allow-high-risk-slack`을 지정해도 마찬가지입니다
+- 표시 대상에는 실행을 위한 내려받기, Git 이력의 재작성・덮어쓰기・삭제 외에도 `eval`, `base64 -d`, 단어 중간의 따옴표나 `\` 등 읽기 어려운 표기가 포함됩니다. CR(줄바꿈 코드의 차이)도 보이지 않는 문자로 표시합니다
+- `diff`는 삭제・이름 변경・권한 변경・바이너리(내용은 표시할 수 없음)에 대해서도 접힌 상태의 제목을 표시하고, 열지 않은 파일 수를 승인 버튼 위에 나타냅니다
+- 업데이트 전부터 열어 둔 화면에서는 `command`・`diff`・`number`・`datetime`・`rank`를 승인할 수 없습니다. 화면을 다시 불러오세요
+- 알림 버튼은 `yesno`에만 있습니다. Slack에서는 `number`・`datetime`을 입력 화면에서 바꿀 수 있고, `rank`는 예상 순서로만 승인할 수 있습니다. 3,000자를 넘는 `command`는 Slack에서 승인할 수 없습니다
+- **0.12.0 이전 버전으로 되돌리기 전에, 열려 있는 새 종류의 카드는 종료하세요.** 이전 버전은 내용을 보여 주지 않고 `yesno`처럼 표시하므로 승인이 가능해집니다
 
 ## 프로젝트 설정
 
@@ -223,7 +245,7 @@ npx -y swipe-decision-cards-mcp auth code    # --data-dir을 지정해 시작했
 
 ## MCP 도구
 
-`yesno`, `choice`, `compare` 모두 **하나의 `/mcp` 엔드포인트**와 동일한 `create_card` / `create_upload` 도구를 사용합니다.
+모든 종류의 카드가 **같은 `/mcp` 엔드포인트**와 `create_card` / `create_upload` 도구를 함께 사용합니다.
 
 | 도구 | 하는 일 |
 | --- | --- |
@@ -231,12 +253,147 @@ npx -y swipe-decision-cards-mcp auth code    # --data-dir을 지정해 시작했
 | `update_project` | 프로젝트 생성·변경: 이름, 색, 아이콘, 순서, 일시 중지, 알림, 작성 방침, 이유 선택지 |
 | `get_settings` / `update_settings` | 모든 설정 읽기 / 전체 설정(언어, 알림 끄는 시간대) 변경 |
 | `create_upload` | 일회용 업로드 URL(10분). 이미지 20MB, 동영상 95MB, 기타 50MB. `upload_id`는 `attachments` 또는 `kind: "compare"`의 `options[].upload_id` / `references[].upload_id`에 전달(최대 12개) |
-| `create_card` | 카드 만들기(`kind`: `"yesno"`, `"choice"`, `"compare"`). `guidelines_rev`가 오래되면 거절하므로 AI는 먼저 방침을 읽습니다 |
-| `get_card` / `list_cards` | 답 읽기(`choice` / `compare`는 `verdict.selected`, `compare`는 `selected_labels` / `selected_meta`, Slack 답변 시 답변자 `verdict.by` 포함). `get_card`는 설정 변경 요청의 상태도 읽습니다 |
+| `create_card` | 카드 만들기(`kind`: `"yesno"`, `"choice"`, `"compare"`, `"command"`, `"number"`, `"datetime"`, `"rank"`, `"diff"`). `guidelines_rev`가 오래되면 거절하므로 AI는 먼저 방침을 읽습니다 |
+| `create_cards` | 1~20장을 한꺼번에 만듭니다. 전부 만들거나, 한 장도 만들지 않습니다. `asker`와 `tag`는 공통 값이며 카드마다 덮어쓸 수 있습니다 |
+| `get_card` / `list_cards` | 답 읽기(`choice` / `compare`는 `verdict.selected`, `compare`는 `selected_labels` / `selected_meta`, `number` / `datetime`은 `verdict.value`, `diff`는 `verdict.comments`, Slack 답변 시 답변자 `verdict.by` 포함). `get_card`는 설정 변경 요청의 상태도 읽습니다 |
+| `search_cards` | 카드를 만들기 전에, 승인・반려가 확정된 과거 카드를 찾습니다([과거 판단 찾기](#과거-판단-찾기)) |
 | `update_card` | 카드 수정(`rev`가 올라가고 이전 답은 무효) 또는 종료 |
 | `reply_card` | 되돌아온 카드에 답장 |
 
 답을 만드는 도구는 없습니다. 답은 웹 화면에서만 합니다.
+
+## 여러 카드를 모아 묻고 답 기다리기
+
+`wait`는 카드의 답을 기다렸다가 결과를 JSON으로 출력합니다. 에이전트가 백그라운드에서 실행하면 끝났을 때 다시 시작할 수 있습니다. 아래의 `swipe-decision-cards-mcp`는 `npx -y swipe-decision-cards-mcp`로 바꿔도 같습니다.
+
+```bash
+swipe-decision-cards-mcp wait --card c_a                                  # 카드 1장
+swipe-decision-cards-mcp wait --card c_a --card c_b --mode all            # 여러 장(최대 20장). any는 그중 한 장이면 끝
+swipe-decision-cards-mcp wait --project my-app                            # 그 프로젝트에서 다음으로 확정되는 답
+swipe-decision-cards-mcp wait --project my-app --since 1766460000000      # 이전 결과의 cursor부터
+swipe-decision-cards-mcp wait --url https://cards.example --api-key-file ./api.key --card c_a   # HTTP로 기다리기
+```
+
+- 종료 코드: `0` 더 이상 답을 기다리지 않음(답변・보류・되돌림・종료), `2` 시간 초과(`--timeout` 분, 기본 30분), `1` 오류. **`0`은 승인이 아닙니다.** `verdict` 또는 `get_card`로 승인 여부와 조건을 확인하세요
+- 카드 1장이면 `{done, card_id, rev, status, verdict}`, 2장 이상이면 `{done, mode, cards, pending}`을 출력합니다
+- `--project`는 시작한 뒤에 확정된 답변・보류・되돌림을 반환합니다(답변 없이 닫은 카드는 세지 않습니다. 답변 후에 닫은 카드는 반환합니다). `--url`로 기다릴 때의 기준 시점은 서버에 처음 연결된 시점입니다. 처음 연결에 실패하면 재시도 없이 오류가 됩니다. 결과의 `cursor`를 다음 `--since`에 넘기면 그사이의 답변도 놓치지 않습니다. 내가 만든 카드를 기다릴 때는 `--card`를 쓰세요
+- `--url`(`CARDS_URL`)을 지정하면 다른 컴퓨터나 컨테이너에서 기다릴 수 있습니다. URL은 `https`이거나 이 컴퓨터를 가리키는 `http`만 허용합니다. 키는 `--api-key-file`(`CARDS_API_KEY_FILE`)로 전달합니다. 연결이 끊기거나 429・5xx가 나오면 시간 안에서 재시도합니다(`--project`의 처음 연결은 제외). 지정하지 않으면 데이터 위치를 읽기 전용으로 엽니다. 데이터는 바꾸지 않지만 SQLite가 작업용 파일을 만들기 때문에 데이터 폴더에 쓰기 권한이 필요합니다. 우선순위는 `--url`, `--data-dir`, `CARDS_URL`, `CARDS_DATA_DIR` 순입니다
+- 서버를 업데이트한 직후 "데이터 형식이 오래됨"이라고 나오면 서버를 한 번 시작하세요
+
+`create`는 실행 중인 서버에 카드를 한꺼번에 만듭니다. JSON은 `create_cards`의 입력과 같고, `guidelines_rev`는 생략할 수 있습니다(현재 버전으로 만들어집니다. 작성 방침을 읽었는지는 확인하지 않습니다).
+
+```bash
+swipe-decision-cards-mcp create --api-key-file ./api.key --file cards.json --wait
+```
+
+```json
+{ "project": "my-app", "asker": "release-bot", "cards": [
+  { "title": "DB 이전", "question": "오늘 밤에 이전할까요?", "yes_label": "이전하기", "no_label": "보류하기", "yes_reason": "이용이 적은 시간입니다" }
+] }
+```
+
+`--file`이 없으면 표준 입력을 읽습니다. 연결 대상은 `--url`(기본값 `http://127.0.0.1:8792`)입니다. `--wait`를 붙이면 생성 결과는 표준 오류로, 기다린 결과는 표준 출력으로 내보내며, 종료 코드는 `wait`와 같습니다. 생성은 자동으로 재시도하지 않습니다.
+
+`GET /wait`(MCP 포트, Bearer 인증)는 `wait --url`이 사용하는 경로입니다. `card`(여러 개 가능)와 `mode`, 또는 `project`와 `since`를 지정하면 `hold`(0~55초, 기본 25)까지 응답을 보류합니다. 읽기만 하며 답은 만들지 않습니다. 동시에 보류할 수 있는 요청은 전체 50건까지이며, 초과하면 429를 반환합니다.
+
+## 셸에서 묻기: `ask`와 `gate`
+
+두 명령 모두 실행 중인 서버에서 카드를 만들고 답을 기다립니다. 연결 대상은 `--url`(`CARDS_URL`, 기본 `http://127.0.0.1:8792`), 키는 `--api-key-file`(`CARDS_API_KEY_FILE`)입니다. `ask`와 `gate`는 첫 번째 인수로 써 주세요.
+
+### `ask`: 답을 종료 코드로 받기
+
+```bash
+swipe-decision-cards-mcp ask --project my-app --title "로그 삭제" \
+  --question "오래된 로그를 삭제할까요?" --yes 삭제 --no 유지 --api-key-file ./api.key
+```
+
+표준 출력은 `{done, card_id, rev, status, verdict}`를 담은 JSON 한 줄입니다. 선택형은 `--option value=라벨`(2개 이상)과 `--predicted value`를 지정하고(복수 선택은 `--multi`), `verdict.selected`를 읽습니다. 그 밖에 `--yes-reason`, `--supplement`, `--risk high`, `--urgency`, `--tag`, `--asker`, `--timeout`(분, 기본 30)이 있습니다.
+
+| 종료 코드 | 의미 |
+| --- | --- |
+| `0` | 조건 없는 승인 |
+| `1` | 오류(프로젝트가 일시 중지 중이거나 기기가 등록되지 않은 경우를 포함) |
+| `2` | 시간 초과. 카드는 남아 있으며, `wait --card`로 이어서 기다릴 수 있습니다 |
+| `3` | 반려 |
+| `4` | **조건부 승인**. `verdict.reasons`와 `note`를 확인하세요 |
+| `5` | 보류・되돌림 |
+| `6` | 종료, 또는 내용 업데이트 |
+
+### `gate`: 승인되면 명령 실행하기
+
+```bash
+swipe-decision-cards-mcp gate --project my-app --api-key-file ./api.key -- git push origin "$(git rev-parse HEAD)":refs/heads/main
+```
+
+- 카드는 항상 **중요 카드**입니다. 상세 화면을 열어 승인하며(`strict`에서는 패스키도 필요), 알림 버튼으로는 승인할 수 없습니다. 알림은 기본이 `urgent`입니다(`--urgency normal`로 변경 가능).
+- 카드는 `command` 종류이며, 명령은 상세 시트를 열어 승인합니다(스와이프나 Slack을 허용하는 설정이 있어도 마찬가지입니다). 명령은 셸을 거치지 않고 실행합니다. 파이프 등이 필요하면 `-- sh -c '…'`로 쓰세요. 전체 내용이 카드에 표시됩니다. 실행 파일은 `PATH`에서 절대 경로로 바꾸고, 카드에 표시한 경로 그대로 실행합니다. 카드에는 인수를 따옴표로 구분한 형태로 싣고, 보이지 않는 문자는 답변 화면에 `⟨U+202E⟩`처럼 표시합니다. 4,000자를 넘는 명령이나, 작업 폴더 이름의 앞뒤에 공백이 있거나 500자를 넘는 경우에는 카드를 만들지 않고 중단합니다.
+- 실행 직전에 카드를 다시 읽고, **조건 없는 승인**이며 내용이 보낸 그대로이고 추가 답변이 없으며 기한(`--timeout` 분, 기본 30) 안일 때만 실행합니다. 조건부, 보류, 되돌림, 답을 고치는 중, 통신 오류에서는 실행하지 않습니다.
+- 실행하지 않고 끝난 카드는 닫습니다. 나중에 승인해도 아무것도 실행되지 않습니다. 승인은 매번 새 카드로 받습니다.
+
+| 종료 코드 | 의미 |
+| --- | --- |
+| 명령 자체의 종료 코드 | 실행함(시그널로 끝나면 128+n) |
+| `124` | 시간 초과로 실행하지 않음 |
+| `125` | 승인되지 않아 실행하지 않음, 또는 gate 오류 |
+| `126` / `127` | 시작할 수 없음 / 명령이 없음 |
+
+명령 자체가 124~127을 반환할 수도 있습니다. 실행하지 않은 경우에는 표준 오류의 마지막 줄에 `{"gate":"swipe-decision-cards","ran":false,"reason":"…","card_id":"…"}`를 출력합니다. 표준 출력은 명령만 사용합니다.
+
+**`gate`의 한계**
+
+- 사고를 막기 위한 장치이며 샌드박스가 아닙니다. 셸을 쓸 수 있는 AI는 `gate`를 거치지 않고 실행할 수 있고, `CARDS_URL`을 가짜 서버로 향하게 할 수도 있습니다. 강제하려면 실행 권한을 CI나 별도의 OS 사용자에게만 주세요.
+- `gate`는 연결 대상 서버를 인증하지 않습니다. 진짜 서버가 멈춰 있는 동안 다른 프로세스가 8792번 포트(`--url`의 연결 대상)를 쓰면, 그 프로세스에 API 키가 전송되고 승인되었다는 응답도 믿게 됩니다. 서버와 다른 OS 사용자가 쓰는 컴퓨터에서는 사용하지 마세요.
+- 카드를 만드는 요청의 응답이 유실된 경우(통신 끊김 등) `gate`는 실행하지 않고 끝나지만, 그 카드의 ID를 알 수 없어 닫을 수 없습니다. 나중에 승인해도 아무것도 실행되지 않으므로, 답변 화면에서 불필요한 카드를 확인하세요.
+- 승인의 대상은 명령 문자열입니다. 실행되는 스크립트의 내용, 환경 변수, `PATH`의 끝에 있는 것은 확인하지 않습니다.
+- 명령은 카드에 저장되며, Slack을 쓰는 프로젝트에서는 Slack에도 표시됩니다(Slack에서는 승인할 수 없습니다). 인수에 비밀 정보를 쓰지 마세요.
+- git의 pre-push 훅에서는 push 내용이 표준 입력으로 전달되므로 카드에 나타나지 않습니다. 사용하려면 `--supplement`에 SHA를 넣거나, 위 예시처럼 push 자체를 `gate`로 실행하세요.
+
+## 답변 시 Webhook
+
+답변이 확정되면(되돌릴 수 있는 시간이 지나면), 시작할 때 지정한 URL로 POST합니다. 기본은 꺼져 있습니다.
+
+```bash
+export CARDS_ANSWER_WEBHOOK_URL=https://automation.example/hooks/cards
+export CARDS_ANSWER_WEBHOOK_SECRET="whsec_$(openssl rand -base64 32)"
+```
+
+- 두 값이 모두 있을 때만 켜집니다. 한쪽만 있거나 잘못된 값이면 시작하지 않습니다. URL은 `https`(이 컴퓨터를 가리키는 경우 `http`도 가능)여야 하며, 사용자 이름이나 비밀번호는 넣을 수 없습니다. 비밀은 `whsec_`에 24~64바이트의 base64를 붙인 값이며, 환경 변수로만 받습니다. 보내는 곳은 시작 설정으로만 정해지며, AI・화면・카드에서는 바꿀 수 없습니다.
+- 본문에는 ID와 상태만 들어갑니다. **승인인지 반려인지는 들어가지 않습니다.** 받는 쪽은 `get_card`로 최신 내용을 읽으세요.
+
+```json
+{"type":"card.answered","timestamp":"2026-01-01T00:00:00.000Z","data":{"card_id":"c_…","project":"my-app","rev":1,"response_id":12,"status":"answered"}}
+```
+
+- `status`는 `answered`・`hold`・`returned`입니다. 취소한 답변, 답을 고치기 전의 답변, 내용이 업데이트되었거나 닫힌 카드는 보내지 않습니다.
+- 2xx 이외의 응답에는 1・2・4・8분 뒤에 다시 보내며, 5회 후에는 포기합니다. 리다이렉트는 따라가지 않으며 10초에 중단합니다. 정지 등으로 24시간 이상 늦은 것은 시작할 때 버립니다. 드물게 누락될 수 있으니, 중요한 흐름에서는 `list_cards`나 `wait`로도 확인하세요.
+
+형식은 [Standard Webhooks](https://www.standardwebhooks.com/)입니다. 받는 쪽은 서명을 상수 시간으로 비교하고, 시각 차이를 5분 이내로 제한하며, `webhook-id`(재전송에도 같음)로 중복을 제거하세요.
+
+```js
+import crypto from 'node:crypto';
+
+const key = Buffer.from(process.env.CARDS_ANSWER_WEBHOOK_SECRET.slice('whsec_'.length), 'base64');
+const seen = new Set(); // 실제로는 재시작해도 남는 곳에 저장하세요
+
+// headers는 소문자 이름, body는 받은 그대로의 문자열
+export function verify(headers, body) {
+  const id = headers['webhook-id'];
+  const timestamp = headers['webhook-timestamp'];
+  if (!(Math.abs(Date.now() / 1000 - Number(timestamp)) <= 300)) return false;
+  const expected = Buffer.from(`v1,${crypto.createHmac('sha256', key).update(`${id}.${timestamp}.${body}`).digest('base64')}`);
+  const actual = Buffer.from(String(headers['webhook-signature'] ?? ''));
+  if (actual.length !== expected.length || !crypto.timingSafeEqual(actual, expected)) return false;
+  if (seen.has(id)) return false;
+  seen.add(id);
+  return true;
+}
+```
+
+## 과거 판단 찾기
+
+MCP 도구 `search_cards`는 승인・반려가 확정된 카드(대응 후에 닫은 카드를 포함)에서 비슷한 내용을 찾습니다. `query`(200자까지), `project`, `tag`, `limit`(1~10, 기본 5)을 지정합니다. 일본어・중국어・한글은 2글자씩, 그 밖의 언어는 단어 단위로 일치를 확인합니다(의미의 유사성은 확인하지 않습니다).
+
+**과거 답변은 취향의 참고이며, 이번 작업의 승인이 아닙니다.** 되돌릴 수 없는 작업, 결과의 `ask_again`이 `true`인 경우(중요 카드, 조건부, 답을 고치는 중), 전제가 다른 경우에는 새 카드를 만드세요.
 
 ## 알림
 
@@ -287,16 +444,115 @@ npx -y swipe-decision-cards-mcp auth code    # --data-dir을 지정해 시작했
 | `--ntfy-url` | `CARDS_NTFY_URL` | 없음(알림 안 함). ntfy, Slack, Discord([알림](#알림)). URL은 비밀이므로 환경 변수를 권장 |
 | `--lang` | `CARDS_LANG` | `LANG`에서 판단, 없으면 `en`. `en`, `ja`, `zh-CN`, `ko` 중 하나 |
 | `--auth` | `CARDS_AUTH` | `on`. `on`, `strict`, `off`([패스키로 로그인](#패스키로-로그인)) |
+| `--undo-seconds` | `CARDS_UNDO_SECONDS` | `5`(0~60). 답변 화면에서 되돌릴 수 있는 초입니다. 화면이나 MCP에서는 바꿀 수 없습니다. 짧게 하면 잘못 스와이프한 답변이 더 빨리 AI에게 전달됩니다. `0`이면 되돌릴 수 없습니다 |
+| `--wait-command-format` | `CARDS_WAIT_COMMAND_FORMAT` | `path`. `wait_command`의 형식입니다. 지정하면 `--wait-command`도 유효해집니다. `path`는 이 컴퓨터의 절대 경로, `npx`는 `npx -y swipe-decision-cards-mcp@<버전>`, `name`은 `swipe-decision-cards-mcp`입니다(실행하는 쪽에 서버와 같거나 더 새 버전이 필요합니다). `npx`와 `name`에는 데이터 위치가 들어가지 않으므로, 기본값이 아니라면 에이전트 쪽에 `CARDS_DATA_DIR`, 또는 `CARDS_URL`과 `CARDS_API_KEY_FILE`을 설정하세요 |
+| `--answer-webhook-url` | `CARDS_ANSWER_WEBHOOK_URL` | 없음(보내지 않음). `CARDS_ANSWER_WEBHOOK_SECRET`(환경 변수로만)도 필요합니다([답변 시 Webhook](#답변-시-webhook)) |
 | `--slack-config` | `CARDS_SLACK_CONFIG` | 없음. `CARDS_SLACK_BOT_TOKEN`과 `CARDS_SLACK_APP_TOKEN`도 필요([Slack에서 답하기](#slack에서-답하기-팀)) |
 
 ## 위험한 옵션
 
 | 옵션 | 환경 변수 | 포기하는 것 |
 | --- | --- | --- |
-| `--allow-high-risk-swipe` | `CARDS_ALLOW_HIGH_RISK_SWIPE=1` | 프로젝트 설정 `allow_swipe_high_risk`와 함께, 중요 카드를 한 번의 스와이프로 승인할 수 있게 됩니다 |
-| `--allow-high-risk-slack` | `CARDS_ALLOW_HIGH_RISK_SLACK=1` | 관리자와 고위험 승인자가 패스키 확인 없이 Slack에서 고위험 카드를 승인할 수 있게 됩니다 |
-| `--wait-command` | `CARDS_WAIT_COMMAND=1` | `create_card`가 `wait_command`도 반환합니다. 에이전트가 백그라운드에서 실행하면 카드에 답이 달릴 때 다시 시작됩니다(에이전트가 같은 컴퓨터에서 실행되어야 하며, 데이터 폴더만 열고 키는 필요 없습니다) |
+| `--allow-high-risk-swipe` | `CARDS_ALLOW_HIGH_RISK_SWIPE=1` | 프로젝트 설정 `allow_swipe_high_risk`와 함께, 중요 카드를 한 번의 스와이프로 승인할 수 있게 됩니다(`command` 카드는 제외) |
+| `--allow-high-risk-slack` | `CARDS_ALLOW_HIGH_RISK_SLACK=1` | 관리자와 고위험 승인자가 패스키 확인 없이 Slack에서 고위험 카드를 승인할 수 있게 됩니다(`command` 카드는 제외) |
+| `--undo-seconds`(5보다 짧게) | `CARDS_UNDO_SECONDS` | 잘못 누른 답변을 되돌리는 시간이 짧아집니다. `0`이면 답변이 바로 AI에게 보입니다 |
+| `--wait-command` | `CARDS_WAIT_COMMAND=1` | `create_card`와 `create_cards`가 `wait_command`도 반환합니다. 에이전트가 백그라운드에서 실행하면 카드에 답이 달릴 때 다시 시작됩니다(에이전트가 같은 컴퓨터에서 실행되어야 합니다. 기본 `path` 형식은 데이터 폴더를 읽기 전용으로 여는 것뿐이며 키는 필요 없습니다) |
 | `--auth off` | `CARDS_AUTH=off` | 이 컴퓨터의 AI 에이전트를 포함해 웹 포트에 접속할 수 있는 누구나 카드를 읽고 답하며 설정을 바꿀 수 있습니다 |
+
+---
+
+## 업데이트와 백업
+
+다음 명령은 서버와 같은 컴퓨터에서, **데이터의 소유자 사용자**로 실행합니다(`sudo`는 쓰지 마세요). `--data-dir`을 지정해 시작했다면 같은 값을 붙이세요. 출력은 4개 언어로 표시됩니다(화면에서 고른 언어 또는 `--lang`).
+
+### 백업을 만들고 복원하기
+
+```bash
+npx -y swipe-decision-cards-mcp backup                      # 서버는 실행한 채로 둬도 됨
+npx -y swipe-decision-cards-mcp restore <백업 폴더>       # 내용만 확인(종료 코드 2)
+npx -y swipe-decision-cards-mcp restore <백업 폴더> --yes # 복원(먼저 서버를 중지)
+```
+
+- 백업은 `<data-dir>-backups/cards-backup-YYYYMMDD-HHMMSS/`에 만듭니다(`--out`으로 백업 폴더를 지정할 수 있습니다). 카드, 첨부, 설정, 등록 기기를 포함합니다. 압축하지 않은 폴더이며, 오래된 백업은 자동으로 삭제하지 않습니다.
+- 백업에는 **비밀 정보(푸시 키와 구독 등)가 들어 있으므로** 남에게 보여 주지 마세요. API 키 파일과 Slack 설정은 포함되지 않으니 따로 보관하세요.
+- `data-dir`과 `files/`・`projects/` 아래에 심볼릭 링크가 있으면 백업을 만들지 않습니다. 첨부 파일을 찾지 못한 경우에는 백업을 만든 뒤 목록을 표시합니다. 실패한 백업은 남기지 않습니다.
+- `restore`는 백업을 검증하며(manifest와 sha256, 데이터베이스 손상과 trigger・view 유무, 버전이 너무 새롭지 않은지), 데이터가 사용 중이면 거부합니다. 상주 프로세스를 중지하고, 자동으로 다시 시작하는 설정을 해제한 뒤 실행하세요.
+- 복원 대상(`--data-dir`)은 존재하지 않거나 빈 폴더, 또는 `system.sqlite`가 있는 폴더만 가능합니다. 백업 폴더나 백업과 겹치는 위치는 거부합니다. `--yes` 없이 실행하면 복원 대상을 확인만 합니다.
+- 현재 데이터베이스가 손상되어 열 수 없는 경우에는 서버 중지를 확인할 수 없으므로, 직접 중지를 확인한 뒤 `--yes --force-damaged`를 붙이세요.
+- 현재 데이터는 삭제하지 않고 `<data-dir>/.before-restore-<일시>/`로 옮겨 둡니다.
+- 백업 이후의 답변은 사라지며, 백업 후에 삭제한 기기는 다시 살아납니다.
+- 로그인은 모두 지워지므로 패스키로 다시 로그인해야 합니다(`--keep-sessions`로 유지할 수 있습니다). 보내지 않은 오래된 알림(Slack 게시와 업데이트 포함)은 보내지 않습니다.
+
+#### 수동으로 되돌리기
+
+먼저 서버를 중지하세요. `<data-dir>`은 자신의 경로, `<일시>`는 대피 폴더 이름으로 바꿔 주세요.
+
+**복원한 뒤 복원 전 상태로 되돌리기**(`<data-dir>/.restore-in-progress`가 없는 경우): 현재 데이터를 다른 곳으로 옮긴 다음 대피 폴더의 내용을 모두 되돌립니다. `system.sqlite-wal` 등의 보조 파일은 현재 것을 남겨 두면 손상되므로 반드시 함께 옮기세요.
+
+```bash
+cd <data-dir>
+mkdir .undo-restore
+for f in system.sqlite system.sqlite-wal system.sqlite-shm system.sqlite-journal projects files incoming; do
+  [ -e "$f" ] && mv "$f" .undo-restore/
+done
+mv .before-restore-<일시>/* ./
+```
+
+**복원이 도중에 멈춘 경우**(`.restore-in-progress`가 남아 서버가 시작되지 않는 경우): **대피 폴더에 있는 이름만** 되돌립니다. 대피 폴더에 없는 것은 원래대로 `<data-dir>`에 남아 있으므로 건드리지 않습니다.
+
+```bash
+cd <data-dir>
+cat .restore-in-progress          # 대피 폴더 확인
+mkdir .undo-restore
+for f in .before-restore-<일시>/*; do
+  name=${f##*/}
+  [ -e "$name" ] && mv "$name" .undo-restore/
+  mv "$f" "$name"
+done
+rm -rf .restore-in-progress .restore-tmp
+```
+
+되돌린 뒤에는 `doctor`로 확인한 다음 서버를 시작하세요.
+
+### 점검하기
+
+```bash
+npx -y swipe-decision-cards-mcp doctor --api-key-file api.key
+```
+
+실행 환경, 설정, API 키 파일, 데이터베이스, 대기 포트, 실행 중인 버전, 알림 대상, 등록 기기를 점검하고 `[OK|WARN|NG]`와 해결 방법을 표시합니다. 아무것도 바꾸지 않으며, 알림 URL이나 API 키는 표시하지 않습니다. 종료 코드는 문제가 없거나 경고만 있으면 0, `NG`가 있으면 2입니다.
+
+설정 항목은 **이 명령을 실행한 환경**의 인수와 환경 변수를 점검합니다. 상주 설정 파일에 쓴 값은 읽을 수 없으니 같은 값을 지정하세요. `--send-test`는 알림 대상에 테스트 알림을 1건 보내고, `--check-latest`는 npm의 최신 버전도 확인합니다(지정했을 때만 외부에 문의합니다).
+
+### 업데이트하기
+
+```bash
+npm install -g swipe-decision-cards-mcp@latest   # 0.x 버전은 npm update로는 올라가지 않는 경우가 있음
+```
+
+수동으로 업데이트하는 대신, 백업・업데이트・재시작・확인을 한 번에 실행할 수 있습니다. 재시작 방법은 환경마다 다르므로 명령을 지정합니다(`CARDS_UPDATE_CMD`, `CARDS_RESTART_CMD`로도 지정할 수 있습니다). `<라벨>`과 `<유닛>`은 자신의 이름으로 바꿔 주세요.
+
+```bash
+# 전역으로 설치한 경우(macOS의 launchd)
+swipe-decision-cards-mcp upgrade --api-key-file api.key \
+  --update-cmd 'npm install -g swipe-decision-cards-mcp@latest' \
+  --restart-cmd 'launchctl kickstart -k gui/$(id -u)/<라벨>'
+
+# 폴더에 설치한 경우(Linux의 systemd)
+npx swipe-decision-cards-mcp upgrade --api-key-file api.key \
+  --update-cmd 'npm install swipe-decision-cards-mcp@latest' \
+  --restart-cmd 'systemctl --user restart <유닛>'
+
+# 상주가 npx -y swipe-decision-cards-mcp@latest로 실행 중인 경우(재시작만으로 올라감. 올라갈 버전을 지정)
+npx -y swipe-decision-cards-mcp@latest upgrade --api-key-file api.key --expect-version <버전> \
+  --restart-cmd 'systemctl --user restart <유닛>'
+```
+
+- 지정한 `--data-dir`을 실행 중인 서버가 사용하고 있는지 확인하고, 위치를 표시합니다. 사용하고 있지 않으면 아무것도 하지 않고 종료 코드 1로 끝납니다.
+- 백업(`backup`과 같음. 버전에는 실행 중인 버전을 기록합니다)을 만든 뒤 `--update-cmd`(생략 가능)와 `--restart-cmd`를 실행하고, 서버가 기대한 버전으로 응답할 때까지 기다립니다(`--health-timeout`, 기본 60초). 기대 버전은 `--expect-version`으로 지정하며, 생략하면 업데이트 후 이 명령의 버전입니다.
+- 종료 코드: 0 성공, 1 사전 확인이나 백업 실패(아무것도 바꾸지 않음), 2 업데이트 명령 실패(재시작하지 않음), 3 재시작이나 확인 실패.
+- **실패해도 자동으로 되돌리지 않습니다.** 종료 코드 2는 서버를 재시작하지 않았으므로 데이터는 바뀌지 않았고 복원도 필요 없습니다. 3은 데이터에 문제가 있을 때만, 표시된 백업을 `restore`하세요(백업 이후의 답변은 사라집니다). 버전을 되돌리는 작업은 설치 형태에 맞춰 직접 하세요.
+- [보안 설치 가이드(영어)](docs/secure-install.md)의 구성(별도 OS 사용자)에서는 `upgrade`를 쓰지 말고, 가이드의 절차로 업데이트하세요.
 
 ---
 
@@ -306,7 +562,7 @@ npx -y swipe-decision-cards-mcp auth code    # --data-dir을 지정해 시작했
 
 | 포트 | 제공하는 것 | 공개 범위 |
 | --- | --- | --- |
-| MCP (8792) | `/mcp`(Bearer 토큰), `/uploads/<일회용 토큰>`, `/healthz` | 인터넷 공개 가능(예: Cloudflare Tunnel). 요청 수 제한은 없습니다 |
+| MCP (8792) | `/mcp`와 `/wait`(Bearer 토큰), `/uploads/<일회용 토큰>`, `/healthz` | 인터넷 공개 가능(예: Cloudflare Tunnel). 요청 수 제한은 없습니다 |
 | 웹 (8793) | 웹 화면과 답변 API | **본인의 기기만** |
 
 **웹 화면과 API는 패스키로 로그인해야 사용할 수 있습니다**(`--auth off` 제외). 이 컴퓨터의 AI 에이전트가 API를 직접 호출해도 카드에 답하거나 설정을 바꿀 수 없습니다. 웹 포트를 인터넷에 공개하지 마세요.
@@ -329,7 +585,7 @@ npx -y swipe-decision-cards-mcp auth code    # --data-dir을 지정해 시작했
 
 ## 아직 없는 것
 
-iPhone 알림 안의 답변 버튼(탭만 표시됨), AI 세션으로 결과 돌려주기(webhook), Telegram.
+iPhone 알림 안의 답변 버튼(탭만 표시됨), Telegram.
 
 ## 개발
 

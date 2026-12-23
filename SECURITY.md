@@ -13,3 +13,11 @@ The web UI needs a passkey login, but an agent with a shell running as the same 
 Until the first device is registered, anyone who can run `auth code` can register. The QR code printed by `auth code`, and the one a logged-in screen shows for another device, contain the registration code, so anyone who sees it within 5 minutes can register. Notifications never contain the code.
 
 With Slack enabled, people listed in the Slack configuration can answer cards without a passkey; the server relies on their Slack account. Anyone who can edit a listed user group is as good as an approver, and anyone who has the bot token can change what the bot's messages show. The AI that creates a card decides whether it is high-risk. See [Staying safe](docs/slack.md#6-staying-safe).
+
+API keys give access to everything the MCP port offers, including `GET /wait`. Keep the key file private. `wait --url`, `create`, `ask` and `gate` accept only https, or http on this computer, but do not otherwise authenticate the server: a process that takes the port while the server is stopped receives the key and can fake an approval.
+
+`gate` guards against accidents; it is not a sandbox. An agent with a shell can run the command without it, and the contents of scripts and the environment are not part of what is approved.
+
+The answer webhook sends only IDs and the status, signed with `CARDS_ANSWER_WEBHOOK_SECRET`. The receiver must verify the signature and read the card with `get_card` before acting.
+
+Backups made by `backup` and `upgrade` contain the push keys and subscriptions and the registered devices. Keep them private, and restore only backups you made.
