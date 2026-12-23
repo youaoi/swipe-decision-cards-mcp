@@ -181,9 +181,13 @@ export function createWebHttpServer({ store, notifier, push, auth, sso = null, c
 
   // 役割のあるプロジェクト。{ slug: 'admin' | 'high' | 'normal' }
   async function rolesOf(current) {
-    const found = await Promise.all(store.listProjects().map(async ({ slug }) =>
+    const found = await Promise.allSettled(store.listProjects().map(async ({ slug }) =>
       [slug, current.admin ? 'admin' : await sso.roleFor(current.userId, slug)]));
-    return Object.fromEntries(found.filter(([, role]) => role));
+    const roles = Object.fromEntries(found.filter((r) => r.value?.[1]).map((r) => r.value));
+    // 確かめられた分は返す。何も確かめられなければ、「役割なし」ではなく失敗として返す（画面は前の表示を残す）
+    const failed = found.find((r) => r.status === 'rejected');
+    if (failed && !Object.keys(roles).length) throw failed.reason;
+    return roles;
   }
 
   // 役割のある分だけを返す。件名や方針が、役割のない人に渡らないようにする
