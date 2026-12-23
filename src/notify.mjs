@@ -167,28 +167,31 @@ export function createNotifier({ store, ntfyUrl, webUrl, push, audience = DEFAUL
   // 回答待ちの枚数（アプリのバッジ）
   const openCount = () => openCards().length;
 
-  // 役割を確かめられない場合は、見せない
+  // true は見せる、false は役割がない、null は確かめられない（送らずに、後でやり直す）
   async function canSee(sub, slug) {
     try {
       return (await audience.canSee(sub, slug)) === true;
     } catch (error) {
       log(`[swipe-decision-cards] push permission check failed: ${error.message}`);
-      return false;
+      return null;
     }
   }
 
   // 購読の人が見られるプロジェクトのうち、slugs に含まれるものを返す
   async function visible(sub, slugs) {
     const unique = [...new Set(slugs)];
-    const allowed = await Promise.all(unique.map((slug) => canSee(sub, slug)));
-    return new Set(unique.filter((_, i) => allowed[i]));
+    const results = await Promise.all(unique.map((slug) => canSee(sub, slug)));
+    return {
+      allowed: new Set(unique.filter((_, i) => results[i])),
+      unknown: new Set(unique.filter((_, i) => results[i] === null)),
+    };
   }
 
   // 端末ごとのバッジの枚数
   async function badgeFor(sub) {
     if (!audience.owns(sub)) return 0;
     const cards = openCards();
-    const allowed = await visible(sub, cards.map((c) => c.project));
+    const { allowed } = await visible(sub, cards.map((c) => c.project));
     return cards.filter((c) => allowed.has(c.project)).length;
   }
 
@@ -341,11 +344,18 @@ export function createNotifier({ store, ntfyUrl, webUrl, push, audience = DEFAUL
     for (const pending of batchesOf(collect(pushChannel(sub), sub.normal_mode), sub.normal_mode)) {
       const badge = await badgeFor(sub);
       // 役割は送る直前に確かめる。見られない分は、件名も枚数も載せずに済みにする
-      const allowed = await visible(sub, pending.map((p) => p.project.slug));
+      const { allowed, unknown } = await visible(sub, pending.map((p) => p.project.slug));
       const target = current(sub);
       if (!target) return;
-      const batch = pending.filter((p) => allowed.has(p.project.slug));
-      for (const p of pending) if (!allowed.has(p.project.slug)) store.markNotified(p.item.id);
+      const batch = [];
+      for (const p of pending) {
+        // 確認を待つ間に回答・更新されたカードは知らせない
+        const card = store.getCard(p.card.id);
+        if (card.status !== 'open' || card.rev !== p.item.rev) store.markNotified(p.item.id);
+        else if (allowed.has(p.project.slug)) batch.push(p);
+        else if (unknown.has(p.project.slug)) store.retryNotification(p.item.id, 'permission check failed');
+        else store.markNotified(p.item.id);
+      }
       if (!batch.length) continue;
       try {
         await push.send(target, pushPayload(batch, target, badge), { urgent: batch.some((p) => p.card.urgency === 'urgent') });

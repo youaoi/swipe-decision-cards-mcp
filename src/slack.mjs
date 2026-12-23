@@ -320,7 +320,11 @@ export function createSlack({
       entry = { users: previous?.users ?? null, at: previous?.at ?? 0, tried: now() };
       entry.work = api('usergroups.users.list', { usergroup }, { timeout: CHECK_TIMEOUT })
         .then((res) => Object.assign(entry, { users: res.users ?? [], at: now() }))
-        .catch((error) => report('user group lookup failed', error));
+        .catch((error) => {
+          report('user group lookup failed', error);
+          // 消されたグループは、何度引いても同じなので、誰もいないとして扱う
+          if (error.code === 'no_such_subteam') Object.assign(entry, { users: [], at: now() });
+        });
       members.set(usergroup, entry);
     }
     await entry.work;
@@ -347,13 +351,17 @@ export function createSlack({
     return result;
   }
 
-  // 何を見せるか・知らせるかに使う役割。確かめられなければ、役割なしと同じに扱う
+  // 何を見せるか・知らせるかに使う役割。役割がなければ null、確かめられなければ例外（役割なしとは扱いを分ける）
   async function roleFor(userId, slug) {
     if (admins.includes(userId)) return 'admin';
     const found = projects.get(slug);
     if (!found) return null;
-    if (await inRoles([found.high], userId)) return 'high';
-    return await inRoles([found.normal], userId) ? 'normal' : null;
+    const high = await inRoles([found.high], userId);
+    if (high) return 'high';
+    const normal = await inRoles([found.normal], userId);
+    if (normal) return 'normal';
+    if (high === null || normal === null) throw new Error('user group lookup failed');
+    return null;
   }
 
   // ---- 受信 ----

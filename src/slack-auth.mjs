@@ -12,6 +12,7 @@ CREATE TABLE IF NOT EXISTS slack_sessions(
 const SESSION_TTL = 24 * 3600_000;
 const STATE_TTL = 10 * 60_000;
 const TICKET_TTL = 60_000;
+const DENIED_COOLDOWN = 10_000;
 // ログイン前の人も state を作れるので、ログイン中の人の分が押し出されない大きさにする
 const MAX_PENDING = 10_000;
 // __Host- は、ほかのサブドメインから同じ名前の Cookie を差し込めないようにする
@@ -115,19 +116,39 @@ export function createSlackAuth({ store, slack, clientId, clientSecret, webUrl, 
   const nameOf = (userId) =>
     db.prepare('SELECT name FROM slack_sessions WHERE user_id = ? ORDER BY expires_at DESC').get(userId)?.name ?? userId;
 
+  const unavailable = (error) => {
+    log(`[swipe-decision-cards] Slack permission check failed: ${error.message}`);
+    fail('slack.checkFailed', {}, 502);
+  };
+  // Web が使う役割と権限。Slack に確かめられなければ、502 で返す（画面は前の表示を残す）
+  const roleFor = (userId, slug) => slack.roleFor(userId, slug).catch(unavailable);
+  const permits = (userId, slug, high, options) => slack.permits(userId, slug, high, options).catch(unavailable);
+
+  // 重要な承認の拒否は少しの間覚え、同時の確認はまとめる（連打で Slack の回数制限を使い切らせない）。許可は覚えない
+  const denied = new Map();
+  const checking = new Map();
+  async function permitsHigh(userId, slug) {
+    const key = `${userId}:${slug}`;
+    if ((denied.get(key) ?? 0) > now()) return false;
+    let work = checking.get(key);
+    if (!work) {
+      work = permits(userId, slug, true, { fresh: true }).then((allowed) => {
+        for (const [k, until] of denied) if (until <= now()) denied.delete(k);
+        if (!allowed) denied.set(key, now() + DENIED_COOLDOWN);
+        return allowed;
+      }).finally(() => checking.delete(key));
+      checking.set(key, work);
+    }
+    return work;
+  }
+
   // 重要な承認（重要カードと、危険の印が付くコマンド）は、重要承認者と管理者だけ。毎回 Slack に問い合わせる
   async function checkAnswer(current, card, decision) {
     const high = decision === 'approve' && needsHighRole(card);
-    let allowed;
-    try {
-      allowed = await slack.permits(current.userId, card.project, high, { fresh: high });
-    } catch (error) {
-      log(`[swipe-decision-cards] Slack permission check failed: ${error.message}`);
-      fail('slack.checkFailed', {}, 502);
-    }
+    const allowed = high ? await permitsHigh(current.userId, card.project) : await permits(current.userId, card.project, false);
     if (!allowed) fail(high ? 'slack.notAllowedHigh' : 'slack.notAllowed', {}, 403);
     return { id: current.userId, name: current.name };
   }
 
-  return { start, callback, exchange, session, logout, nameOf, checkAnswer, roleFor: slack.roleFor, permits: slack.permits };
+  return { start, callback, exchange, session, logout, nameOf, checkAnswer, roleFor, permits };
 }

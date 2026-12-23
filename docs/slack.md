@@ -167,7 +167,7 @@ Roles are per project, as in section 3. Administrators have every project.
 - Passkeys and device registration are not used. Registered passkeys are kept, so you can go back to `--auth on`. Security notices are not shown.
 - A login lasts 24 hours. `auth reset` and `restore` end Slack logins too (`restore --keep-sessions` keeps them).
 - Push notifications cover only the projects you have a role in. A subscription belongs to one person (up to 5 each, 500 in all), and subscriptions made with a passkey login are not used in this mode. The approve and reject buttons on a notification work without a current login (for 24 hours), and the role is checked when you press one.
-- Logging out, or a login expiring, **does not stop push notifications**. Turn them off under Settings on that device (before you hand it to someone else, for example).
+- Logging out on the screen also turns off push notifications on that device. A login expiring **does not stop them**. Before you hand a device to someone else, log out or turn notifications off under Settings on it.
 - `CARDS_NTFY_URL` notifications are not filtered by role. Whoever reads that destination sees every project.
 
 ### When a role changes or someone leaves

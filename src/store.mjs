@@ -714,15 +714,16 @@ export function createStore({
 
   // 人が回答に添える画像。uploads の project を「プロジェクト/カード」にして、そのカードの回答だけで使えるようにする
   // （AI の create_card は project が一致しないので使えず、AI の送信待ちの上限にも数えない）
-  const answerScope = (slug, cardId) => `${slug}/${cardId}`;
+  // owner は Slack ログインの人。ほかの人の送信で、自分の画像が押し出されないように分ける
+  const answerScope = (slug, cardId, owner) => `${slug}/${cardId}${owner ? `/${owner}` : ''}`;
 
-  function addAnswerImage(cardId, buffer) {
+  function addAnswerImage(cardId, buffer, owner) {
     const { slug, row } = locate(cardId);
     if (row.closed) fail('error.cardClosed', {}, 409);
     if (!buffer.length || buffer.length > ANSWER_IMAGE_MAX_BYTES) fail('error.tooLarge', {}, 413);
     const type = imageType(buffer);
     if (!type) fail('error.notImage', {}, 415);
-    const scope = answerScope(slug, cardId);
+    const scope = answerScope(slug, cardId, owner);
     // 画面で外した画像はここに残るので、上限を超える分は古いものから消す
     const pending = system.prepare('SELECT id FROM uploads WHERE project = ? ORDER BY rowid').all(scope);
     for (const old of pending.slice(0, Math.max(0, pending.length - MAX_PENDING_ANSWER_IMAGES + 1))) {
@@ -748,7 +749,7 @@ export function createStore({
     .all(cardId).flatMap((r) => JSON.parse(r.attachments)).map((a) => [a.id, a]));
 
   // 全部を確かめてから移すための計画。kept は前の回答の画像、added は今回送った画像
-  function checkAnswerImages(slug, db, cardId, input) {
+  function checkAnswerImages(slug, db, cardId, input, owner) {
     if (input === undefined || input === null) return { list: [], added: [] };
     if (!Array.isArray(input) || input.length > ANSWER_IMAGE_MAX || new Set(input).size !== input.length) {
       fail('error.answerImages', { max: ANSWER_IMAGE_MAX });
@@ -758,7 +759,7 @@ export function createStore({
     const list = input.map((id) => {
       if (kept.has(id)) return kept.get(id);
       const row = system.prepare('SELECT * FROM uploads WHERE id = ?').get(String(id));
-      if (!row || row.project !== answerScope(slug, cardId) || row.expires_at < now() || !fs.existsSync(incomingPath(row.id))) {
+      if (!row || row.project !== answerScope(slug, cardId, owner) || row.expires_at < now() || !fs.existsSync(incomingPath(row.id))) {
         fail('error.imageExpired');
       }
       added.push(row.id);
@@ -1127,7 +1128,7 @@ export function createStore({
     const note = text(input.note, 'note', MAX_LIMITS.note);
     const comments = lineComments(data, input.comments);
     // 画像は回答画面からだけ
-    const images = checkAnswerImages(slug, db, cardId, via === 'web' ? input.attachments : undefined);
+    const images = checkAnswerImages(slug, db, cardId, via === 'web' ? input.attachments : undefined, actor?.id);
     if (decision === 'other' && !reasons.length && !note && !comments.length && !images.list.length) fail('error.otherNeedsReason');
     let selected = [];
     if (decision === 'approve' && via === 'web') {

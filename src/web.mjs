@@ -339,7 +339,7 @@ export function createWebHttpServer({ store, notifier, push, auth, sso = null, c
     const image = pathname.match(/^\/api\/cards\/(c_[a-f0-9]+)\/uploads$/);
     if (image) {
       await cardOf(image[1]);
-      return sendJson(res, 200, store.addAnswerImage(image[1], await readBytes(req, ANSWER_IMAGE_MAX_BYTES)));
+      return sendJson(res, 200, store.addAnswerImage(image[1], await readBytes(req, ANSWER_IMAGE_MAX_BYTES), current.userId));
     }
 
     if (pathname === '/api/push/subscribe') {

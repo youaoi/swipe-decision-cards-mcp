@@ -514,6 +514,19 @@ async function disablePush() {
   }
 }
 
+// ログアウトの前に、この端末の購読を外す。ブラウザ側で外れれば、サーバーの分は次の送信で消える
+async function dropSubscription() {
+  try {
+    const registration = await navigator.serviceWorker?.getRegistration();
+    const subscription = await registration?.pushManager?.getSubscription();
+    if (!subscription) return;
+    if (state.pushId) await api('/api/push/unsubscribe', { id: state.pushId }).catch(() => {});
+    await subscription.unsubscribe();
+  } catch (error) {
+    notify(t('push.failed', { message: error.message }));
+  }
+}
+
 async function pushRequest(url, body, done) {
   try {
     await api(url, body);
@@ -1980,7 +1993,7 @@ function accountSettings() {
 // サーバーで取り消せなかったときは、ログインしたままにする（取り消せたように見せない）
 async function logOut() {
   // Slack ログインでは、共有の端末に件名が届き続けないように、先にこの端末の通知を解除する
-  if (state.me && state.pushId) await disablePush();
+  if (state.me) await dropSubscription();
   return deviceAction('/api/auth/logout', false, () => { forget(); });
 }
 
