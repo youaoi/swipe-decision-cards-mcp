@@ -192,6 +192,8 @@ export default {
   'error.unknownField': ({ name }) => `知らない項目です: ${name}`,
   'error.fieldKind': ({ name, kind }) => `${name} は kind が ${kind} のカードだけで使えます`,
   'error.cardOutside': ({ name }) => `create_cards のカードには、外側と違う ${name} を指定できません`,
+  'diff.removeComment': 'コメントを削除',
+  'rank.drag': ({ label }) => `${label}をドラッグして並べ替え`,
   'error.cards': ({ max }) => `cards は1〜${max}件のカードの配列です`,
   'error.waitTarget': 'card か project の、どちらか一方を指定してください',
   'error.waitCards': ({ max }) => `待てるカードは${max}枚までです`,

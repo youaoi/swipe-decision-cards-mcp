@@ -190,6 +190,8 @@ export default {
   'error.unknownField': ({ name }) => `알 수 없는 항목입니다: ${name}`,
   'error.fieldKind': ({ name, kind }) => `${name} 항목은 kind 가 ${kind} 인 카드에서만 쓸 수 있습니다`,
   'error.cardOutside': ({ name }) => `create_cards 의 카드에는 바깥과 다른 ${name} 값을 지정할 수 없습니다`,
+  'diff.removeComment': '댓글 삭제',
+  'rank.drag': ({ label }) => `${label} 항목을 끌어서 순서 바꾸기`,
   'error.cards': ({ max }) => `cards는 1~${max}개의 카드 배열이어야 합니다`,
   'error.waitTarget': 'card와 project 중 하나만 지정하세요',
   'error.waitCards': ({ max }) => `기다릴 수 있는 카드는 ${max}장까지입니다`,

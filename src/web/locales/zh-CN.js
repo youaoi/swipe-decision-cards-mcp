@@ -190,6 +190,8 @@ export default {
   'error.unknownField': ({ name }) => `未知的项目：${name}`,
   'error.fieldKind': ({ name, kind }) => `${name} 只能用于 kind 为 ${kind} 的卡片`,
   'error.cardOutside': ({ name }) => `create_cards 中的卡片不能指定与外层不同的 ${name}`,
+  'diff.removeComment': '删除评论',
+  'rank.drag': ({ label }) => `拖动 ${label} 排序`,
   'error.cards': ({ max }) => `cards 必须是包含 1 到 ${max} 张卡片的数组`,
   'error.waitTarget': '请在 card 和 project 中指定其中一个',
   'error.waitCards': ({ max }) => `最多可以等待 ${max} 张卡片`,

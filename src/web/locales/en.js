@@ -190,6 +190,8 @@ export default {
   'error.unknownField': ({ name }) => `Unknown field: ${name}`,
   'error.fieldKind': ({ name, kind }) => `${name} is only for cards of kind ${kind}`,
   'error.cardOutside': ({ name }) => `A card in create_cards cannot have a different ${name}`,
+  'diff.removeComment': 'Delete comment',
+  'rank.drag': ({ label }) => `Drag ${label} to reorder`,
   'error.cards': ({ max }) => `cards must be an array of 1 to ${max} cards`,
   'error.waitTarget': 'Specify either card or project',
   'error.waitCards': ({ max }) => `Up to ${max} cards can be waited for`,

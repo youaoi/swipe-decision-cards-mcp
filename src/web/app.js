@@ -149,6 +149,7 @@ const ICONS = {
   list: 'M9 6h12M9 12h12M9 18h12M3.5 6h.01M3.5 12h.01M3.5 18h.01',
   settings: 'M10.3 4.6L10.6 2.1L13.4 2.1L13.7 4.6L16.0 5.6L18.0 4.0L20.0 6.0L18.4 8.0L19.4 10.3L21.9 10.6L21.9 13.4L19.4 13.7L18.4 16.0L20.0 18.0L18.0 20.0L16.0 18.4L13.7 19.4L13.4 21.9L10.6 21.9L10.3 19.4L8.0 18.4L6.0 20.0L4.0 18.0L5.6 16.0L4.6 13.7L2.1 13.4L2.1 10.6L4.6 10.3L5.6 8.0L4.0 6.0L6.0 4.0L8.0 5.6zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z',
   down: 'M5 9l7 7 7-7',
+  grip: 'M9 6h.01M9 12h.01M9 18h.01M15 6h.01M15 12h.01M15 18h.01',
   lock: 'M7 11V8a5 5 0 0 1 10 0v3M5 11h14v10H5z',
   alert: 'M12 3 2 20h20zM12 10v4M12 17h.01',
   clip: 'M21 11.5 12.5 20a5 5 0 0 1-7-7L14 4.5a3.5 3.5 0 0 1 5 5L10.5 18a2 2 0 0 1-3-3L15 7.5',
@@ -922,33 +923,56 @@ function diffView(card, sheet) {
     const number = line[side];
     const key = lineKey(file.path, side, number);
     const box = h('div', { class: 'line-comment' });
-    const input = () => {
-      const label = t('diff.commentAt', { file: visible(file.path), line: `${number}${side === 'old' ? t('diff.before') : ''}` });
-      const area = h('textarea', { rows: '2', maxlength: '500', 'aria-label': label, placeholder: t('diff.comment') });
+    const label = () => t('diff.commentAt', { file: visible(file.path), line: `${number}${side === 'old' ? t('diff.before') : ''}` });
+    const save = (value) => {
+      const map = drafts() ?? new Map();
+      if (value.trim()) map.set(key, { file: file.path, line: number, side, text: value });
+      else map.delete(key);
+      if (map.size) state.comments.set(commentKey(card), map);
+      else state.comments.delete(commentKey(card));
+      sheet.updatePanel?.();
+    };
+    const remove = () => h('button', {
+      class: 'remove',
+      type: 'button',
+      'aria-label': t('diff.removeComment'),
+      // 先に欄からフォーカスが外れて、ボタンが消えないようにする
+      onmousedown: (event) => event.preventDefault(),
+      onclick: () => {
+        save('');
+        fold(false);
+        box.replaceChildren();
+      },
+    }, icon('cross'));
+    // 低い画面でも書いている行が見えるように、判定ボタンと理由を畳む
+    const fold = (on) => box.closest('.dialog')?.querySelector('.panel')?.classList.toggle('commenting', on);
+    // 書き終えた欄は、ラベルにする。押すと直せる
+    const showLabel = () => box.replaceChildren(...(drafts()?.has(key)
+      ? [h('button', { class: 'comment-label', type: 'button', onclick: () => edit() }, drafts().get(key).text), remove()]
+      : []));
+    let settle;
+    const edit = () => {
+      if (box.querySelector('textarea')) return box.querySelector('textarea').focus();
+      const area = h('textarea', { rows: '2', maxlength: '500', 'aria-label': label(), placeholder: t('diff.comment') });
       area.value = drafts()?.get(key)?.text ?? '';
       autoGrow(area);
-      // 低い画面でも書いている行が見えるように、判定ボタンと理由を畳む
-      const fold = (on) => area.closest('.dialog')?.querySelector('.panel')?.classList.toggle('commenting', on);
       area.addEventListener('focus', () => {
         clearTimeout(unfold);
+        clearTimeout(settle);
         fold(true);
       });
       area.addEventListener('blur', () => {
         unfold = setTimeout(() => fold(false), 250);
+        // すぐ描き直すと、次に押そうとした行がずれる
+        settle = setTimeout(showLabel, 250);
       });
-      area.addEventListener('input', () => {
-        const map = drafts() ?? new Map();
-        if (area.value.trim()) map.set(key, { file: file.path, line: number, side, text: area.value });
-        else map.delete(key);
-        if (map.size) state.comments.set(commentKey(card), map);
-        else state.comments.delete(commentKey(card));
-        sheet.updatePanel?.();
-      });
-      return area;
+      area.addEventListener('input', () => save(area.value));
+      box.replaceChildren(area, remove());
+      return area.focus();
     };
-    if (sheet.editing && drafts()?.has(key)) box.append(input());
+    if (sheet.editing) showLabel();
     else {
-      box.append(...sent.filter((c) => !sheet.editing && c.file === file.path && c.side === side && c.line === number)
+      box.append(...sent.filter((c) => c.file === file.path && c.side === side && c.line === number)
         .map((c) => h('p', { class: 'message' }, c.text)));
     }
     return [
@@ -956,12 +980,7 @@ function diffView(card, sheet) {
         class: `diff-line ${line.kind}`,
         type: 'button',
         disabled: !sheet.editing,
-        onclick: () => {
-          if (box.querySelector('textarea')) return box.querySelector('textarea').focus();
-          const area = input();
-          box.append(area);
-          return area.focus();
-        },
+        onclick: () => edit(),
       }, h('span', { class: 'diff-number', 'aria-hidden': 'true' }, String(number)), diffText(line)),
       box,
     ];
@@ -983,6 +1002,65 @@ function diffView(card, sheet) {
 
 const optionOf = (card, value) => card.options.find((o) => o.value === value);
 
+// つまみを引くと行が指についてきて、離した位置に入る。画面の端まで引くとスクロールする
+function dragRow(event, move) {
+  const handle = event.currentTarget;
+  const row = handle.closest('li');
+  if (row.parentElement.querySelector('.dragging')) return;
+  const rows = [...row.parentElement.children];
+  const from = rows.indexOf(row);
+  const tops = rows.map((r) => r.offsetTop + r.offsetHeight / 2);
+  const scroller = row.closest('.dialog-body');
+  const startY = event.clientY;
+  const startScroll = scroller.scrollTop;
+  let pointerY = startY;
+  let to = from;
+  let frame;
+  handle.setPointerCapture(event.pointerId);
+  row.classList.add('dragging');
+  const place = () => {
+    // 一覧の外へは出さない（出すと、スクロールが伸び続ける）
+    const dy = Math.min(Math.max(pointerY - startY + scroller.scrollTop - startScroll, tops[0] - tops[from]), tops.at(-1) - tops[from]);
+    row.style.transform = `translateY(${dy}px)`;
+    const center = tops[from] + dy;
+    to = tops.reduce((best, top, i) => (Math.abs(top - center) < Math.abs(tops[best] - center) ? i : best), from);
+    const step = row.offsetHeight + 6;
+    rows.forEach((other, i) => {
+      if (other === row) return;
+      const shift = i > from && i <= to ? -step : i < from && i >= to ? step : 0;
+      other.style.transform = shift ? `translateY(${shift}px)` : '';
+    });
+  };
+  const scroll = () => {
+    if (!row.isConnected) return;
+    const box = scroller.getBoundingClientRect();
+    const speed = pointerY > box.bottom - 40 ? 8 : pointerY < box.top + 40 ? -8 : 0;
+    if (speed) {
+      scroller.scrollTop += speed;
+      place();
+    }
+    frame = requestAnimationFrame(scroll);
+  };
+  const follow = (e) => {
+    pointerY = e.clientY;
+    place();
+  };
+  const finish = (e) => {
+    cancelAnimationFrame(frame);
+    handle.removeEventListener('pointermove', follow);
+    handle.removeEventListener('pointerup', finish);
+    handle.removeEventListener('pointercancel', finish);
+    if (e.type === 'pointerup' && to !== from) return move(from, to - from);
+    row.classList.remove('dragging');
+    for (const other of rows) other.style.transform = '';
+    return undefined;
+  };
+  handle.addEventListener('pointermove', follow);
+  handle.addEventListener('pointerup', finish);
+  handle.addEventListener('pointercancel', finish);
+  frame = requestAnimationFrame(scroll);
+}
+
 function rankRows(card, values, move) {
   return h('ol', { class: 'rank' }, values.map((value, i) => {
     const found = optionOf(card, value);
@@ -995,7 +1073,13 @@ function rankRows(card, values, move) {
       disabled: i + offset < 0 || i + offset >= values.length,
       onclick: () => move(i, offset, `rank-${dir}-${value}`),
     }, icon(dir));
-    return h('li', {},
+    return h('li', { 'data-value': value },
+      move && h('span', {
+        class: 'grip',
+        role: 'img',
+        'aria-label': t('rank.drag', { label }),
+        onpointerdown: (event) => dragRow(event, move),
+      }, icon('grip')),
       h('span', { class: 'rank-number' }, String(i + 1)),
       h('span', { class: 'rank-label' }, label, found?.desc && h('small', {}, found.desc)),
       move && [button('up', -1), button('down', 1)]);
@@ -1099,10 +1183,19 @@ function kindSheet(card, sheet, redraw) {
   if (card.kind === 'datetime') return dateTimeField(card, sheet);
   if (card.kind === 'rank') {
     return rankRows(card, sheet.selected, sheet.editing && ((i, offset, focus) => {
+      // 描き直す前の見た目の位置から、新しい位置へ動かす
+      const rows = () => [...document.querySelectorAll('.dialog .rank li')];
+      const before = new Map(rows().map((row) => [row.dataset.value, row.getBoundingClientRect().top]));
       const next = [...sheet.selected];
-      [next[i], next[i + offset]] = [next[i + offset], next[i]];
+      next.splice(i + offset, 0, ...next.splice(i, 1));
       sheet.selected = next;
       redraw();
+      if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        for (const row of rows()) {
+          const dy = before.get(row.dataset.value) - row.getBoundingClientRect().top;
+          if (dy) row.animate([{ transform: `translateY(${dy}px)` }, { transform: 'none' }], { duration: 220, easing: EASE });
+        }
+      }
       // 端に着いて押せなくなったら、反対のボタンに移る
       const buttons = [...document.querySelectorAll('.dialog .rank .move')];
       const same = buttons.find((b) => b.dataset.key === focus);
