@@ -35,7 +35,7 @@ const state = {
   page: { id: null, rev: 0, n: 0 },
   choice: new Map(),
   comments: new Map(), // 差分カードの行コメントの下書き（カードID:版 ごと）
-  images: new Map(), // 回答に添える画像（カードIDごと）。sent は前の回答で送ったもの
+  images: new Map(), // 回答に添える画像の下書き（カードIDごとの { rev, list }）。空の list は「全部外した」
   uploading: new Map(), // 送っている途中の画像の枚数（カードIDごと）
   pending: new Set(),
   clipped: new Set(), // 本文が入りきらないカード（カードID:版）
@@ -328,10 +328,9 @@ async function refresh() {
     for (const key of state.comments.keys()) {
       if (!data.cards.some((c) => `${c.id}:${c.rev}` === key && c.status !== 'closed')) state.comments.delete(key);
     }
-    for (const [id, list] of state.images) {
-      const card = data.cards.find((c) => c.id === id && c.status !== 'closed');
-      // 前の回答から戻した画像は、版が変わったら持ち越さない
-      setImages(id, card ? list.filter((image) => !image.sent || image.rev === card.rev) : []);
+    // 画像は、その版の質問に添えたもの。版が変わったら持ち越さない
+    for (const [id, draft] of state.images) {
+      if (!data.cards.some((c) => c.id === id && c.rev === draft.rev && c.status !== 'closed')) state.images.delete(id);
     }
     state.settings = data.settings;
     state.push = data.push ?? [];
@@ -688,6 +687,7 @@ function tickUndo() {
 async function submit(card, body, label) {
   if (state.pending.has(card.id)) return false;
   state.pending.add(card.id);
+  const images = body.attachments && imagesOf(card.id);
   render();
   try {
     const res = await send(`/api/cards/${card.id}/answer`, { rev: card.rev, ...body },
@@ -695,7 +695,7 @@ async function submit(card, body, label) {
     if (!res) return false;
     replaceCard(res.card);
     const final = !res.undo_seconds;
-    state.undo.push({ cardId: card.id, responseId: res.response_id, until: Date.now() + (final ? 5 : res.undo_seconds) * 1000, label, decision: body.decision, rev: card.rev, comments: body.comments, images: body.attachments && imagesOf(card.id), final });
+    state.undo.push({ cardId: card.id, responseId: res.response_id, until: Date.now() + (final ? 5 : res.undo_seconds) * 1000, label, decision: body.decision, rev: card.rev, comments: body.comments, images, final });
     return true;
   } catch (error) {
     notify(error.message);
@@ -716,7 +716,7 @@ async function undo(entry = latestUndo()) {
     replaceCard(res.card);
     // 取り消した回答の行コメントは、下書きに戻す
     restoreComments({ id: entry.cardId, rev: entry.rev }, entry.comments);
-    if (entry.images) setImages(entry.cardId, entry.images.map((image) => ({ ...image, sent: false })));
+    if (entry.images) setImages({ id: entry.cardId, rev: entry.rev }, entry.images.map((image) => ({ ...image, sent: false })));
     state.focusId = entry.cardId;
     state.project = null;
     state.view = 'deck';
@@ -926,17 +926,15 @@ function restoreComments(card, comments) {
 
 const IMAGE_MAX = 4;
 
-const imagesOf = (cardId) => state.images.get(cardId) ?? [];
+const imagesOf = (cardId) => state.images.get(cardId)?.list ?? [];
 
-function setImages(cardId, list) {
-  if (list.length) state.images.set(cardId, list);
-  else state.images.delete(cardId);
-}
+// 空でも残す。消すと、開き直したときに前の回答の画像が戻ってしまう
+const setImages = (card, list) => state.images.set(card.id, { rev: card.rev, list });
 
 // 送った画像を、答え直しの下書きに戻す
 function restoreImages(card) {
-  if (state.images.has(card.id)) return;
-  setImages(card.id, (card.verdict?.attachments ?? []).map((a) => ({ id: a.id, url: fileUrl(card, a), sent: true, rev: card.rev })));
+  if (state.images.has(card.id) || !card.verdict?.attachments?.length) return;
+  setImages(card, card.verdict.attachments.map((a) => ({ id: a.id, url: fileUrl(card, a), sent: true })));
 }
 
 function drawScaled(source, width, height, edge) {
@@ -2493,7 +2491,7 @@ function answerPanel(card, sheet) {
   autoGrow(note);
   const send = h('button', { class: 'send' });
   const picker = h('input', { type: 'file', accept: 'image/*', multiple: true, hidden: true });
-  const attach = h('button', { class: 'attach', type: 'button', 'aria-label': t('sheet.attach'), onclick: () => picker.click() }, icon('clip', 'inline'));
+  const attach = h('button', { class: 'attach', type: 'button', 'aria-label': t('sheet.attach'), onclick: () => { if (!state.pending.has(card.id)) picker.click(); } }, icon('clip', 'inline'));
   const thumbs = h('div', { class: 'thumbs' });
   const uploading = () => state.uploading.get(card.id) ?? 0;
   const count = (n) => {
@@ -2503,6 +2501,10 @@ function answerPanel(card, sheet) {
   const drawThumbs = () => {
     const list = imagesOf(card.id);
     thumbs.hidden = !list.length && !uploading();
+    list.forEach((image, i) => {
+      image.thumb?.setAttribute('role', 'img');
+      image.thumb?.setAttribute('aria-label', t('sheet.imageAlt', { n: i + 1 }));
+    });
     thumbs.replaceChildren(...list.map((image, i) => h('div', { class: 'thumb' },
       image.thumb ?? h('img', { src: image.url, alt: t('sheet.imageAlt', { n: i + 1 }) }),
       h('button', {
@@ -2510,7 +2512,8 @@ function answerPanel(card, sheet) {
         type: 'button',
         'aria-label': t('sheet.removeImage'),
         onclick: () => {
-          setImages(card.id, imagesOf(card.id).filter((other) => other !== image));
+          if (state.pending.has(card.id)) return; // 送っている間は変えない
+          setImages(card, imagesOf(card.id).filter((other) => other !== image));
           drawThumbs();
           updateSend();
         },
@@ -2518,6 +2521,7 @@ function answerPanel(card, sheet) {
     attach.disabled = list.length + uploading() >= IMAGE_MAX;
   };
   picker.addEventListener('change', async () => {
+    if (state.pending.has(card.id)) return;
     const files = [...picker.files].slice(0, IMAGE_MAX - imagesOf(card.id).length - uploading());
     if (files.length < picker.files.length) notify(t('error.answerImages', { max: IMAGE_MAX }));
     picker.value = '';
@@ -2527,7 +2531,8 @@ function answerPanel(card, sheet) {
     for (const file of files) {
       try {
         const image = await uploadImage(card.id, file);
-        setImages(card.id, [...imagesOf(card.id), { ...image, rev: card.rev }]);
+        // 送っている間に版が変わったら、新しい版には付けない
+        if (cardById(card.id)?.rev === card.rev) setImages(card, [...imagesOf(card.id), image]);
       } catch (error) {
         notify(error.message);
       }
@@ -2884,7 +2889,7 @@ if ('serviceWorker' in navigator) {
       && !sent.some((s) => s.file === d.file && s.line === d.line && s.side === d.side && s.text === d.text));
   });
   const busy = () => state.sheet || state.dragging || state.pressing || state.login
-    || state.drafts.size || state.uploading.size || unsentComments() || [...state.images.values()].some((list) => list.some((i) => !i.sent)) || state.undo.length || codeActive() || editing();
+    || state.drafts.size || state.uploading.size || unsentComments() || [...state.images.values()].some((draft) => draft.list.some((i) => !i.sent)) || state.undo.length || codeActive() || editing();
   const applyUpdate = () => {
     if (updated && !busy()) location.reload();
   };
