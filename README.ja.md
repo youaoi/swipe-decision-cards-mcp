@@ -210,6 +210,7 @@ npx -y swipe-decision-cards-mcp auth code    # --data-dir を指定して起動�
 - `risk: high` のカード、`kind: "compare"`（比較判断カード）、本文が画面に収まらないカードは、詳細・比較シートを開いて承認します
 - `kind: "compare"` は1枚1問で、画像や文章案を並べて比較できます（基準画像・`focus_box` の等倍切り出し・同期ズーム／ワイプ比較モーダル・ブラインドモード・比較軸表・行差分に対応）
 - 理由や入力つきの承認は `has_conditions: true`（条件つき承認）になります
+- 送信ボタンの左のボタンで、回答に画像（PNG・JPEG・GIF・WebP）を4枚まで添付できます。画面側で長辺2000pxに縮めるため、位置情報などの EXIF は残りません。`get_card` は画像そのものを MCP の image として AI に渡します（答え直し中は渡しません）。画像つきの承認は条件つき（`has_conditions`）になり、`gate` はコマンドを実行しません。添付できるのは画面からだけで、Slack からはできません
 - 「その他」は差し戻し（`returned`）、理由が「保留」なら `hold` です
 
 ## カードの種類（コマンド・数値・日時・順位・差分）
@@ -221,8 +222,8 @@ npx -y swipe-decision-cards-mcp auth code    # --data-dir を指定して起動�
 | `command` | `command`（4,000字まで）、`cwd`（任意） | 危険な操作の印がなければスワイプ可。あれば詳細を開く | `get_card` の `command` をそのまま実行する |
 | `number` | `number: {min, max, step?, unit?}`、`predicted: ["5000"]` | 予想の値をスワイプで承認。変えるときは詳細 | `value`、`unit`、`modified` |
 | `datetime` | `predicted: ["2026-12-24T09:00:00+09:00"]`（時差が必須）、`datetime: {min?, max?}` | 同上。過去と範囲外は承認できない | `value`（UTC の ISO 8601）、`modified` |
-| `rank` | `options`（2〜6件）、`predicted`（全件を並べた順） | 同上。並べ替えは上へ・下へのボタン | `selected`、`selected_labels`、`modified` |
-| `diff` | `diff`（`git diff` の出力。50,000字、30ファイルまで） | 詳細を開いて承認。行をタップしてコメント（20件まで） | `comments: [{file, line, side, code, text}]` |
+| `rank` | `options`（2〜6件）、`predicted`（全件を並べた順） | 同上。並べ替えは上へ・下へのボタンか、行のつまみのドラッグ | `selected`、`selected_labels`、`modified` |
+| `diff` | `diff`（`git diff` の出力。50,000字、30ファイルまで） | 詳細を開いて承認。行をタップしてコメント（20件まで）。書いたコメントはラベルになり、タップで直し、×で消せる | `comments: [{file, line, side, code, text}]` |
 
 - `approved` が true でも `modified` が true なら、予想ではなく `value` か `selected` に従います
 - `command` は原文のまま保存します。削除・上書き、Git やデータベースの破壊的な操作、`sudo`、`curl … | sh`、見えない文字（`⟨U+202E⟩` のように表示）に印を付けます。**印は目安で、印がなくても安全とは限りません**。`risk` は自動では変わりません
@@ -255,7 +256,7 @@ npx -y swipe-decision-cards-mcp auth code    # --data-dir を指定して起動�
 | `create_upload` | 添付用の使い捨て URL（10分間有効）。画像20MB、動画95MB、その他50MBまで。`upload_id` は `attachments`、または `kind: "compare"` の `options[].upload_id` / `references[].upload_id` に渡す（最大12件） |
 | `create_card` | カードを作る（`kind`: `"yesno"` / `"choice"` / `"compare"` / `"command"` / `"number"` / `"datetime"` / `"rank"` / `"diff"`）。`guidelines_rev` が古いと拒否するので、AI は方針を読んでから作る |
 | `create_cards` | 1〜20枚をまとめて作る。全部作るか、1枚も作らない。`asker` と `tag` は共通の値（カードごとに上書き可） |
-| `get_card` / `list_cards` | 回答を読む（`choice` / `compare` は `verdict.selected`、`compare` は `selected_labels` / `selected_meta`、`number` / `datetime` は `verdict.value`、`diff` は `verdict.comments`、Slack 回答時は回答者 `verdict.by` も返す）。`get_card` は設定の変更リクエストの状態も返す |
+| `get_card` / `list_cards` | 回答を読む（`choice` / `compare` は `verdict.selected`、`compare` は `selected_labels` / `selected_meta`、`number` / `datetime` は `verdict.value`、`diff` は `verdict.comments`、Slack 回答時は回答者 `verdict.by` も返す）。回答に添えた画像（`verdict.attachments`）は `get_card` が返す。`get_card` は設定の変更リクエストの状態も返す |
 | `search_cards` | カードを作る前に、承認・否認が確定した過去のカードを探す（[過去の判断を探す](#過去の判断を探す)） |
 | `update_card` | 直す（`rev` が上がり、前の回答は無効）／終了にする |
 | `reply_card` | 差し戻されたカードに返事をする |

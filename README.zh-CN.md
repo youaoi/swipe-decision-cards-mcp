@@ -210,6 +210,7 @@ npx -y swipe-decision-cards-mcp auth code    # 如果启动时指定了 --data-d
 - `risk: high` 的卡片、`kind: "compare"`（对比决策卡片），以及内容超出屏幕的卡片，需要在详情/对比视图中批准
 - `kind: "compare"` 每卡一问，支持并排对比图片或文本方案（基准参考、`focus_box` 等倍裁剪、同步缩放/滑动对比弹窗、盲测模式、对比维度表和行级差异）
 - 附理由或备注的批准会标记 `has_conditions: true`
+- 用“发送”左侧的按钮，每次回答最多可附 4 张图片（PNG、JPEG、GIF、WebP）。浏览器会将长边缩小到 2000px，位置信息等 EXIF 会被去除。`get_card` 以 MCP image 的形式把图片交给 AI（修改回答期间不提供）。附图片的批准视为有条件（`has_conditions`），`gate` 不会执行命令。只能在网页界面附图，不能从 Slack 附图
 - “其他”会把卡片退回给 AI（`returned`），或搁置（`hold`）
 
 ## 卡片类型（命令、数值、日期时间、排序、差异）
@@ -221,8 +222,8 @@ npx -y swipe-decision-cards-mcp auth code    # 如果启动时指定了 --data-d
 | `command` | `command`（最多 4,000 字）、`cwd`（可选） | 没有危险操作标记时可滑动批准，有标记时打开详情 | 原样执行 `get_card` 中的 `command` |
 | `number` | `number: {min, max, step?, unit?}`、`predicted: ["5000"]` | 滑动批准预测的值。要修改时打开详情 | `value`、`unit`、`modified` |
 | `datetime` | `predicted: ["2026-12-24T09:00:00+09:00"]`（必须带时差）、`datetime: {min?, max?}` | 同上。过去的时间和超出范围的值无法批准 | `value`（UTC 的 ISO 8601）、`modified` |
-| `rank` | `options`（2–6 项）、`predicted`（按预测排列的全部项目） | 同上。用上移、下移按钮调整顺序 | `selected`、`selected_labels`、`modified` |
-| `diff` | `diff`（`git diff` 的输出，最多 50,000 字、30 个文件） | 打开详情后批准。点击行可添加评论（最多 20 条） | `comments: [{file, line, side, code, text}]` |
+| `rank` | `options`（2–6 项）、`predicted`（按预测排列的全部项目） | 同上。用上移、下移按钮或拖动行首手柄调整顺序 | `selected`、`selected_labels`、`modified` |
+| `diff` | `diff`（`git diff` 的输出，最多 50,000 字、30 个文件） | 打开详情后批准。点击行可添加评论（最多 20 条）。写好的评论显示为标签，点击可修改，按 × 删除 | `comments: [{file, line, side, code, text}]` |
 
 - `approved` 为 true 但 `modified` 为 true 时，请遵循 `value` 或 `selected`，而不是预测的值。
 - `command` 会原样保存。对删除、覆盖、Git 或数据库的破坏性操作、`sudo`、`curl … | sh`，以及不可见字符（显示为 `⟨U+202E⟩` 这样的形式），会加上标记。**标记仅供参考，没有标记也不代表安全。** `risk` 不会自动改变。
@@ -255,7 +256,7 @@ npx -y swipe-decision-cards-mcp auth code    # 如果启动时指定了 --data-d
 | `create_upload` | 获取一次性上传 URL（10 分钟）。图片 20 MB，视频 95 MB，其他文件 50 MB。`upload_id` 可传入 `attachments`，或 `kind: "compare"` 的 `options[].upload_id` / `references[].upload_id`（最多 12 个） |
 | `create_card` | 创建卡片（`kind`：`"yesno"`、`"choice"`、`"compare"`、`"command"`、`"number"`、`"datetime"`、`"rank"` 或 `"diff"`）。`guidelines_rev` 过期时会拒绝，因此 AI 会先读方针 |
 | `create_cards` | 一次创建 1–20 张卡片。要么全部创建，要么一张都不创建。`asker` 和 `tag` 为共用值（可按卡片覆盖） |
-| `get_card` / `list_cards` | 读取回答（`choice` / `compare` 返回 `verdict.selected`，`compare` 同时返回 `selected_labels` 和 `selected_meta`，`number` / `datetime` 返回 `verdict.value`，`diff` 返回 `verdict.comments`，从 Slack 回答时还会返回回答人 `verdict.by`）。`get_card` 也可读取设置变更请求的状态 |
+| `get_card` / `list_cards` | 读取回答（`choice` / `compare` 返回 `verdict.selected`，`compare` 同时返回 `selected_labels` 和 `selected_meta`，`number` / `datetime` 返回 `verdict.value`，`diff` 返回 `verdict.comments`，从 Slack 回答时还会返回回答人 `verdict.by`）。回答所附的图片（`verdict.attachments`）由 `get_card` 返回。`get_card` 也可读取设置变更请求的状态 |
 | `search_cards` | 创建卡片前，查找已确定批准或否决的过去卡片（[查找过去的判断](#查找过去的判断)） |
 | `update_card` | 修改卡片（`rev` 递增，之前的回答失效）或关闭 |
 | `reply_card` | 回复被退回的卡片 |

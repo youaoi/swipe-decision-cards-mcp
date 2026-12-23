@@ -35,6 +35,8 @@ const state = {
   page: { id: null, rev: 0, n: 0 },
   choice: new Map(),
   comments: new Map(), // 差分カードの行コメントの下書き（カードID:版 ごと）
+  images: new Map(), // 回答に添える画像（カードIDごと）。sent は前の回答で送ったもの
+  uploading: new Map(), // 送っている途中の画像の枚数（カードIDごと）
   pending: new Set(),
   clipped: new Set(), // 本文が入りきらないカード（カードID:版）
   read: new Set(), // 本文の全体を表示したカード（カードID:版）
@@ -325,6 +327,11 @@ async function refresh() {
     // 版が変わったカードのコメントの下書きは、送れないので捨てる
     for (const key of state.comments.keys()) {
       if (!data.cards.some((c) => `${c.id}:${c.rev}` === key && c.status !== 'closed')) state.comments.delete(key);
+    }
+    for (const [id, list] of state.images) {
+      const card = data.cards.find((c) => c.id === id && c.status !== 'closed');
+      // 前の回答から戻した画像は、版が変わったら持ち越さない
+      setImages(id, card ? list.filter((image) => !image.sent || image.rev === card.rev) : []);
     }
     state.settings = data.settings;
     state.push = data.push ?? [];
@@ -688,7 +695,7 @@ async function submit(card, body, label) {
     if (!res) return false;
     replaceCard(res.card);
     const final = !res.undo_seconds;
-    state.undo.push({ cardId: card.id, responseId: res.response_id, until: Date.now() + (final ? 5 : res.undo_seconds) * 1000, label, decision: body.decision, rev: card.rev, comments: body.comments, final });
+    state.undo.push({ cardId: card.id, responseId: res.response_id, until: Date.now() + (final ? 5 : res.undo_seconds) * 1000, label, decision: body.decision, rev: card.rev, comments: body.comments, images: body.attachments && imagesOf(card.id), final });
     return true;
   } catch (error) {
     notify(error.message);
@@ -709,6 +716,7 @@ async function undo(entry = latestUndo()) {
     replaceCard(res.card);
     // 取り消した回答の行コメントは、下書きに戻す
     restoreComments({ id: entry.cardId, rev: entry.rev }, entry.comments);
+    if (entry.images) setImages(entry.cardId, entry.images.map((image) => ({ ...image, sent: false })));
     state.focusId = entry.cardId;
     state.project = null;
     state.view = 'deck';
@@ -745,6 +753,11 @@ async function act(card, decision, method) {
     } else {
       openSheet(card.id, 'reject');
     }
+    return;
+  }
+  // 添えかけの画像は、シートから一緒に送る。ここで送ると、画像のない（条件のない）回答になる
+  if (imagesOf(card.id).length || state.uploading.has(card.id)) {
+    openSheet(card.id, decision);
     return;
   }
   if (decision === 'reject' && card.kind === 'choice') {
@@ -908,6 +921,63 @@ function restoreComments(card, comments) {
     lineKey(c.file, c.side, c.line), { file: c.file, line: c.line, side: c.side, text: c.text },
   ])));
 }
+
+// ---- 回答に添える画像 ----
+
+const IMAGE_MAX = 4;
+const IMAGE_EDGE = 2000; // AI が受け取れる大きさに収める
+
+const imagesOf = (cardId) => state.images.get(cardId) ?? [];
+
+function setImages(cardId, list) {
+  if (list.length) state.images.set(cardId, list);
+  else state.images.delete(cardId);
+}
+
+// 送った画像を、答え直しの下書きに戻す
+function restoreImages(card) {
+  if (state.images.has(card.id)) return;
+  setImages(card.id, (card.verdict?.attachments ?? []).map((a) => ({ id: a.id, url: fileUrl(card, a), sent: true, rev: card.rev })));
+}
+
+function drawScaled(source, width, height, edge) {
+  const scale = Math.min(1, edge / Math.max(width, height));
+  const canvas = h('canvas');
+  canvas.width = Math.max(1, Math.round(width * scale));
+  canvas.height = Math.max(1, Math.round(height * scale));
+  const context = canvas.getContext('2d');
+  context.fillStyle = '#ffffff'; // JPEG は透明を持てない
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  context.drawImage(source, 0, 0, canvas.width, canvas.height);
+  return canvas;
+}
+
+// 縮めて作り直す。位置情報などの EXIF は、ここで落ちる
+async function uploadImage(cardId, file) {
+  const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' }).catch(() => null);
+  if (!bitmap) throw new Error(t('error.notImage'));
+  const canvas = drawScaled(bitmap, bitmap.width, bitmap.height, IMAGE_EDGE);
+  bitmap.close();
+  const blobOf = (type) => new Promise((resolve) => canvas.toBlob(resolve, type, 0.85));
+  // スクリーンショットは PNG のままが読みやすい。大きければ JPEG にする
+  let blob = file.type === 'image/png' ? await blobOf('image/png') : null;
+  if (!blob || blob.size > 3 * 1024 * 1024) blob = await blobOf('image/jpeg');
+  const token = localStorage.getItem(TOKEN);
+  const res = await fetch(`/api/cards/${cardId}/uploads`, {
+    method: 'POST',
+    headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), 'content-type': blob.type, 'x-cards-client': 'web' },
+    body: blob,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
+  return { id: data.id, thumb: drawScaled(canvas, canvas.width, canvas.height, 192) };
+}
+
+const sentImages = (card, list) => list?.length > 0 && h('div', { class: 'thumbs' }, list.map((image, i) => {
+  const url = fileUrl(card, image);
+  return h('a', { class: 'thumb', href: url, target: '_blank', rel: 'noopener' },
+    h('img', { src: url, alt: t('sheet.imageAlt', { n: i + 1 }) }));
+}));
 
 const draftComments = (card) => [...(state.comments.get(commentKey(card))?.values() ?? [])].filter((c) => c.text.trim());
 
@@ -2423,9 +2493,57 @@ function answerPanel(card, sheet) {
   note.value = sheet.note;
   autoGrow(note);
   const send = h('button', { class: 'send' });
+  const picker = h('input', { type: 'file', accept: 'image/*', multiple: true, hidden: true });
+  const attach = h('button', { class: 'attach', type: 'button', 'aria-label': t('sheet.attach'), onclick: () => picker.click() }, icon('clip', 'inline'));
+  const thumbs = h('div', { class: 'thumbs' });
+  const uploading = () => state.uploading.get(card.id) ?? 0;
+  const count = (n) => {
+    if (uploading() + n > 0) state.uploading.set(card.id, uploading() + n);
+    else state.uploading.delete(card.id);
+  };
+  const drawThumbs = () => {
+    const list = imagesOf(card.id);
+    thumbs.hidden = !list.length && !uploading();
+    thumbs.replaceChildren(...list.map((image, i) => h('div', { class: 'thumb' },
+      image.thumb ?? h('img', { src: image.url, alt: t('sheet.imageAlt', { n: i + 1 }) }),
+      h('button', {
+        class: 'remove',
+        type: 'button',
+        'aria-label': t('sheet.removeImage'),
+        onclick: () => {
+          setImages(card.id, imagesOf(card.id).filter((other) => other !== image));
+          drawThumbs();
+          updateSend();
+        },
+      }, icon('cross')))), uploading() ? h('span', { class: 'note' }, t('sheet.uploading')) : '');
+    attach.disabled = list.length + uploading() >= IMAGE_MAX;
+  };
+  picker.addEventListener('change', async () => {
+    const files = [...picker.files].slice(0, IMAGE_MAX - imagesOf(card.id).length - uploading());
+    if (files.length < picker.files.length) notify(t('error.answerImages', { max: IMAGE_MAX }));
+    picker.value = '';
+    count(files.length);
+    drawThumbs();
+    updateSend();
+    for (const file of files) {
+      try {
+        const image = await uploadImage(card.id, file);
+        setImages(card.id, [...imagesOf(card.id), { ...image, rev: card.rev }]);
+      } catch (error) {
+        notify(error.message);
+      }
+      count(-1);
+      // 閉じて開き直していても、今のシートを描き直す
+      if (state.sheet?.cardId === card.id) {
+        state.sheet.drawThumbs?.();
+        state.sheet.updatePanel?.();
+      }
+    }
+  });
+  sheet.drawThumbs = drawThumbs;
 
   const unopened = h('p', { class: 'note unopened' });
-  const panel = h('div', { class: 'panel' }, decisions, reasons, note, unopened, send);
+  const panel = h('div', { class: 'panel' }, decisions, reasons, thumbs, note, unopened, h('div', { class: 'send-row' }, attach, send), picker);
   // ボタンを毎回作り直さず属性だけ変えることで、色の変化を滑らかにする
   const choiceButtons = [['reject', 'cross'], ['other', 'up'], ['approve', 'check']].map(([key, iconName]) => {
     const item = roundButton(key, iconName, t(`decision.${key}`), () => {
@@ -2463,7 +2581,7 @@ function answerPanel(card, sheet) {
   };
   const updateSend = () => {
     const commented = card.kind === 'diff' ? draftComments(card).length : 0;
-    const filled = Boolean(sheet.reason || sheet.note.trim() || commented);
+    const filled = Boolean(sheet.reason || sheet.note.trim() || commented || imagesOf(card.id).length);
     send.textContent = t({
       approve: filled ? 'sheet.approveWith' : 'sheet.approve',
       reject: 'sheet.reject',
@@ -2474,7 +2592,8 @@ function answerPanel(card, sheet) {
       unopened.textContent = sheet.decision === 'approve' && rest > 0 ? t('diff.unopened', { count: rest }) : '';
     }
     if (commented > 20) send.textContent = t('diff.commentsMax');
-    send.disabled = (sheet.decision === 'other' && !filled)
+    send.disabled = uploading() > 0
+      || (sheet.decision === 'other' && !filled)
       || commented > 20
       || (card.kind === 'compare' && sheet.decision === 'approve' && !sheet.selected.length)
       || (sheet.decision === 'approve' && Boolean(valueError(card, sheet.selected)));
@@ -2512,6 +2631,8 @@ function answerPanel(card, sheet) {
       note: sheet.note.trim(),
       shown: card.kind,
     };
+    const images = imagesOf(card.id);
+    if (images.length) body.attachments = images.map((image) => image.id);
     if (hasSelected(card) && sheet.decision === 'approve') body.selected = sheet.selected;
     if (card.kind === 'diff') body.comments = draftComments(card);
     const label = sheet.decision === 'approve'
@@ -2520,12 +2641,14 @@ function answerPanel(card, sheet) {
     // rev はシートを開いた時点の値を送る（読んでいない内容には回答しない）
     if (await submit(card, body, label)) {
       state.comments.delete(commentKey(card));
+      state.images.delete(card.id);
       closeSheet();
     } else if (state.sheet === sheet) {
       if (cardById(card.id)?.rev !== card.rev) openSheet(card.id, sheet.decision, sheet.note, true);
       else updateSend();
     }
   });
+  drawThumbs();
   update();
   return panel;
 }
@@ -2578,7 +2701,10 @@ function openSheet(cardId, decision, draft = '', forceEdit = false) {
     updatePanel: null,
   };
   state.sheet = sheet;
-  if (sheet.editing && card.status !== 'open') restoreComments(card, card.verdict?.comments);
+  if (sheet.editing && card.status !== 'open') {
+    restoreComments(card, card.verdict?.comments);
+    restoreImages(card);
+  }
 
   const options = h('div');
   const drawOptions = () => options.replaceChildren(...(
@@ -2630,6 +2756,7 @@ function openSheet(cardId, decision, draft = '', forceEdit = false) {
           onclick: () => {
             sheet.editing = true;
             restoreComments(card, card.verdict?.comments);
+            restoreImages(card);
             drawOptions();
             const next = answerPanel(card, sheet);
             footEl.replaceWith(next);
@@ -2653,6 +2780,7 @@ function openSheet(cardId, decision, draft = '', forceEdit = false) {
     h('button', { class: 'close', 'aria-label': t('close'), onclick: closeSheet }, icon('cross'))),
   h('div', { class: 'dialog-body' },
     verdictBanner(card, tone),
+    tone && sentImages(card, card.verdict?.attachments),
     h('div', { class: 'card-head' }, h('span', { class: 'badge' }, `${project.emoji} ${project.name}`), h('span', { class: 'asker' }, askerText(card))),
     chips(card),
     h('p', { class: 'question' }, card.question),
@@ -2665,7 +2793,7 @@ function openSheet(cardId, decision, draft = '', forceEdit = false) {
       h('figcaption', {}, a.caption || a.name)))),
     card.kind !== 'compare' && h('p', { class: 'reason' }, `${t('yesArrow', { label: card.yes_label })} ／ ${t('yesReason', { reason: card.yes_reason })}`),
     card.messages.map((m) => h('p', { class: 'message' }, t('sheet.message', { date: dateText(m.created_at), text: m.text }))),
-    past.map((r) => h('p', { class: 'history' }, t('sheet.history', { text: verdictText(card, r) })))),
+    past.map((r) => [h('p', { class: 'history' }, t('sheet.history', { text: verdictText(card, r) })), sentImages(card, r.attachments)])),
   footEl);
   const backdrop = h('div', { class: 'backdrop', onclick: closeSheet });
   // 開いたまま作り直すときは、出現の動きを繰り返さない
@@ -2757,7 +2885,7 @@ if ('serviceWorker' in navigator) {
       && !sent.some((s) => s.file === d.file && s.line === d.line && s.side === d.side && s.text === d.text));
   });
   const busy = () => state.sheet || state.dragging || state.pressing || state.login
-    || state.drafts.size || unsentComments() || state.undo.length || codeActive() || editing();
+    || state.drafts.size || state.uploading.size || unsentComments() || [...state.images.values()].some((list) => list.some((i) => !i.sent)) || state.undo.length || codeActive() || editing();
   const applyUpdate = () => {
     if (updated && !busy()) location.reload();
   };

@@ -10,6 +10,7 @@ import { deviceName } from './auth.mjs';
 import { PROJECT_SAFETY } from './changes.mjs';
 import { UserError, fail } from './errors.mjs';
 import { canAct } from './push.mjs';
+import { ANSWER_IMAGE_MAX_BYTES } from './rules.mjs';
 import { registerUrl } from './setup-qr.mjs';
 import { needsDetail } from './web/kinds.js';
 import { LANGUAGES, translator } from './web/i18n.js';
@@ -66,17 +67,22 @@ const sendJson = (res, status, body) => {
   return true;
 };
 
-async function readJson(req) {
+async function readBytes(req, max) {
   const chunks = [];
   let size = 0;
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > 64 * 1024) fail('error.tooLarge', {}, 413);
+    if (size > max) fail('error.tooLarge', {}, 413);
     chunks.push(chunk);
   }
+  return Buffer.concat(chunks);
+}
+
+async function readJson(req) {
+  const bytes = await readBytes(req, 64 * 1024);
   let body;
   try {
-    body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+    body = JSON.parse(bytes.toString('utf8') || '{}');
   } catch {
     body = null;
   }
@@ -155,11 +161,14 @@ export function createWebHttpServer({ store, notifier, push, auth, changes, stri
     return { rpID: 'localhost', origin: `http://localhost:${server.address().port}` };
   }
 
-  // 添付は、認証が有効なら期限つきの署名 URL で配る
-  const withFileUrls = (card) => ({
-    ...card,
-    attachments: card.attachments.map((a) => ({ ...a, url: auth.signFile(`/files/${card.project}/${a.id}`) })),
-  });
+  // 添付は、認証が有効なら期限つきの署名 URL で配る。回答に添えた画像も同じ
+  const withFileUrls = (card) => {
+    const signed = (list) => list?.map((a) => ({ ...a, url: auth.signFile(`/files/${card.project}/${a.id}`) }));
+    const withImages = (r) => (r?.attachments ? { ...r, attachments: signed(r.attachments) } : r);
+    return { ...card, attachments: signed(card.attachments), verdict: withImages(card.verdict), history: card.history.map(withImages) };
+  };
+  // 回答と取り消しの返事にも、画像の URL を付ける
+  const answered = (result) => (auth ? { ...result, card: withFileUrls(result.card) } : result);
 
   function state(current) {
     const cards = store.listCards({}, 'human');
@@ -261,10 +270,12 @@ export function createWebHttpServer({ store, notifier, push, auth, changes, stri
         const card = store.getCard(answer[1], 'human');
         return card.risk === 'high' || needsDetail(card);
       });
-      return sendJson(res, 200, store.answer(answer[1], body, 'web'));
+      return sendJson(res, 200, answered(store.answer(answer[1], body, 'web')));
     }
     const undo = pathname.match(/^\/api\/cards\/(c_[a-f0-9]+)\/undo$/);
-    if (undo) return sendJson(res, 200, store.undo(undo[1], (await readJson(req)).response_id));
+    if (undo) return sendJson(res, 200, answered(store.undo(undo[1], (await readJson(req)).response_id)));
+    const image = pathname.match(/^\/api\/cards\/(c_[a-f0-9]+)\/uploads$/);
+    if (image) return sendJson(res, 200, store.addAnswerImage(image[1], await readBytes(req, ANSWER_IMAGE_MAX_BYTES)));
     const project = pathname.match(/^\/api\/projects\/([a-z0-9-]+)$/);
     if (project) {
       const found = store.getProject(project[1]);

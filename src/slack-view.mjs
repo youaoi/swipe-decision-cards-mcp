@@ -147,6 +147,7 @@ function resultText(card, t, lang) {
     reasons.length ? reasons.join(t('listSeparator')) : '',
     note,
     ...(verdict.comments ?? []).map((c) => `${visible(c.file)}:${c.line} ${c.text}`),
+    verdict.attachments ? t('slack.images', { count: verdict.attachments.length }) : '',
     by ? t('slack.by', { name: by.name }) : t('slack.byWeb'),
   ].filter(Boolean).join('\n');
 }

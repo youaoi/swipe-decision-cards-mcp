@@ -12,6 +12,8 @@ import {
   PROJECT_EMOJIS,
   UPLOAD_LIMITS,
   limitsFor,
+  ANSWER_IMAGE_MAX,
+  ANSWER_IMAGE_MAX_BYTES,
 } from './rules.mjs';
 import { LANGUAGES, LOCALES, translator } from './web/i18n.js';
 import { findLine, parseDiff } from './web/diff.js';
@@ -97,6 +99,18 @@ const hasColumns = (db, table, names) => {
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 const MAX_PENDING_UPLOADS = 20;
+// 1枚のカードの回答に添える画像の、送る前のもの（付け直しの分を含む）
+const MAX_PENDING_ANSWER_IMAGES = 12;
+
+// 画像かどうかは、名前ではなく先頭のバイトで決める
+function imageType(buffer) {
+  const head = buffer.subarray(0, 12).toString('latin1');
+  if (head.startsWith('\x89PNG\r\n\x1a\n')) return { mime: 'image/png', ext: 'png' };
+  if (head.startsWith('\xff\xd8\xff')) return { mime: 'image/jpeg', ext: 'jpg' };
+  if (head.startsWith('GIF87a') || head.startsWith('GIF89a')) return { mime: 'image/gif', ext: 'gif' };
+  if (head.startsWith('RIFF') && head.slice(8) === 'WEBP') return { mime: 'image/webp', ext: 'webp' };
+  return null;
+}
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
 
 const MIME_BY_EXT = {
@@ -479,6 +493,8 @@ export function createStore({
       }
       // 差分カードの行コメント。読み取り専用では足さない（列がなくても読める）
       if (!readOnly && !hasColumns(db, 'responses', ['comments'])) db.exec('ALTER TABLE responses ADD COLUMN comments TEXT');
+      // 回答に添えた画像
+      if (!readOnly && !hasColumns(db, 'responses', ['attachments'])) db.exec('ALTER TABLE responses ADD COLUMN attachments TEXT');
       projectDbs.set(slug, db);
     }
     return db;
@@ -692,6 +708,61 @@ export function createStore({
     system.prepare('UPDATE uploads SET size = ?, expires_at = ? WHERE id = ?').run(size, now() + 24 * 3600_000, id);
   }
 
+  // 人が回答に添える画像。uploads の project を「プロジェクト/カード」にして、そのカードの回答だけで使えるようにする
+  // （AI の create_card は project が一致しないので使えず、AI の送信待ちの上限にも数えない）
+  const answerScope = (slug, cardId) => `${slug}/${cardId}`;
+
+  function addAnswerImage(cardId, buffer) {
+    const { slug, row } = locate(cardId);
+    if (row.closed) fail('error.cardClosed', {}, 409);
+    if (!buffer.length || buffer.length > ANSWER_IMAGE_MAX_BYTES) fail('error.tooLarge', {}, 413);
+    const type = imageType(buffer);
+    if (!type) fail('error.notImage', {}, 415);
+    const scope = answerScope(slug, cardId);
+    // 画面で外した画像はここに残るので、上限を超える分は古いものから消す
+    const pending = system.prepare('SELECT id FROM uploads WHERE project = ? ORDER BY rowid').all(scope);
+    for (const old of pending.slice(0, Math.max(0, pending.length - MAX_PENDING_ANSWER_IMAGES + 1))) {
+      fs.rmSync(incomingPath(old.id), { force: true });
+      system.prepare('DELETE FROM uploads WHERE id = ?').run(old.id);
+    }
+    const id = `up_${randomId()}`;
+    const name = `image.${type.ext}`;
+    try {
+      fs.writeFileSync(incomingPath(id), buffer, { mode: 0o600, flag: 'wx' });
+      system.prepare('INSERT INTO uploads VALUES(?,NULL,?,?,?,?,?,?)')
+        .run(id, scope, name, type.mime, 'image', buffer.length, now() + 24 * 3600_000);
+    } catch (error) {
+      // 行がないファイルは掃除されないので、ここで消す
+      fs.rmSync(incomingPath(id), { force: true });
+      throw error;
+    }
+    return { id, name, mime: type.mime, size: buffer.length };
+  }
+
+  // このカードの回答に添えられた画像（取り消した回答のものも、付け直しに使える）
+  const answeredImages = (db, cardId) => new Map(db.prepare('SELECT attachments FROM responses WHERE card_id = ? AND attachments IS NOT NULL')
+    .all(cardId).flatMap((r) => JSON.parse(r.attachments)).map((a) => [a.id, a]));
+
+  // 全部を確かめてから移すための計画。kept は前の回答の画像、added は今回送った画像
+  function checkAnswerImages(slug, db, cardId, input) {
+    if (input === undefined || input === null) return { list: [], added: [] };
+    if (!Array.isArray(input) || input.length > ANSWER_IMAGE_MAX || new Set(input).size !== input.length) {
+      fail('error.answerImages', { max: ANSWER_IMAGE_MAX });
+    }
+    const kept = answeredImages(db, cardId);
+    const added = [];
+    const list = input.map((id) => {
+      if (kept.has(id)) return kept.get(id);
+      const row = system.prepare('SELECT * FROM uploads WHERE id = ?').get(String(id));
+      if (!row || row.project !== answerScope(slug, cardId) || row.expires_at < now() || !fs.existsSync(incomingPath(row.id))) {
+        fail('error.imageExpired');
+      }
+      added.push(row.id);
+      return { id: row.id, name: row.filename, mime: row.mime, size: row.size };
+    });
+    return { list, added };
+  }
+
   function collectAttachments(slug, cardId, inputAttachments, data) {
     if (inputAttachments !== undefined && inputAttachments !== null && !Array.isArray(inputAttachments)) {
       fail('error.attachments');
@@ -750,7 +821,14 @@ export function createStore({
 
   function attachmentFile(slug, id) {
     getProject(slug);
-    const row = projectDb(slug).prepare('SELECT * FROM attachments WHERE id = ?').get(String(id));
+    const db = projectDb(slug);
+    let row = db.prepare('SELECT * FROM attachments WHERE id = ?').get(String(id));
+    if (!row) {
+      for (const response of db.prepare('SELECT card_id, attachments FROM responses WHERE instr(attachments, ?) > 0').all(String(id))) {
+        const image = JSON.parse(response.attachments).find((a) => a.id === id);
+        if (image) row = { ...image, kind: 'image', card_id: response.card_id };
+      }
+    }
     if (!row) fail('error.attachmentNotFound', {}, 404);
     return { ...row, filePath: path.join(filesDir, slug, row.card_id, row.id) };
   }
@@ -780,6 +858,7 @@ export function createStore({
         note: r.note,
         selected: JSON.parse(r.selected),
         comments: r.comments ? JSON.parse(r.comments) : undefined,
+        attachments: r.attachments ? JSON.parse(r.attachments) : undefined,
         via: r.via,
         by: r.actor ? JSON.parse(r.actor) : undefined,
         created_at: r.created_at,
@@ -796,11 +875,12 @@ export function createStore({
       approved: current.decision === 'approve',
       decision: current.decision,
       has_conditions: current.decision === 'approve'
-        && (current.reasons.length > 0 || current.note !== '' || Boolean(current.comments)),
+        && (current.reasons.length > 0 || current.note !== '' || Boolean(current.comments) || Boolean(current.attachments)),
       reasons: current.reasons,
       note: current.note,
       selected: current.selected,
       comments: current.comments,
+      attachments: current.attachments,
       answered_rev: current.rev,
       answered_at: current.created_at,
       via: current.via,
@@ -1042,7 +1122,9 @@ export function createStore({
     if (reasons.some((r) => !allowed.includes(r))) fail('error.reasonUnknown');
     const note = text(input.note, 'note', MAX_LIMITS.note);
     const comments = lineComments(data, input.comments);
-    if (decision === 'other' && !reasons.length && !note && !comments.length) fail('error.otherNeedsReason');
+    // 画像は回答画面からだけ
+    const images = checkAnswerImages(slug, db, cardId, via === 'web' ? input.attachments : undefined);
+    if (decision === 'other' && !reasons.length && !note && !comments.length && !images.list.length) fail('error.otherNeedsReason');
     let selected = [];
     if (decision === 'approve' && via === 'web') {
       // 更新前から開いている画面は、中身や値を出さないまま承認できてしまう
@@ -1087,11 +1169,25 @@ export function createStore({
     const at = now();
     // Slack には取り消しの秒読みがないので、回答はその場で確定する
     const effectiveAt = via === 'slack' ? at : at + undoSeconds * 1000;
-    const result = db.prepare(`INSERT INTO responses(card_id, card_rev, decision, reasons, note, selected, via, created_at, effective_at, actor, comments)
-      VALUES(?,?,?,?,?,?,?,?,?,?,?)`)
-      .run(cardId, row.rev, decision, JSON.stringify(reasons), note, JSON.stringify(selected), via,
-        new Date(at).toISOString(), effectiveAt, actor ? JSON.stringify(actor) : null,
-        comments.length ? JSON.stringify(comments) : null);
+    const dir = path.join(filesDir, slug, cardId);
+    const moved = [];
+    let result;
+    try {
+      for (const id of images.added) {
+        fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+        fs.renameSync(incomingPath(id), path.join(dir, id));
+        moved.push(id);
+      }
+      result = db.prepare(`INSERT INTO responses(card_id, card_rev, decision, reasons, note, selected, via, created_at, effective_at, actor, comments, attachments)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`)
+        .run(cardId, row.rev, decision, JSON.stringify(reasons), note, JSON.stringify(selected), via,
+          new Date(at).toISOString(), effectiveAt, actor ? JSON.stringify(actor) : null,
+          comments.length ? JSON.stringify(comments) : null, images.list.length ? JSON.stringify(images.list) : null);
+    } catch (error) {
+      for (const id of moved) fs.renameSync(path.join(dir, id), incomingPath(id));
+      throw error;
+    }
+    for (const id of moved) system.prepare('DELETE FROM uploads WHERE id = ?').run(id);
     changed(cardId);
     return { response_id: Number(result.lastInsertRowid), undo_seconds: via === 'slack' ? 0 : undoSeconds, card: getCard(cardId, 'human') };
   }
@@ -1288,7 +1384,7 @@ export function createStore({
   return {
     db: system, addNotice, dueNotices, markNotice, retryNotice, authNotices, lastNoticeId,
     language, listProjects, getProject, updateProject, getSettings, updateSettings, pendingNotifications, postpone,
-    createUpload, claimUpload, finishUpload, attachmentFile,
+    createUpload, claimUpload, finishUpload, attachmentFile, addAnswerImage,
     getCard, listCards, createCard, createCards, updateCard, replyCard, answeredSince, now, repairCardIndex,
     answer, undo, subscribe,
     queueAnswerEvent, dueAnswerEvents, markAnswerEvent, postponeAnswerEvent, retryAnswerEvent, expireAnswerEvents,
