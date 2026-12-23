@@ -921,9 +921,12 @@ function projectFilters() {
       render();
     },
   }, `${label} ${count}`);
+  // カードのタブには、回答待ちが残っているプロジェクトだけを並べる
+  const shown = orderedProjects().filter((p) => !p.paused
+    && (state.view !== 'deck' || open.some((c) => c.project === p.slug)));
   return h('div', { class: 'filters' },
     item(null, t('filter.all'), open.length),
-    orderedProjects().filter((p) => !p.paused).map((p) => item(p.slug, `${p.emoji} ${p.name}`, open.filter((c) => c.project === p.slug).length, p.color)),
+    shown.map((p) => item(p.slug, `${p.emoji} ${p.name}`, open.filter((c) => c.project === p.slug).length, p.color)),
   );
 }
 
@@ -2041,6 +2044,9 @@ const editing = () => state.view === 'settings' && shown.view === 'settings'
 
 function render() {
   if (state.dragging || editing()) return;
+  // カードのタブで、選んでいたプロジェクトの回答待ちがなくなったら「すべて」に戻す
+  if (state.view === 'deck' && state.loaded && state.project
+    && !activeCards().some((c) => c.status === 'open' && c.project === state.project)) state.project = null;
   const key = renderKey();
   if (key === state.rendered) return;
   state.rendered = key;

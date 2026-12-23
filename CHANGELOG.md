@@ -6,6 +6,7 @@
 - With `--auth slack`, high-risk cards and `command` cards with a highlighted operation can be approved only by high-risk approvers and administrators, and settings, projects and change requests are for administrators. Slack buttons are unchanged: `--allow-high-risk-slack` is still a separate option.
 - With `--auth slack`, push notifications are sent per person and only for projects they have a role in. Subscriptions made with a passkey login are not used in this mode, and the other way round.
 - `auth reset` and `restore` also end Slack logins.
+- Cards tab: the project bar now lists only projects that still have cards waiting.
 
 ## 0.13.0
 
