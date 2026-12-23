@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.13.0
 
 - While an answer is being changed (during the undo time), `verdict.changing` is true and `wait` keeps waiting, so the agent does not act on the earlier approval.
 - New command `backup [--out <dir>]` copies the cards, attachments and settings into a folder with a manifest and SHA-256 checksums while the server keeps running. `restore <dir> [--yes]` verifies the backup, refuses while the data is in use, moves the current data aside instead of deleting it, clears logins (`--keep-sessions` keeps them) and unsent notifications (including Slack posts). It only restores into a new, empty or data directory, needs `--force-damaged` when the current database cannot be checked, and leaves a marker so that the server does not start after an interrupted restore. Without `--yes` it only shows what would be restored (exit 2). Backups contain push keys and registered devices; the API key file and the Slack config are not included.
