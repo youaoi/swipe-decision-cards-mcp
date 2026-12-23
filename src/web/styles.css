@@ -313,6 +313,7 @@ main.login > :last-child { margin-bottom: auto; }
 .login code { display: block; padding: 8px; border-radius: 8px; background: var(--sunken); font-size: 13px; overflow-wrap: anywhere; user-select: all; -webkit-user-select: all; }
 .login .field input, .code { font-size: 24px; font-weight: 800; letter-spacing: .2em; text-align: center; }
 .button.wide { width: 100%; min-height: 44px; align-self: stretch; }
+a.button.link { display: flex; align-items: center; justify-content: center; gap: 6px; color: var(--on-accent); text-decoration: none; }
 .button.reject, .button.approve { flex: 1; min-height: 44px; border-width: 2px; }
 .button.reject { border-color: var(--no); color: var(--no); }
 .button.approve { border-color: var(--yes); color: var(--yes); }

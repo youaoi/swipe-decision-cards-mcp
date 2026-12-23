@@ -5,7 +5,7 @@ import { attachSwipe, playSwipe, settle } from '/swipe.js';
 import { detectDanger, markParts, visible } from '/danger.js';
 import { fileStates, parseDiff } from '/diff.js';
 import {
-  VALUE_KINDS, commandWarnings, constraintTexts, dateTimeProblem, dateTimeText, needsDetail, numberText, parseNumber, sheetOnly, titleText, valueText,
+  VALUE_KINDS, commandWarnings, constraintTexts, dateTimeProblem, dateTimeText, needsDetail, needsHighRole, numberText, parseNumber, sheetOnly, titleText, valueText,
 } from '/kinds.js';
 
 const $ = (id) => document.getElementById(id);
@@ -62,6 +62,9 @@ const state = {
   nonce: null, // strict の確認に使う一度きりの値
   code: null, // この画面で出した登録コード
   linkedCode: null, // QR コードから開いたときの登録コード
+  me: null, // Slack ログインのときの、自分の名前と役割（それ以外は null）
+  slackTicket: null, // Slack から戻ってきたときの引換券
+  slackError: null,
 };
 
 const TOKEN = 'cards.session';
@@ -188,6 +191,10 @@ const activeCards = () => state.cards.filter((c) => !projectOf(c.project)?.pause
 const askerText = (card) => (card.source ? t('asker', { asker: card.asker, source: card.source }) : card.asker);
 const needsSheet = (card) => card.kind === 'compare' || sheetOnly(card)
   || (card.risk === 'high' && !projectOf(card.project).allow_swipe_high_risk);
+// Slack ログインでは、重要カードと危険な command を承認できるのは重要承認者と管理者だけ（サーバーも確かめる）
+const canApprove = (card) => !state.me || state.me.admin || !needsHighRole(card) || ['admin', 'high'].includes(state.me.roles[card.project]);
+// 承認できない理由。危険な command は、重要カードでなくても重要承認者が要る
+const deniedKey = (card) => (card.risk === 'high' ? 'slack.notAllowedHigh' : 'auth.slack.dangerDenied');
 // 詳細で承認する理由
 const guardKey = (card) => (card.kind === 'diff' ? 'guard.diff' : needsDetail(card) ? 'guard.command' : 'guard');
 const isPick = (card) => card.kind === 'choice' || card.kind === 'compare';
@@ -254,7 +261,8 @@ async function api(url, body) {
     body: JSON.stringify(body),
   });
   const data = await res.json().catch(() => ({}));
-  if (res.status === 401 && data.login) requireLogin(data.login);
+  // 古いトークンで送った分の 401 では、引き換えたばかりのセッションを消さない
+  if (res.status === 401 && data.login && token === localStorage.getItem(TOKEN)) requireLogin(data.login);
   if (!res.ok) throw new Error(data.error || t('errorStatus', { status: res.status }));
   return data;
 }
@@ -318,7 +326,10 @@ async function send(url, body, confirm) {
 
 async function refresh() {
   try {
+    const token = localStorage.getItem(TOKEN);
     const data = await api('/api/state');
+    // 読み込みの途中でログアウトしたら、届いた内容は使わない
+    if (token !== localStorage.getItem(TOKEN)) return;
     const switched = setLanguage(data.language);
     state.login = null;
     state.linkedCode = null; // ログイン済みなら使わない
@@ -340,6 +351,10 @@ async function refresh() {
     if ((data.devices?.length ?? 0) > state.devices.length) state.code = null;
     state.devices = data.devices ?? [];
     state.notices = data.notices ?? [];
+    state.me = data.me ?? null;
+    // 役割を外されたプロジェクトは、絞り込みと開いているシートに残さない
+    if (state.project && !projectOf(state.project)) state.project = null;
+    if (state.sheet?.cardId && !cardById(state.sheet.cardId)) closeSheet();
     void prepareNonce();
     if (projectOf(state.project)?.paused) state.project = null;
     if (!state.loaded) {
@@ -538,18 +553,30 @@ function replaceCard(card) {
 let loginOptions = null;
 let registration = null;
 
-function requireLogin({ registered, language }) {
+// ログアウトやセッション切れの後に、読み込んだカードを残さない。
+// Slack ログインは別の人が使うことがあるので、下書き・添付中の画像・取り消しの手掛かりも消す
+function forget() {
+  localStorage.removeItem(TOKEN);
+  if (state.me) {
+    Object.assign(state, { me: null, undo: [], project: null, asker: '', topId: null, focusId: null });
+    for (const key of ['choice', 'comments', 'images', 'uploading', 'pending', 'clipped', 'read', 'open', 'drafts']) state[key].clear();
+    // 画面の外に残る表示（お知らせと、回答のトースト）も消す
+    $('toast').replaceChildren();
+  }
+  Object.assign(state, { loaded: false, cards: [], projects: [], push: [], requests: [], devices: [], notices: [], nonce: null, code: null, rendered: '' });
+  closeSheet();
+}
+
+function requireLogin({ registered, language, method }) {
   setLanguage(language);
   const first = !state.login;
-  state.login = { registered };
+  state.login = { registered, method };
   if (!first) {
     render(); // 登録の有無が変わったときだけ作り直される
     void prepareLogin();
     return;
   }
-  localStorage.removeItem(TOKEN);
-  Object.assign(state, { loaded: false, cards: [], projects: [], push: [], requests: [], devices: [], notices: [], nonce: null, code: null, rendered: '' });
-  closeSheet();
+  forget();
   render();
   void prepareLogin();
 }
@@ -602,15 +629,48 @@ async function register(code) {
   }
 }
 
-// QR コードから開いたときの登録コードは、読んだらすぐアドレス欄と履歴から消す
+// QR コードから開いたときの登録コードや、Slack から戻ってきたときの値は、読んだらすぐアドレス欄と履歴から消す
 function takeLinkedCode() {
+  const slack = /^#slack(-error)?=([\w-]+)(?:&card=(c_[a-f0-9]+))?$/.exec(location.hash);
+  if (slack) {
+    const [, failed, value, card] = slack;
+    state.slackError = failed && ['expired', 'denied', 'team', 'failed'].includes(value) ? value : null;
+    state.slackTicket = failed ? null : value;
+    history.replaceState(null, '', location.pathname + location.search + (card ? `#card=${card}` : ''));
+    return;
+  }
   const code = /^#register=(\d{6})$/.exec(location.hash)?.[1];
   if (!code) return;
   state.linkedCode = code;
   history.replaceState(null, '', location.pathname + location.search);
 }
 
+// Slack から戻ってきたら、引換券をセッションに替える
+async function exchangeTicket() {
+  const ticket = state.slackTicket;
+  if (!ticket) return;
+  state.slackTicket = null;
+  try {
+    localStorage.setItem(TOKEN, (await api('/api/auth/slack/session', { ticket })).token);
+    state.slackError = null;
+  } catch (error) {
+    notify(error.message);
+  }
+}
+
+function slackLoginView() {
+  // カードへのリンクから来たときは、ログインの後もそのカードを開く
+  const card = /^#card=(c_[a-f0-9]+)$/.exec(location.hash)?.[1];
+  return [h('div', { class: 'box group' },
+    h('h1', {}, t('appName')),
+    state.slackError && h('p', { class: 'guard', role: 'alert' }, t(`auth.slack.error.${state.slackError}`)),
+    // 同じ画面で開く（ホーム画面のアプリから Slack へ行って、そのまま戻れるように）
+    h('a', { class: 'button primary wide link', href: `/auth/slack/start${card ? `?card=${card}` : ''}` },
+      icon('lock', 'inline'), t('auth.slack.login')))];
+}
+
 function loginView() {
+  if (state.login.method === 'slack') return slackLoginView();
   const code = h('input', {
     type: 'text', inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: '6',
     'data-key': 'code', 'aria-label': t('auth.code'), placeholder: '000000',
@@ -690,7 +750,8 @@ async function submit(card, body, label) {
   const images = body.attachments && imagesOf(card.id);
   render();
   try {
-    const res = await send(`/api/cards/${card.id}/answer`, { rev: card.rev, ...body },
+    // 画面が見ていた回答の id。他の人の回答を黙って上書きしないように、サーバーが確かめる
+    const res = await send(`/api/cards/${card.id}/answer`, { rev: card.rev, expected: card.verdict?.response_id ?? null, ...body },
       body.decision === 'approve' && (card.risk === 'high' || needsDetail(card)));
     if (!res) return false;
     replaceCard(res.card);
@@ -746,6 +807,12 @@ async function openOther(card) {
 // 主画面の Yes / No。スワイプ、ボタン、矢印キーで共通
 async function act(card, decision, method) {
   if (acting || state.pending.has(card.id)) return;
+  // 承認できない人には、承認を選べないシートを開く
+  if (decision === 'approve' && !canApprove(card)) {
+    notify(t(deniedKey(card)));
+    openSheet(card.id, 'other');
+    return;
+  }
   if (card.kind === 'compare') {
     if (decision === 'approve') {
       notify(t('notice.compareNeedsSheet'));
@@ -761,7 +828,7 @@ async function act(card, decision, method) {
     return;
   }
   if (decision === 'reject' && card.kind === 'choice') {
-    openSheet(card.id, 'approve');
+    openSheet(card.id, canApprove(card) ? 'approve' : 'reject');
     return;
   }
   // 書きかけの行コメントは、シートから一緒に送る
@@ -1325,10 +1392,12 @@ function cardFace(card, page) {
   const pages = 1 + card.attachments.length;
   const attachment = card.attachments[page - 1];
   const isCompare = card.kind === 'compare';
-  const locked = needsSheet(card);
+  const allowed = canApprove(card);
+  const locked = needsSheet(card) || !allowed;
+  const lockedLabel = !allowed ? t('auth.slack.cannotApprove') : t(isCompare ? 'compare.open' : 'stamp.locked');
   const stamps = {
-    right: stamp(locked ? 'right locked' : 'right', isCompare ? 'zoom' : 'check',
-      locked ? t(isCompare ? 'compare.open' : 'stamp.locked') : yesLabel(card),
+    right: stamp(locked ? 'right locked' : 'right', isCompare && allowed ? 'zoom' : 'check',
+      locked ? lockedLabel : yesLabel(card),
       t(locked ? 'stamp.lockedHint' : 'stamp.commitHint')),
     left: stamp('left', 'cross', card.no_label, t(card.kind === 'choice' || isCompare ? 'stamp.lockedHint' : 'stamp.commitHint')),
     up: stamp('up', 'up', t('stamp.details'), t('stamp.openHint')),
@@ -1345,7 +1414,8 @@ function cardFace(card, page) {
       }),
       isCompare && compareMiniPreview(card),
       kindFace(card),
-      !isCompare && needsSheet(card) && h('p', { class: 'guard' }, icon('lock', 'inline'), t(guardKey(card))),
+      (!allowed || (!isCompare && needsSheet(card)))
+        && h('p', { class: 'guard' }, icon('lock', 'inline'), t(allowed ? guardKey(card) : deniedKey(card))),
     ];
   const el = h('article', { class: `card top${isCompare ? ' compare-card' : ''}`, accent: project.color, 'aria-label': titleText(card) },
     h('div', { class: 'bars' }, Array.from({ length: pages }, (_, i) => h('i', { class: i === page ? 'on' : '' }))),
@@ -1383,6 +1453,17 @@ function roundButton(cls, iconName, label, onclick, extra = {}) {
     h('span', {}, label));
 }
 
+// 承認できないカードは、押しても承認にならないボタンにする（詳細は「その他」から開ける）
+function approveButton(card) {
+  const allowed = !card || canApprove(card);
+  const compare = card?.kind === 'compare';
+  let label = t('decision.approve');
+  if (!allowed) label = t('auth.slack.cannotApprove');
+  else if (card) label = compare ? t('compare.open') : needsSheet(card) ? t('stamp.locked') : yesLabel(card);
+  return roundButton(card && (needsSheet(card) || !allowed) ? 'locked' : 'approve', compare && allowed ? 'zoom' : 'check',
+    label, () => act(card, 'approve', 'button'), { disabled: !card });
+}
+
 function deckView() {
   const list = queue();
   const card = list[0];
@@ -1410,9 +1491,7 @@ function deckView() {
       roundButton('undo', 'undo', t('undo'), () => undo(), { 'data-undo': true, disabled: !latestUndo() }),
       roundButton('reject', 'cross', card?.no_label ?? t('decision.reject'), () => act(card, 'reject', 'button'), { disabled: !card }),
       roundButton('other', 'up', t('decision.other'), () => openOther(card), { disabled: !card }),
-      roundButton(card && needsSheet(card) ? 'locked' : 'approve', card?.kind === 'compare' ? 'zoom' : 'check',
-        card ? (card.kind === 'compare' ? t('compare.open') : needsSheet(card) ? t('stamp.locked') : yesLabel(card)) : t('decision.approve'),
-        () => act(card, 'approve', 'button'), { disabled: !card }),
+      approveButton(card),
       // 左の「元に戻す」と同じ幅を右にも確保して、否認・その他・承認を画面の中央にそろえる
       h('div', { 'aria-hidden': 'true' })),
   ];
@@ -1782,7 +1861,7 @@ function deviceSettings() {
         } }, t('auth.addDevice')),
         h('button', {
           class: 'button', 'data-key': 'logout',
-          onclick: () => deviceAction('/api/auth/logout', false, () => { localStorage.removeItem(TOKEN); }),
+          onclick: logOut,
         }, t('auth.logout')))));
 }
 
@@ -1886,10 +1965,28 @@ function appearanceSettings() {
         toggle('theme-auto', t('theme.auto'), state.theme === 'auto', () => setTheme(state.theme === 'auto' ? effectiveTheme() : 'auto')))));
 }
 
+// Slack ログインの自分の欄
+function accountSettings() {
+  return h('div', { class: 'box group' },
+    h('div', { class: 'field row' },
+      h('span', {}, t('auth.slack.account', { name: state.me.name }),
+        state.me.admin && h('small', { class: 'block' }, t('auth.slack.admin'))),
+      h('button', { class: 'button', 'data-key': 'logout', onclick: logOut }, t('auth.logout'))));
+}
+
+// サーバーで取り消せなかったときは、ログインしたままにする（取り消せたように見せない）
+async function logOut() {
+  // Slack ログインでは、共有の端末に件名が届き続けないように、先にこの端末の通知を解除する
+  if (state.me && state.pushId) await disablePush();
+  return deviceAction('/api/auth/logout', false, () => { forget(); });
+}
+
 function settingsView() {
+  // Slack ログインで管理者でなければ、自分の名前とログアウト、この端末の通知と表示だけ
+  if (state.me && !state.me.admin) return [accountSettings(), h('div', { class: 'box' }, pushSettings()), appearanceSettings()];
   return [
     h('p', { class: 'hint' }, t('settings.hint')),
-    state.server.auth !== 'off' && deviceSettings(),
+    state.me ? accountSettings() : state.server.auth !== 'off' && deviceSettings(),
     h('div', { class: 'box' }, pushSettings()),
     appearanceSettings(),
     globalSettings(),
@@ -1926,7 +2023,7 @@ function fitCard(body) {
 
 // 見た目に関わる値が変わったときだけ作り直す（定期読み込みで操作を邪魔しない）
 function renderKey() {
-  const common = [state.login, state.linkedCode, state.notices.map((n) => n.id), state.requests.map((r) => r.id)];
+  const common = [state.login, state.login && [location.hash, state.slackError], state.me, state.linkedCode, state.notices.map((n) => n.id), state.requests.map((r) => r.id)];
   if (state.view === 'settings') {
     return JSON.stringify([common, state.view, state.loaded, state.lang, state.projects, state.settings, state.server, state.devices, state.code, codeActive(), state.push, state.pushId]);
   }
@@ -1954,6 +2051,14 @@ function render() {
     $('nav').hidden = true;
     main.className = 'settings login';
     main.replaceChildren(...loginView().filter(Boolean));
+    return;
+  }
+  // どのプロジェクトにも役割がない人には、何も出さずに理由を伝える
+  if (state.me && !state.me.admin && !Object.keys(state.me.roles).length) {
+    $('header').replaceChildren();
+    $('nav').hidden = true;
+    main.className = 'settings login';
+    main.replaceChildren(h('p', { class: 'guard' }, t('auth.slack.noAccess')), accountSettings());
     return;
   }
   $('nav').hidden = false;
@@ -2528,11 +2633,12 @@ function answerPanel(card, sheet) {
     count(files.length);
     drawThumbs();
     updateSend();
+    const session = localStorage.getItem(TOKEN);
     for (const file of files) {
       try {
         const image = await uploadImage(card.id, file);
         // 送っている間に版が変わったら、新しい版には付けない
-        if (cardById(card.id)?.rev === card.rev) setImages(card, [...imagesOf(card.id), image]);
+        if (session === localStorage.getItem(TOKEN) && cardById(card.id)?.rev === card.rev) setImages(card, [...imagesOf(card.id), image]);
       } catch (error) {
         notify(error.message);
       }
@@ -2549,7 +2655,8 @@ function answerPanel(card, sheet) {
   const unopened = h('p', { class: 'note unopened' });
   const panel = h('div', { class: 'panel' }, decisions, reasons, thumbs, note, unopened, h('div', { class: 'send-row' }, attach, send), picker);
   // ボタンを毎回作り直さず属性だけ変えることで、色の変化を滑らかにする
-  const choiceButtons = [['reject', 'cross'], ['other', 'up'], ['approve', 'check']].map(([key, iconName]) => {
+  const keys = [['reject', 'cross'], ['other', 'up'], ['approve', 'check']].filter(([key]) => key !== 'approve' || canApprove(card));
+  const choiceButtons = keys.map(([key, iconName]) => {
     const item = roundButton(key, iconName, t(`decision.${key}`), () => {
       if (sheet.decision === key) return;
       sheet.decision = key;
@@ -2690,7 +2797,7 @@ function openSheet(cardId, decision, draft = '', forceEdit = false) {
   const project = projectOf(card.project);
   const sheet = {
     cardId,
-    decision,
+    decision: decision === 'approve' && !canApprove(card) ? 'other' : decision,
     reason: null,
     note: draft,
     editing: card.status === 'open' || Boolean(forceEdit),
@@ -2788,6 +2895,7 @@ function openSheet(cardId, decision, draft = '', forceEdit = false) {
     h('div', { class: 'card-head' }, h('span', { class: 'badge' }, `${project.emoji} ${project.name}`), h('span', { class: 'asker' }, askerText(card))),
     chips(card),
     h('p', { class: 'question' }, card.question),
+    !canApprove(card) && card.status !== 'closed' && h('p', { class: 'guard' }, icon('lock', 'inline'), t(deniedKey(card))),
     options,
     card.supplement && h('p', { class: 'supplement' }, card.supplement),
     extraAttachments.length > 0 && h('div', { class: 'grid' }, extraAttachments.map((a) => h('figure', { class: a.kind },
@@ -2838,6 +2946,7 @@ function openLinkedCard() {
 
 window.addEventListener('hashchange', async () => {
   takeLinkedCode();
+  await exchangeTicket();
   await refresh();
   openLinkedCard();
 });
@@ -2921,4 +3030,4 @@ if ('serviceWorker' in navigator) {
 }
 takeLinkedCode();
 render();
-refresh();
+void exchangeTicket().then(refresh);
