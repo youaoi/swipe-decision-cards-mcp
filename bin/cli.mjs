@@ -91,6 +91,9 @@ const HELP = `Usage: swipe-decision-cards-mcp --api-key-file <path> [options]
                            CARDS_API_KEY_FILE, for the agent
   --undo-seconds <0-60>    Time to undo an answer on the web screen, default ${defaults.undoSeconds} (CARDS_UNDO_SECONDS). Risky when
                            shorter: a wrong swipe reaches the agent sooner, and with 0 it cannot be undone at all
+  --answer-image-edge <256-4096>
+                           Long side in pixels that images attached to answers are scaled to on the web screen,
+                           default ${defaults.answerImageEdge} (CARDS_ANSWER_IMAGE_EDGE). Some AIs refuse images over 2000
   -h, --help               Show this help
 
 Both listeners bind to 127.0.0.1.`;
@@ -151,6 +154,7 @@ try {
       'health-timeout': { type: 'string' },
       'wait-command-format': { type: 'string' },
       'undo-seconds': { type: 'string' },
+      'answer-image-edge': { type: 'string' },
       card: { type: 'string', multiple: true },
       mode: { type: 'string' },
       project: { type: 'string' },
@@ -376,6 +380,10 @@ const dataDir = values['data-dir'] ?? env.CARDS_DATA_DIR ?? defaults.dataDir;
 const waitCommandFormat = values['wait-command-format'] ?? env.CARDS_WAIT_COMMAND_FORMAT;
 const undo = values['undo-seconds'] ?? env.CARDS_UNDO_SECONDS;
 if (undo !== undefined && !(/^\d+$/.test(undo) && Number(undo) <= 60)) exitWithUsage('--undo-seconds must be an integer from 0 to 60');
+const imageEdge = values['answer-image-edge'] ?? env.CARDS_ANSWER_IMAGE_EDGE;
+if (imageEdge !== undefined && !(/^\d+$/.test(imageEdge) && Number(imageEdge) >= 256 && Number(imageEdge) <= 4096)) {
+  exitWithUsage('--answer-image-edge must be an integer from 256 to 4096');
+}
 
 const app = await startApp({
   mcpPort: port('--mcp-port / CARDS_MCP_PORT', values['mcp-port'] ?? env.CARDS_MCP_PORT ?? defaults.mcpPort),
@@ -402,6 +410,7 @@ const app = await startApp({
   waitCommand: values['wait-command'] ?? env.CARDS_WAIT_COMMAND === '1',
   waitCommandFormat,
   ...(undo === undefined ? {} : { undoSeconds: Number(undo) }),
+  ...(imageEdge === undefined ? {} : { answerImageEdge: Number(imageEdge) }),
   lang: values.lang ?? env.CARDS_LANG,
   auth: values.auth ?? env.CARDS_AUTH ?? defaults.auth,
 });

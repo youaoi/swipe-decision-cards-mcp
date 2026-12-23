@@ -210,7 +210,7 @@ npx -y swipe-decision-cards-mcp auth code    # --data-dir을 지정해 시작했
 - `risk: high` 카드, `kind: "compare"`(비교 판단 카드), 본문이 화면에 다 들어가지 않는 카드는 상세/비교 화면에서 승인합니다
 - `kind: "compare"` 카드는 1장 1질문으로 이미지나 텍스트 안을 나란히 비교할 수 있으며, 기준 항목, 동일 배율 `focus_box` 크롭, 동기 확대/전후 슬라이더 모달, 블라인드 모드, 비교 기준 표, 줄 단위 차이를 지원합니다
 - 이유나 메모를 붙인 승인은 `has_conditions: true`가 됩니다
-- “보내기” 왼쪽 버튼으로 답에 이미지(PNG, JPEG, GIF, WebP)를 4장까지 붙일 수 있습니다. 브라우저가 긴 변을 2000px로 줄이므로 위치 정보 같은 EXIF는 남지 않습니다. `get_card`는 이미지를 MCP image 콘텐츠로 AI에게 전달합니다(답을 바꾸는 동안에는 전달하지 않습니다). 이미지를 붙인 승인은 조건부(`has_conditions`)가 되어 `gate`는 명령을 실행하지 않습니다. 첨부는 웹 화면에서만 할 수 있고 Slack에서는 할 수 없습니다
+- “보내기” 왼쪽 버튼으로 답에 이미지(PNG, JPEG, GIF, WebP)를 4장까지 붙일 수 있습니다. 브라우저가 긴 변을 1024px(`--answer-image-edge`로 변경 가능)로 줄이므로 위치 정보 같은 EXIF는 남지 않습니다. `get_card`는 이미지를 MCP image 콘텐츠로 AI에게 전달합니다(답을 바꾸는 동안에는 전달하지 않습니다). 이미지를 붙인 승인은 조건부(`has_conditions`)가 되어 `gate`는 명령을 실행하지 않습니다. 첨부는 웹 화면에서만 할 수 있고 Slack에서는 할 수 없습니다
 - “기타”는 카드를 AI에게 되돌리거나(`returned`) 보류합니다(`hold`)
 
 ## 카드 종류 (명령·수치·날짜·순위·차이)
@@ -446,6 +446,7 @@ MCP 도구 `search_cards`는 승인・반려가 확정된 카드(대응 후에 �
 | `--lang` | `CARDS_LANG` | `LANG`에서 판단, 없으면 `en`. `en`, `ja`, `zh-CN`, `ko` 중 하나 |
 | `--auth` | `CARDS_AUTH` | `on`. `on`, `strict`, `off`([패스키로 로그인](#패스키로-로그인)) |
 | `--undo-seconds` | `CARDS_UNDO_SECONDS` | `5`(0~60). 답변 화면에서 되돌릴 수 있는 초입니다. 화면이나 MCP에서는 바꿀 수 없습니다. 짧게 하면 잘못 스와이프한 답변이 더 빨리 AI에게 전달됩니다. `0`이면 되돌릴 수 없습니다 |
+| `--answer-image-edge` | `CARDS_ANSWER_IMAGE_EDGE` | `1024`(256~4096). 답에 붙이는 이미지를 줄이는 긴 변의 픽셀 수입니다. 크게 하면 세부가 더 남지만 AI가 쓰는 토큰이 늘어납니다. 2000px를 넘는 이미지를 받지 않는 AI도 있습니다 |
 | `--wait-command-format` | `CARDS_WAIT_COMMAND_FORMAT` | `path`. `wait_command`의 형식입니다. 지정하면 `--wait-command`도 유효해집니다. `path`는 이 컴퓨터의 절대 경로, `npx`는 `npx -y swipe-decision-cards-mcp@<버전>`, `name`은 `swipe-decision-cards-mcp`입니다(실행하는 쪽에 서버와 같거나 더 새 버전이 필요합니다). `npx`와 `name`에는 데이터 위치가 들어가지 않으므로, 기본값이 아니라면 에이전트 쪽에 `CARDS_DATA_DIR`, 또는 `CARDS_URL`과 `CARDS_API_KEY_FILE`을 설정하세요 |
 | `--answer-webhook-url` | `CARDS_ANSWER_WEBHOOK_URL` | 없음(보내지 않음). `CARDS_ANSWER_WEBHOOK_SECRET`(환경 변수로만)도 필요합니다([답변 시 Webhook](#답변-시-webhook)) |
 | `--slack-config` | `CARDS_SLACK_CONFIG` | 없음. `CARDS_SLACK_BOT_TOKEN`과 `CARDS_SLACK_APP_TOKEN`도 필요([Slack에서 답하기](#slack에서-답하기-팀)) |

@@ -307,7 +307,7 @@ test('画面からの設定変更は、許可した項目と同じオリジン�
   assert.deepEqual([changed.body.project.paused, changed.body.project.notify_urgent, changed.body.project.digest_offset], [true, false, 15]);
   const state = await (await fetch(`${webBase}/api/state`)).json();
   assert.deepEqual(state.projects.map((p) => p.slug), ['site', 'game']);
-  assert.deepEqual(state.server, { notify_configured: false, high_risk_swipe_available: false, default_language: 'ja', auth: 'off', push_public_key: app.push.publicKey });
+  assert.deepEqual(state.server, { notify_configured: false, high_risk_swipe_available: false, default_language: 'ja', answer_image_edge: 1024, auth: 'off', push_public_key: app.push.publicKey });
   assert.equal(state.projects[1].guidelines_rev, 1, '表示や通知の変更では版を上げない');
   assert.match((await call('create_card', card())).notice, /一時停止/);
 

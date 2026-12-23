@@ -57,6 +57,16 @@ test('画像は画面から付けられ、条件つきになって AI に画像�
   assert.ok(fs.existsSync(path.join(out, 'files', 'game', id, image.id)));
 });
 
+test('画像を縮める大きさは起動時に決められ、画面に伝わる', async (t) => {
+  const state = async (app) => (await (await fetch(`http://127.0.0.1:${app.webPort}/api/state`)).json()).server.answer_image_edge;
+  assert.equal(await state((await setup(t, { auth: 'off' })).app), 1024);
+  assert.equal(await state((await setup(t, { auth: 'off', answerImageEdge: 1568 })).app), 1568);
+  await assert.rejects(setup(t, { auth: 'off', answerImageEdge: 100 }), /256 to 4096/);
+  const bad = await cli(['--answer-image-edge', '9999']);
+  assert.notEqual(bad.status, 0);
+  assert.match(bad.out, /256 to 4096/);
+});
+
 test('送りかけの画像が多いときは、古いものから消える', async (t) => {
   const { app, dataDir, seed } = await setup(t, { auth: 'off' });
   const id = await seed();

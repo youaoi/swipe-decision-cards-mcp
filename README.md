@@ -210,7 +210,7 @@ As soon as you start swiping, the card is covered by a color with the label of t
 - Cards with `risk: high`, cards with `kind: "compare"`, and cards whose text does not fit on the screen, must be approved from the details/comparison sheet.
 - `kind: "compare"` cards put images or text proposals side by side (one question per card) with optional reference baselines, equal-scale `focus_box` crops, a synchronized zoom/Before-After wipe modal, blind mode, criteria tables, and line diffs.
 - Approving with a reason or a note sets `has_conditions: true`.
-- Up to 4 images (PNG, JPEG, GIF, WebP) can be attached to an answer with the button next to "Send". The browser scales them to 2000px on the long side, which drops EXIF data such as the location. `get_card` returns them to the agent as MCP image content, not while an answer is being changed. An approval with an image counts as conditional (`has_conditions`), so `gate` does not run the command. Images can be attached on the web screen only, not from Slack.
+- Up to 4 images (PNG, JPEG, GIF, WebP) can be attached to an answer with the button next to "Send". The browser scales them to 1024px on the long side (`--answer-image-edge`), which drops EXIF data such as the location. `get_card` returns them to the agent as MCP image content, not while an answer is being changed. An approval with an image counts as conditional (`has_conditions`), so `gate` does not run the command. Images can be attached on the web screen only, not from Slack.
 - "Other" sends the card back to the agent (`returned`), or holds it (`hold`).
 
 ## Card kinds (command, number, datetime, rank, diff)
@@ -446,6 +446,7 @@ The cards of the projects you choose can be posted to Slack channels, where only
 | `--lang` | `CARDS_LANG` | from `LANG`, else `en`. One of `en`, `ja`, `zh-CN`, `ko` |
 | `--auth` | `CARDS_AUTH` | `on`. `on`, `strict` or `off` ([Log in with a passkey](#log-in-with-a-passkey)) |
 | `--undo-seconds` | `CARDS_UNDO_SECONDS` | `5` (0 to 60). Seconds during which an answer can be undone on the answer screen. It cannot be changed from the screen or over MCP. A shorter time means a wrongly swiped answer reaches the agent sooner. `0` means it cannot be undone |
+| `--answer-image-edge` | `CARDS_ANSWER_IMAGE_EDGE` | `1024` (256 to 4096). Long side in pixels that images attached to answers are scaled to. Larger values keep more detail and cost the agent more tokens; some AIs refuse images over 2000px |
 | `--wait-command-format` | `CARDS_WAIT_COMMAND_FORMAT` | `path`. The form of `wait_command`. Setting it also enables `--wait-command`. `path` is the absolute path on this computer; `npx` is `npx -y swipe-decision-cards-mcp@<version>`; `name` is `swipe-decision-cards-mcp` (the side that runs it needs the same version or newer as the server). `npx` and `name` do not contain the data directory, so if it is not the default, set `CARDS_DATA_DIR` on the agent side, or `CARDS_URL` and `CARDS_API_KEY_FILE` |
 | `--answer-webhook-url` | `CARDS_ANSWER_WEBHOOK_URL` | none (nothing is sent). Also needs `CARDS_ANSWER_WEBHOOK_SECRET` (environment variable only) ([Answer webhook](#answer-webhook)) |
 | `--slack-config` | `CARDS_SLACK_CONFIG` | none. Also needs `CARDS_SLACK_BOT_TOKEN` and `CARDS_SLACK_APP_TOKEN` ([Answering in Slack](#answering-in-slack-teams)) |

@@ -210,7 +210,7 @@ npx -y swipe-decision-cards-mcp auth code    # 如果启动时指定了 --data-d
 - `risk: high` 的卡片、`kind: "compare"`（对比决策卡片），以及内容超出屏幕的卡片，需要在详情/对比视图中批准
 - `kind: "compare"` 每卡一问，支持并排对比图片或文本方案（基准参考、`focus_box` 等倍裁剪、同步缩放/滑动对比弹窗、盲测模式、对比维度表和行级差异）
 - 附理由或备注的批准会标记 `has_conditions: true`
-- 用“发送”左侧的按钮，每次回答最多可附 4 张图片（PNG、JPEG、GIF、WebP）。浏览器会将长边缩小到 2000px，位置信息等 EXIF 会被去除。`get_card` 以 MCP image 的形式把图片交给 AI（修改回答期间不提供）。附图片的批准视为有条件（`has_conditions`），`gate` 不会执行命令。只能在网页界面附图，不能从 Slack 附图
+- 用“发送”左侧的按钮，每次回答最多可附 4 张图片（PNG、JPEG、GIF、WebP）。浏览器会将长边缩小到 1024px（可用 `--answer-image-edge` 修改），位置信息等 EXIF 会被去除。`get_card` 以 MCP image 的形式把图片交给 AI（修改回答期间不提供）。附图片的批准视为有条件（`has_conditions`），`gate` 不会执行命令。只能在网页界面附图，不能从 Slack 附图
 - “其他”会把卡片退回给 AI（`returned`），或搁置（`hold`）
 
 ## 卡片类型（命令、数值、日期时间、排序、差异）
@@ -446,6 +446,7 @@ MCP 工具 `search_cards` 会从已确定批准或否决的卡片（包括之后
 | `--lang` | `CARDS_LANG` | 根据 `LANG` 判断，否则为 `en`。可选 `en`、`ja`、`zh-CN`、`ko` |
 | `--auth` | `CARDS_AUTH` | `on`。可选 `on`、`strict`、`off`（[使用通行密钥登录](#使用通行密钥登录)） |
 | `--undo-seconds` | `CARDS_UNDO_SECONDS` | `5`（0–60）。回答页面中可以撤销的秒数。无法通过页面或 MCP 修改。缩短后，误滑的回答会更快送达 AI。`0` 则无法撤销 |
+| `--answer-image-edge` | `CARDS_ANSWER_IMAGE_EDGE` | `1024`（256–4096）。回答所附图片缩小后的长边像素数。数值越大细节越多，AI 消耗的 token 也越多；部分 AI 不接受超过 2000px 的图片 |
 | `--wait-command-format` | `CARDS_WAIT_COMMAND_FORMAT` | `path`。`wait_command` 的形式。指定后 `--wait-command` 也会生效。`path` 为当前电脑的绝对路径，`npx` 为 `npx -y swipe-decision-cards-mcp@<版本>`，`name` 为 `swipe-decision-cards-mcp`（执行方需要与服务器相同或更高的版本）。`npx` 和 `name` 不包含数据位置，因此若不是默认位置，需在智能体侧设置 `CARDS_DATA_DIR`，或设置 `CARDS_URL` 和 `CARDS_API_KEY_FILE` |
 | `--answer-webhook-url` | `CARDS_ANSWER_WEBHOOK_URL` | 无（不发送）。还需要 `CARDS_ANSWER_WEBHOOK_SECRET`（仅环境变量）（[回答时的 Webhook](#回答时的-webhook)） |
 | `--slack-config` | `CARDS_SLACK_CONFIG` | 无。还需要 `CARDS_SLACK_BOT_TOKEN` 和 `CARDS_SLACK_APP_TOKEN`（[在 Slack 中回答](#在-slack-中回答团队)） |

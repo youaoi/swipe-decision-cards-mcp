@@ -925,7 +925,6 @@ function restoreComments(card, comments) {
 // ---- 回答に添える画像 ----
 
 const IMAGE_MAX = 4;
-const IMAGE_EDGE = 2000; // AI が受け取れる大きさに収める
 
 const imagesOf = (cardId) => state.images.get(cardId) ?? [];
 
@@ -956,7 +955,7 @@ function drawScaled(source, width, height, edge) {
 async function uploadImage(cardId, file) {
   const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' }).catch(() => null);
   if (!bitmap) throw new Error(t('error.notImage'));
-  const canvas = drawScaled(bitmap, bitmap.width, bitmap.height, IMAGE_EDGE);
+  const canvas = drawScaled(bitmap, bitmap.width, bitmap.height, state.server.answer_image_edge);
   bitmap.close();
   const blobOf = (type) => new Promise((resolve) => canvas.toBlob(resolve, type, 0.85));
   // スクリーンショットは PNG のままが読みやすい。大きければ JPEG にする
