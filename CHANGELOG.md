@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- New start-up mode `--auth slack` (the default stays `on`): the people in the Slack config log in to the web UI with Sign in with Slack, and see and answer only the projects they have a role in. It needs an https `--web-url`, the Slack settings, `CARDS_SLACK_CLIENT_ID` and `CARDS_SLACK_CLIENT_SECRET`, and a redirect URL (`<web-url>/auth/slack/callback`) and the user scopes `openid` and `profile` in the Slack app (reinstall it). A login lasts 24 hours.
+- With `--auth slack`, high-risk cards and `command` cards with a highlighted operation can be approved only by high-risk approvers and administrators, and settings, projects and change requests are for administrators. Slack buttons are unchanged: `--allow-high-risk-slack` is still a separate option.
+- With `--auth slack`, push notifications are sent per person and only for projects they have a role in. Subscriptions made with a passkey login are not used in this mode, and the other way round.
+- `auth reset` and `restore` also end Slack logins.
+
 ## 0.13.0
 
 - While an answer is being changed (during the undo time), `verdict.changing` is true and `wait` keeps waiting, so the agent does not act on the earlier approval.

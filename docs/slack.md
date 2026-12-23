@@ -93,7 +93,7 @@ On startup, the waiting cards of the listed projects are posted. If they do not 
 ## 5. Using it
 
 - **Approve** and **Reject** answer right away. **Add reason or conditions** opens a form for reasons, conditions or comments, sending a card back, and picking other options.
-- Comparison cards (`kind: "compare"`) show the options and criteria in the message, and post long details or baseline texts in the thread. In blind mode, origin/model metadata and predicted picks stay hidden until answered. Press **Select** to choose candidate(s) in the form. Open attached images in the administrator's web UI.
+- Comparison cards (`kind: "compare"`) show the options and criteria in the message, and post long details or baseline texts in the thread. In blind mode, origin/model metadata and predicted picks stay hidden until answered. Press **Select** to choose candidate(s) in the form. Open attached images in the web UI.
 - After answering, use **Change answer** to correct it. Slack has no undo countdown like the web UI.
 - Answers from Slack record who answered in `verdict.by` (`{ id, name }`) returned by `get_card`, and show it in the web UI history.
 - Answers, updates and closing done in the web UI or through MCP are reflected in the same message.
@@ -115,9 +115,76 @@ Whatever the options and roles, these are approved in the details sheet of the w
 
 A `rank` card can only be approved in the predicted order from Slack. Reorder it in the web UI.
 
-## 6. Staying safe
+## 6. Logging in to the web UI with Slack (`--auth slack`)
 
-- **The web UI is the administrator's screen.** Anyone with a registered device there can answer every card and change settings. Do not register team members' devices, not even to let them read.
+By default the web UI is the administrator's screen, behind a passkey. With `--auth slack`, the people in your configuration file log in to it with their Slack account, and see and do only what their role allows. Only accounts of the same workspace can log in, and someone without a role sees nothing. **Open in web** on a card in Slack opens that card once you are logged in. The default stays `--auth on`.
+
+### Set up
+
+You need an https `--web-url` (for example from Tailscale Serve or Cloudflare Tunnel) and the Slack settings of sections 1 to 4. Then:
+
+1. Add a redirect URL and user scopes to the Slack app (**App Manifest**, or **OAuth & Permissions**). The redirect URL is your `--web-url` followed by `/auth/slack/callback`. Keep the bot scopes as they are.
+
+   ```yaml
+   oauth_config:
+     redirect_urls:
+       - https://cards.example.com/auth/slack/callback
+     scopes:
+       user:
+         - openid
+         - profile
+       bot:
+         - chat:write
+         - usergroups:read
+   ```
+
+2. **Reinstall the app** to the workspace.
+3. Copy the **Client ID** and **Client Secret** from **Basic Information → App Credentials**, and pass them in the environment. The secret is as sensitive as the tokens.
+
+```sh
+export CARDS_SLACK_CLIENT_ID=…
+export CARDS_SLACK_CLIENT_SECRET=…
+npx -y swipe-decision-cards-mcp --api-key-file /path/to/api-keys --auth slack --web-url https://cards.example.com
+```
+
+The Slack tokens and `CARDS_SLACK_CONFIG` of section 4 are needed too. The server does not start if any of these is missing.
+
+### Who can do what
+
+Roles are per project, as in section 3. Administrators have every project.
+
+| | Administrator | High-risk approver | Approver | No role |
+| --- | --- | --- | --- | --- |
+| See cards and projects | all | where they have the role | where they have the role | nothing |
+| Reject, send back, attach images, approve normal cards (including a normal-risk `diff`) | yes | yes | yes | no |
+| Approve a high-risk card, or a `command` with a highlighted operation | yes | yes | no | no |
+| Undo an answer | any | their own | their own | no |
+| Settings, projects, test notification, setting change requests | yes | no | no | no |
+| Push notifications on their own devices | yes | yes | yes | no |
+
+- Approving in the web UI follows the same conditions as with a passkey login (for example, a `diff` is approved from the details sheet). There is **no passkey check**, so whoever controls a Slack account with a role can use that role.
+- This mode does not change what the Slack buttons can do: approving a high-risk card from Slack still needs `--allow-high-risk-slack`.
+- Passkeys and device registration are not used. Registered passkeys are kept, so you can go back to `--auth on`. Security notices are not shown.
+- A login lasts 24 hours. `auth reset` and `restore` end Slack logins too (`restore --keep-sessions` keeps them).
+- Push notifications cover only the projects you have a role in. A subscription belongs to one person (up to 5 each, 500 in all), and subscriptions made with a passkey login are not used in this mode. The approve and reject buttons on a notification work without a current login (for 24 hours), and the role is checked when you press one.
+- Logging out, or a login expiring, **does not stop push notifications**. Turn them off under Settings on that device (before you hand it to someone else, for example).
+- `CARDS_NTFY_URL` notifications are not filtered by role. Whoever reads that destination sees every project.
+
+### When a role changes or someone leaves
+
+- **Role check.** Approving a high-risk card, or a highlighted `command`, asks Slack every time. Other actions use user group membership up to 30 seconds old. While Slack cannot be reached, it is used for 5 minutes at most.
+- **What can linger.** After someone is removed from a user group, the screen and push notifications can still show the project for up to a few minutes. Links to attachments already loaded on a screen work for up to 2 hours. Anything already seen or downloaded stays with them.
+- **The configuration file** is read at startup. After removing a member ID from it, restart the server.
+- **Deactivated Slack accounts.** Slack signs a deactivated member out and [they cannot sign back in](https://slack.com/help/articles/204475027), so they cannot start a new login here. **The server does not check whether an account is deactivated**, though: a login made earlier lasts up to 24 hours, and push notifications and their buttons keep working as long as the role remains. Slack's documentation does not say that deactivation removes someone from user groups. So **remove them from the configuration file (and restart) and from the listed user groups**. To end every login and push subscription at once, run `auth reset` (this also removes registered passkeys).
+
+### If you expose it to the internet
+
+- **Expose the web port only** (`8793` by default). Never expose the MCP port (`8792`).
+- Card contents also pass through the service you expose it with (such as Cloudflare).
+
+## 7. Staying safe
+
+- **Without `--auth slack`, the web UI is the administrator's screen.** Anyone with a registered device there can answer every card and change settings. Do not register team members' devices, not even to let them read.
 - **If you use user groups, let only administrators edit them.** Depending on the workspace settings, any member may be able to add themselves. Whoever can edit a group is as good as an approver.
 - **Require two-factor authentication in the workspace.** The server relies on the Slack account to identify who answered.
 - **The AI that creates a card decides whether it is high-risk.** If a deletion or release is created as a normal card, a normal approver can approve it. Write in the project guidelines when to mark a card high-risk.

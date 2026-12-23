@@ -181,15 +181,16 @@ While no device is registered, cards and projects from agents are still accepted
 
 `auth code` gives a code only while no device is registered. For more devices, open Settings on a logged-in device and choose "Add another device". It shows the next steps with a QR code and a button that sends the URL (AirDrop, Messages, or copy), and "Cancel" disables the code. The notification about the new code carries only the URL, without the code. Devices on the same Apple Account can log in with the synced passkey.
 
-**If you lose every device**: `npx -y swipe-decision-cards-mcp auth reset` removes the registered devices and logins (cards and settings are kept). Then run `auth code` again.
+**If you lose every device**: `npx -y swipe-decision-cards-mcp auth reset` removes the registered devices and logins (cards and settings are kept). Then run `auth code` again. It also removes Slack logins and push subscriptions.
 
 | Mode | What it asks |
 | --- | --- |
 | `--auth on` (default) | Log in once per device. A login lasts 30 days, extended while used, 90 days at most |
 | `--auth strict` | Also a passkey every time you approve a high-risk card, change a safety setting on the screen (guidelines, pause, notifications, quiet hours), or add or remove a device. Swipe approval of high-risk cards is not available |
 | `--auth off` | No login. Risky, see below |
+| `--auth slack` | Log in with Slack instead of a passkey. A login lasts 24 hours, and Slack roles decide what each person sees and can do ([docs/slack.md](docs/slack.md#6-logging-in-to-the-web-ui-with-slack---auth-slack)) |
 
-**Setting changes by agents**: with `on` and `strict`, when an agent changes pause, notifications, guidelines or quiet hours over MCP, or turns on swipe approval of high-risk cards, nothing changes yet. It appears on the screen as a setting change request, with "now → requested" written by the server. It applies when you approve it.
+**Setting changes by agents**: with `on` and `strict`, when an agent changes pause, notifications, guidelines or quiet hours over MCP, or turns on swipe approval of high-risk cards, nothing changes yet. It appears on the screen as a setting change request, with "now → requested" written by the server. It applies when you approve it. The same applies with `slack`, where only an administrator can approve them.
 
 **Notices**: registering or removing a device, a reset and issuing a code are shown on the screen until you confirm them, and sent via `CARDS_NTFY_URL`. These and change requests are sent even when notifications are off, a project is paused, or it is quiet hours.
 
@@ -423,6 +424,7 @@ A device where you added the web UI to the Home Screen can receive notifications
 - Only the card **title** is sent, through the push service of the browser vendor (Apple, Google, Mozilla or Microsoft), end-to-end encrypted. The question is not included.
 - A normal card received one by one gets **approve / reject buttons** in the notification, on browsers that support them (Chrome on Android and computers). iPhone does not show them: tap the notification to open the card. High-risk, choice, and compare cards never get buttons. The buttons carry a token for that card and revision, valid for 24 hours, so a card can only be answered once from the notification (you can still open the card in the app to change your answer).
 - Security notices (device registration or removal, resets, registration codes) and setting change requests are shown in the app and sent via `CARDS_NTFY_URL`, not via push notifications.
+- With `--auth slack`, each person subscribes their own devices and receives only the projects they have a role in. Subscriptions made with a passkey login are not used in this mode, and the other way round ([docs/slack.md](docs/slack.md#6-logging-in-to-the-web-ui-with-slack---auth-slack)).
 - Removing a device in Settings also removes its push subscription.
 - The web UI keeps its files (scripts, styles, icons) in the browser, so it opens quickly. They are replaced when the server's files change.
 
@@ -430,7 +432,7 @@ A device where you added the web UI to the Home Screen can receive notifications
 
 ## Answering in Slack (teams)
 
-The cards of the projects you choose can be posted to Slack channels, where only the people you list can answer them: administrators, high-risk approvers and approvers. The server connects to Slack, so nothing has to be exposed to the internet. See [docs/slack.md](docs/slack.md).
+The cards of the projects you choose can be posted to Slack channels, where only the people you list can answer them: administrators, high-risk approvers and approvers. The server connects to Slack, so nothing has to be exposed to the internet. See [docs/slack.md](docs/slack.md). To let them log in to the web UI with Slack too, use `--auth slack`.
 
 ## Configuration
 
@@ -444,7 +446,7 @@ The cards of the projects you choose can be posted to Slack channels, where only
 | `--public-mcp-url` | `CARDS_PUBLIC_MCP_URL` | none. Upload URLs are built from the request host. Set it when MCP is behind a tunnel or proxy |
 | `--ntfy-url` | `CARDS_NTFY_URL` | none (no notifications). ntfy, Slack or Discord ([Notifications](#notifications)). The URL is a secret, so prefer the variable |
 | `--lang` | `CARDS_LANG` | from `LANG`, else `en`. One of `en`, `ja`, `zh-CN`, `ko` |
-| `--auth` | `CARDS_AUTH` | `on`. `on`, `strict` or `off` ([Log in with a passkey](#log-in-with-a-passkey)) |
+| `--auth` | `CARDS_AUTH` | `on`. `on`, `strict`, `off` or `slack` ([Log in with a passkey](#log-in-with-a-passkey)) |
 | `--undo-seconds` | `CARDS_UNDO_SECONDS` | `5` (0 to 60). Seconds during which an answer can be undone on the answer screen. It cannot be changed from the screen or over MCP. A shorter time means a wrongly swiped answer reaches the agent sooner. `0` means it cannot be undone |
 | `--answer-image-edge` | `CARDS_ANSWER_IMAGE_EDGE` | `1024` (256 to 4096). Long side in pixels that images attached to answers are scaled to. Larger values keep more detail and cost the agent more tokens; some AIs refuse images over 2000px |
 | `--wait-command-format` | `CARDS_WAIT_COMMAND_FORMAT` | `path`. The form of `wait_command`. Setting it also enables `--wait-command`. `path` is the absolute path on this computer; `npx` is `npx -y swipe-decision-cards-mcp@<version>`; `name` is `swipe-decision-cards-mcp` (the side that runs it needs the same version or newer as the server). `npx` and `name` do not contain the data directory, so if it is not the default, set `CARDS_DATA_DIR` on the agent side, or `CARDS_URL` and `CARDS_API_KEY_FILE` |
@@ -483,7 +485,7 @@ npx -y swipe-decision-cards-mcp restore <backup-dir> --yes # restores (stop the 
 - If the current database is broken and cannot be opened, the server's stop cannot be confirmed by the tool. Confirm the server is stopped yourself, then add `--yes --force-damaged`.
 - The current data is not deleted. It is moved aside to `<data-dir>/.before-restore-<date-time>/`.
 - Answers given after the backup are lost, and devices removed after the backup come back.
-- All logins are cleared, so log in again with a passkey (`--keep-sessions` keeps them). Old notifications that were not yet sent (including Slack posts and updates) are not sent.
+- All logins are cleared, so log in again with a passkey or Slack (`--keep-sessions` keeps them). Old notifications that were not yet sent (including Slack posts and updates) are not sent.
 
 #### Revert by hand
 
@@ -567,7 +569,7 @@ Both listeners accept connections from this computer only (`127.0.0.1`). The web
 | MCP (8792) | `/mcp` and `/wait` (Bearer token), `/uploads/<one-time token>`, `/healthz` | The internet is possible (for example through Cloudflare Tunnel). There is no rate limiting |
 | Web (8793) | The web UI and the answer API | **Only your own devices** |
 
-**The web UI and its API need a passkey login** (unless `--auth off`). An agent on the same computer that calls the API directly cannot answer cards or change settings. Never expose the web port to the internet.
+**The web UI and its API need a passkey login** (unless `--auth off`). An agent on the same computer that calls the API directly cannot answer cards or change settings. Never expose the web port to the internet. With `--auth slack` the login is a Slack account instead, and the people with a role use it too ([docs/slack.md](docs/slack.md#6-logging-in-to-the-web-ui-with-slack---auth-slack)).
 
 What it still cannot prevent:
 

@@ -181,15 +181,16 @@ npx -y swipe-decision-cards-mcp auth code    # 如果启动时指定了 --data-d
 
 只有在没有任何已注册设备时，`auth code` 才会给出注册码。添加更多设备时，请在已登录设备的“设置”中点按“添加其他设备”。页面会显示操作步骤、二维码和发送网址的按钮（隔空投送、信息或复制），点按“取消”可让注册码失效。签发注册码的通知只包含不带注册码的网址。同一 Apple 账户的设备可以直接用同步的通行密钥登录。
 
-**如果所有设备都丢失了**：`npx -y swipe-decision-cards-mcp auth reset` 会删除已注册的设备和登录状态（卡片和设置保留）。然后再次执行 `auth code`。
+**如果所有设备都丢失了**：`npx -y swipe-decision-cards-mcp auth reset` 会删除已注册的设备和登录状态（卡片和设置保留）。然后再次执行 `auth code`。Slack 登录状态和推送通知订阅也会一并删除。
 
 | 模式 | 要求 |
 | --- | --- |
 | `--auth on`（默认） | 每台设备登录一次。有效 30 天，使用时顺延，最长 90 天 |
 | `--auth strict` | 此外，批准重要卡片、在页面上修改与安全相关的设置（创建方针、暂停、通知、免打扰时段）、添加或删除设备时，每次都需要通行密钥。无法滑动批准重要卡片 |
 | `--auth off` | 无需登录。有风险，见下文 |
+| `--auth slack` | 用 Slack 登录代替通行密钥。登录有效 24 小时，能看到和能做什么由 Slack 中的角色决定（[docs/slack.md（英文）](docs/slack.md#6-logging-in-to-the-web-ui-with-slack---auth-slack)） |
 
-**AI 发起的设置变更**：在 `on` 和 `strict` 下，AI 通过 MCP 修改暂停、通知、创建方针、免打扰时段，或开启重要卡片的滑动批准时，不会立即生效，而是作为“设置变更请求”显示在页面上。“变更前 → 变更后”的内容由服务器生成，批准后才生效。
+**AI 发起的设置变更**：在 `on` 和 `strict` 下，AI 通过 MCP 修改暂停、通知、创建方针、免打扰时段，或开启重要卡片的滑动批准时，不会立即生效，而是作为“设置变更请求”显示在页面上。“变更前 → 变更后”的内容由服务器生成，批准后才生效。`slack` 下同样如此，且只有管理员可以批准。
 
 **提醒**：注册或删除设备、重置、签发注册码会一直显示在页面上，直到你确认，同时通过 `CARDS_NTFY_URL` 发送通知。这些提醒和变更请求不受通知开关、项目暂停和免打扰时段的影响。
 
@@ -423,6 +424,7 @@ MCP 工具 `search_cards` 会从已确定批准或否决的卡片（包括之后
 - 只发送**标题**，并以加密状态经过浏览器厂商（Apple、Google、Mozilla、Microsoft）的推送服务。不包含问题内容。
 - 逐张接收的普通卡片，在支持的浏览器（Android 和电脑上的 Chrome）中，通知里会带有**批准/拒绝按钮**。iPhone 不会显示，请点按通知打开卡片。高风险卡片、选择题卡片和对比卡片不带按钮。按钮内含只对该卡片和该版本有效、24 小时内可用的令牌，从通知只能回答一次（在应用中打开卡片仍可修改回答）。
 - 安全提醒（注册或删除设备、重置、签发注册码）和设置变更请求会在应用中显示并通过 `CARDS_NTFY_URL` 发送（不通过推送通知发送）。
+- 在 `--auth slack` 下，每个人订阅自己的设备，只接收自己有角色的项目的通知。用通行密钥登录时创建的订阅在此模式下不会使用，反之亦然（[docs/slack.md（英文）](docs/slack.md#6-logging-in-to-the-web-ui-with-slack---auth-slack)）。
 - 在设置中删除设备时，该设备的订阅也会一并删除。
 - 回答界面的文件（脚本、样式、图标）会保存在浏览器中，因此打开很快。服务器端的文件变化后会自动替换。
 
@@ -430,7 +432,7 @@ MCP 工具 `search_cards` 会从已确定批准或否决的卡片（包括之后
 
 ## 在 Slack 中回答（团队）
 
-可以把所选项目的卡片发到 Slack 频道，并且只有你指定的人（管理员、高风险审批人、审批人）可以回答。由服务器主动连接 Slack，不需要对互联网开放。步骤见 [docs/slack.md（英文）](docs/slack.md)。
+可以把所选项目的卡片发到 Slack 频道，并且只有你指定的人（管理员、高风险审批人、审批人）可以回答。由服务器主动连接 Slack，不需要对互联网开放。步骤见 [docs/slack.md（英文）](docs/slack.md)。若要让成员也用 Slack 登录 Web 界面，请使用 `--auth slack`。
 
 ## 配置
 
@@ -444,7 +446,7 @@ MCP 工具 `search_cards` 会从已确定批准或否决的卡片（包括之后
 | `--public-mcp-url` | `CARDS_PUBLIC_MCP_URL` | 无。上传 URL 根据请求的主机生成。当 MCP 位于隧道或代理之后时请指定 |
 | `--ntfy-url` | `CARDS_NTFY_URL` | 无（不通知）。ntfy、Slack 或 Discord（[通知](#通知)）。URL 是机密，建议用环境变量 |
 | `--lang` | `CARDS_LANG` | 根据 `LANG` 判断，否则为 `en`。可选 `en`、`ja`、`zh-CN`、`ko` |
-| `--auth` | `CARDS_AUTH` | `on`。可选 `on`、`strict`、`off`（[使用通行密钥登录](#使用通行密钥登录)） |
+| `--auth` | `CARDS_AUTH` | `on`。可选 `on`、`strict`、`off`、`slack`（[使用通行密钥登录](#使用通行密钥登录)） |
 | `--undo-seconds` | `CARDS_UNDO_SECONDS` | `5`（0–60）。回答页面中可以撤销的秒数。无法通过页面或 MCP 修改。缩短后，误滑的回答会更快送达 AI。`0` 则无法撤销 |
 | `--answer-image-edge` | `CARDS_ANSWER_IMAGE_EDGE` | `1024`（256–4096）。回答所附图片缩小后的长边像素数。数值越大细节越多，AI 消耗的 token 也越多；部分 AI 不接受超过 2000px 的图片 |
 | `--wait-command-format` | `CARDS_WAIT_COMMAND_FORMAT` | `path`。`wait_command` 的形式。指定后 `--wait-command` 也会生效。`path` 为当前电脑的绝对路径，`npx` 为 `npx -y swipe-decision-cards-mcp@<版本>`，`name` 为 `swipe-decision-cards-mcp`（执行方需要与服务器相同或更高的版本）。`npx` 和 `name` 不包含数据位置，因此若不是默认位置，需在智能体侧设置 `CARDS_DATA_DIR`，或设置 `CARDS_URL` 和 `CARDS_API_KEY_FILE` |
@@ -483,7 +485,7 @@ npx -y swipe-decision-cards-mcp restore <备份文件夹> --yes # 执行恢复�
 - 当前数据库损坏、无法打开时，无法确认服务器已停止，需要自行确认停止后，加上 `--yes --force-damaged`。
 - 当前数据不会被删除，而是移到 `<data-dir>/.before-restore-<日期时间>/`。
 - 备份之后的回答会丢失，备份之后删除的设备会恢复。
-- 所有登录状态都会被清除，需要通过通行密钥重新登录（可用 `--keep-sessions` 保留）。未发送的旧通知（包括发往 Slack 的消息及其更新）不会再发送。
+- 所有登录状态都会被清除，需要通过通行密钥或 Slack 重新登录（可用 `--keep-sessions` 保留）。未发送的旧通知（包括发往 Slack 的消息及其更新）不会再发送。
 
 #### 手动恢复原状
 
@@ -567,7 +569,7 @@ npx -y swipe-decision-cards-mcp@latest upgrade --api-key-file api.key --expect-v
 | MCP（8792） | `/mcp` 与 `/wait`（Bearer 令牌）、`/uploads/<一次性令牌>`、`/healthz` | 可以公开到互联网（例如通过 Cloudflare Tunnel）。没有频率限制 |
 | Web（8793） | Web 界面和回答 API | **只限你自己的设备** |
 
-**Web 界面及其 API 需要用通行密钥登录**（`--auth off` 除外）。本机上的 AI agent 即使直接调用 API，也无法回答卡片或修改设置。切勿把 Web 端口公开到互联网。
+**Web 界面及其 API 需要用通行密钥登录**（`--auth off` 除外）。本机上的 AI agent 即使直接调用 API，也无法回答卡片或修改设置。切勿把 Web 端口公开到互联网。在 `--auth slack` 下，改为用 Slack 账户登录，有角色的成员也会使用（[docs/slack.md（英文）](docs/slack.md#6-logging-in-to-the-web-ui-with-slack---auth-slack)）。
 
 仍然防不住的情况：
 
