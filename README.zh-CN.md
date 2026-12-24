@@ -452,7 +452,7 @@ MCP 工具 `search_cards` 会从已确定批准或否决的卡片（包括之后
 | `--wait-command-format` | `CARDS_WAIT_COMMAND_FORMAT` | `path`。`wait_command` 的形式。指定后 `--wait-command` 也会生效。`path` 为当前电脑的绝对路径，`npx` 为 `npx -y swipe-decision-cards-mcp@<版本>`，`name` 为 `swipe-decision-cards-mcp`（执行方需要与服务器相同或更高的版本）。`npx` 和 `name` 不包含数据位置，因此若不是默认位置，需在智能体侧设置 `CARDS_DATA_DIR`，或设置 `CARDS_URL` 和 `CARDS_API_KEY_FILE` |
 | `--answer-webhook-url` | `CARDS_ANSWER_WEBHOOK_URL` | 无（不发送）。还需要 `CARDS_ANSWER_WEBHOOK_SECRET`（仅环境变量）（[回答时的 Webhook](#回答时的-webhook)） |
 | `--slack-config` | `CARDS_SLACK_CONFIG` | 无。还需要 `CARDS_SLACK_BOT_TOKEN` 和 `CARDS_SLACK_APP_TOKEN`（[在 Slack 中回答](#在-slack-中回答团队)） |
-| — | `CARDS_SLACK_CLIENT_ID`、`CARDS_SLACK_CLIENT_SECRET` | 无。`--auth slack` 时必填，只能用环境变量（[docs/slack.md](docs/slack.md#6-logging-in-to-the-web-ui-with-slack---auth-slack)） |
+| — | `CARDS_SLACK_CLIENT_ID`、`CARDS_SLACK_CLIENT_SECRET` | 无。`--auth slack` 时必填，只能用环境变量（[docs/slack.md（英文）](docs/slack.md#6-logging-in-to-the-web-ui-with-slack---auth-slack)） |
 
 ## 有风险的选项
 

@@ -98,6 +98,7 @@ export default {
   'push.denied': '알림이 허용되지 않았습니다. 기기 설정에서 허용해 주세요',
   'push.enabled': '이 기기의 알림을 켰습니다',
   'push.failed': ({ message }) => `알림을 켜지 못했습니다: ${message}`,
+  'push.disableFailed': ({ message }) => `이 기기의 알림을 끄지 못했습니다: ${message}`,
   'push.test': '테스트',
   'push.testSent': '테스트 알림을 보냈습니다',
   'push.approved': '승인했습니다',

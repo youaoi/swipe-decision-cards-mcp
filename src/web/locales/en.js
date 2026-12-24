@@ -98,6 +98,7 @@ export default {
   'push.denied': 'Notifications are not allowed. Allow them in the device settings',
   'push.enabled': 'Notifications are on for this device',
   'push.failed': ({ message }) => `Could not turn on notifications: ${message}`,
+  'push.disableFailed': ({ message }) => `Could not turn off notifications on this device: ${message}`,
   'push.test': 'Test',
   'push.testSent': 'Test notification sent',
   'push.approved': 'Approved',

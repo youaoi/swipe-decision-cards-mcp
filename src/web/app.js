@@ -522,11 +522,11 @@ async function dropSubscription() {
     const subscription = await registration?.pushManager?.getSubscription();
     if (!subscription) return '';
     await api('/api/push/unsubscribe', { id: await sha256Hex(subscription.endpoint) }).catch(() => {});
-    if (!await subscription.unsubscribe()) return t('push.failed', { message: 'unsubscribe' });
+    if (!await subscription.unsubscribe()) return t('push.disableFailed', { message: 'unsubscribe' });
     await syncPushState();
     return '';
   } catch (error) {
-    return t('push.failed', { message: error.message });
+    return t('push.disableFailed', { message: error.message });
   }
 }
 

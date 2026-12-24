@@ -98,6 +98,7 @@ export default {
   'push.denied': '未允许通知，请在设备设置中允许',
   'push.enabled': '已为此设备开启通知',
   'push.failed': ({ message }) => `无法开启通知：${message}`,
+  'push.disableFailed': ({ message }) => `无法关闭本设备的通知：${message}`,
   'push.test': '测试',
   'push.testSent': '已发送测试通知',
   'push.approved': '已批准',

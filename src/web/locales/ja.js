@@ -99,6 +99,7 @@ export default {
   'push.denied': '通知が許可されていません。端末の設定で許可してください',
   'push.enabled': 'この端末の通知をオンにしました',
   'push.failed': ({ message }) => `通知をオンにできませんでした：${message}`,
+  'push.disableFailed': ({ message }) => `この端末の通知をオフにできませんでした：${message}`,
   'push.test': 'テスト',
   'push.testSent': 'テスト通知を送りました',
   'push.approved': '承認しました',
