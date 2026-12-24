@@ -54,10 +54,18 @@ export function createSlackAuth({ store, slack, clientId, clientSecret, webUrl, 
 
   // card があれば、ログインの後にそのカードを開く
   async function start(card) {
-    const team = await slack.team();
+    const target = /^c_[a-f0-9]+$/.test(card ?? '') ? card : null;
+    let team;
+    try {
+      team = await slack.team();
+    } catch (error) {
+      // ホーム画面のアプリには戻る操作がないので、エラーの画面ではなくログイン画面に戻す
+      log(`[swipe-decision-cards] Slack login failed: ${error.message}`);
+      return { location: `/#slack-error=failed${target ? `&card=${target}` : ''}`, cookie: cookie('', 0) };
+    }
     const state = random();
     const nonce = random();
-    put(states, state, { card: /^c_[a-f0-9]+$/.test(card ?? '') ? card : null, nonce }, STATE_TTL);
+    put(states, state, { card: target, nonce }, STATE_TTL);
     const url = new URL('https://slack.com/openid/connect/authorize');
     url.search = new URLSearchParams({
       response_type: 'code', scope: 'openid profile', client_id: clientId, redirect_uri: redirectUri, state, nonce, team,

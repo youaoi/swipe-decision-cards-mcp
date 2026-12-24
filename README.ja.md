@@ -452,6 +452,7 @@ MCP ツール `search_cards` は、承認・否認が確定したカード（対
 | `--wait-command-format` | `CARDS_WAIT_COMMAND_FORMAT` | `path`。`wait_command` の形。指定すると `--wait-command` も有効になります。`path` は今のコンピューターの絶対パス、`npx` は `npx -y swipe-decision-cards-mcp@<版>`、`name` は `swipe-decision-cards-mcp`（実行する側に、サーバーと同じ版以上が必要です）。`npx` と `name` はデータの場所を含まないので、既定以外の場合はエージェント側に `CARDS_DATA_DIR`、または `CARDS_URL` と `CARDS_API_KEY_FILE` を設定します |
 | `--answer-webhook-url` | `CARDS_ANSWER_WEBHOOK_URL` | なし（送らない）。`CARDS_ANSWER_WEBHOOK_SECRET`（環境変数だけ）も必要（[回答時の Webhook](#回答時の-webhook)） |
 | `--slack-config` | `CARDS_SLACK_CONFIG` | なし。`CARDS_SLACK_BOT_TOKEN` と `CARDS_SLACK_APP_TOKEN` も必要（[Slack で回答する](#slack-で回答するチーム向け)） |
+| — | `CARDS_SLACK_CLIENT_ID`、`CARDS_SLACK_CLIENT_SECRET` | なし。`--auth slack` で必要。環境変数のみ（[docs/slack.ja.md](docs/slack.ja.md#6-web-にも-slack-でログインする--auth-slack)） |
 
 ## 危険なオプション
 
@@ -569,7 +570,7 @@ npx -y swipe-decision-cards-mcp@latest upgrade --api-key-file api.key --expect-v
 | MCP（8792） | `/mcp` と `/wait`（Bearer 認証）、`/uploads/<使い捨てトークン>`、`/healthz` | インターネットに公開できる（Cloudflare Tunnel など）。回数制限はありません |
 | 画面（8793） | 回答画面と回答の API | **自分の端末だけ** |
 
-**回答画面とその API は、パスキーでログインしないと使えません**（`--auth off` を除く）。同じコンピューターの AI が API を直接呼んでも、回答や設定の変更はできません。画面のポートは、インターネットには公開しないでください。`--auth slack` では、ログインが Slack のアカウントになり、役割のある人も使います（[docs/slack.ja.md](docs/slack.ja.md#6-web-にも-slack-でログインする--auth-slack)）。
+**回答画面とその API は、パスキーでログインしないと使えません**（`--auth off` を除く）。同じコンピューターの AI が API を直接呼んでも、回答や設定の変更はできません。画面のポートは、`--auth slack` の場合を除き、インターネットには公開しないでください。`--auth slack` では、ログインが Slack のアカウントになり、役割のある人も使います。ほかの方法で届かない場合は、画面のポートだけを公開できます（[docs/slack.ja.md](docs/slack.ja.md#6-web-にも-slack-でログインする--auth-slack)）。
 
 それでも防げないこと：
 

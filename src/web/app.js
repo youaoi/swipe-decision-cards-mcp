@@ -521,8 +521,8 @@ async function dropSubscription() {
     const registration = await navigator.serviceWorker?.getRegistration();
     const subscription = await registration?.pushManager?.getSubscription();
     if (!subscription) return '';
-    if (state.pushId) await api('/api/push/unsubscribe', { id: state.pushId }).catch(() => {});
-    await subscription.unsubscribe();
+    await api('/api/push/unsubscribe', { id: await sha256Hex(subscription.endpoint) }).catch(() => {});
+    if (!await subscription.unsubscribe()) return t('push.failed', { message: 'unsubscribe' });
     await syncPushState();
     return '';
   } catch (error) {

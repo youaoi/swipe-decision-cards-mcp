@@ -179,6 +179,7 @@ Roles are per project, as in section 3. Administrators have every project.
 
 ### If you expose it to the internet
 
+- This applies to `--auth slack` only. With the other modes, do not expose the web port.
 - **Expose the web port only** (`8793` by default). Never expose the MCP port (`8792`).
 - Card contents also pass through the service you expose it with (such as Cloudflare).
 

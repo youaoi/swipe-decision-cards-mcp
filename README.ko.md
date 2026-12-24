@@ -452,6 +452,7 @@ MCP 도구 `search_cards`는 승인・반려가 확정된 카드(대응 후에 �
 | `--wait-command-format` | `CARDS_WAIT_COMMAND_FORMAT` | `path`. `wait_command`의 형식입니다. 지정하면 `--wait-command`도 유효해집니다. `path`는 이 컴퓨터의 절대 경로, `npx`는 `npx -y swipe-decision-cards-mcp@<버전>`, `name`은 `swipe-decision-cards-mcp`입니다(실행하는 쪽에 서버와 같거나 더 새 버전이 필요합니다). `npx`와 `name`에는 데이터 위치가 들어가지 않으므로, 기본값이 아니라면 에이전트 쪽에 `CARDS_DATA_DIR`, 또는 `CARDS_URL`과 `CARDS_API_KEY_FILE`을 설정하세요 |
 | `--answer-webhook-url` | `CARDS_ANSWER_WEBHOOK_URL` | 없음(보내지 않음). `CARDS_ANSWER_WEBHOOK_SECRET`(환경 변수로만)도 필요합니다([답변 시 Webhook](#답변-시-webhook)) |
 | `--slack-config` | `CARDS_SLACK_CONFIG` | 없음. `CARDS_SLACK_BOT_TOKEN`과 `CARDS_SLACK_APP_TOKEN`도 필요([Slack에서 답하기](#slack에서-답하기-팀)) |
+| — | `CARDS_SLACK_CLIENT_ID`, `CARDS_SLACK_CLIENT_SECRET` | 없음. `--auth slack` 에 필요하며 환경 변수로만 지정합니다([docs/slack.md](docs/slack.md#6-logging-in-to-the-web-ui-with-slack---auth-slack)) |
 
 ## 위험한 옵션
 
@@ -569,7 +570,7 @@ npx -y swipe-decision-cards-mcp@latest upgrade --api-key-file api.key --expect-v
 | MCP (8792) | `/mcp`와 `/wait`(Bearer 토큰), `/uploads/<일회용 토큰>`, `/healthz` | 인터넷 공개 가능(예: Cloudflare Tunnel). 요청 수 제한은 없습니다 |
 | 웹 (8793) | 웹 화면과 답변 API | **본인의 기기만** |
 
-**웹 화면과 API는 패스키로 로그인해야 사용할 수 있습니다**(`--auth off` 제외). 이 컴퓨터의 AI 에이전트가 API를 직접 호출해도 카드에 답하거나 설정을 바꿀 수 없습니다. 웹 포트를 인터넷에 공개하지 마세요. `--auth slack`에서는 로그인이 Slack 계정으로 바뀌며, 역할이 있는 사람도 사용합니다([docs/slack.md(영어)](docs/slack.md#6-logging-in-to-the-web-ui-with-slack---auth-slack)).
+**웹 화면과 API는 패스키로 로그인해야 사용할 수 있습니다**(`--auth off` 제외). 이 컴퓨터의 AI 에이전트가 API를 직접 호출해도 카드에 답하거나 설정을 바꿀 수 없습니다. `--auth slack`인 경우를 제외하고 웹 포트를 인터넷에 공개하지 마세요. `--auth slack`에서는 로그인이 Slack 계정으로 바뀌며, 역할이 있는 사람도 사용합니다. 다른 방법으로 접속할 수 없으면 웹 포트만 공개할 수 있습니다([docs/slack.md(영어)](docs/slack.md#6-logging-in-to-the-web-ui-with-slack---auth-slack)).
 
 그래도 막을 수 없는 것:
 

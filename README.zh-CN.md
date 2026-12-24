@@ -452,6 +452,7 @@ MCP 工具 `search_cards` 会从已确定批准或否决的卡片（包括之后
 | `--wait-command-format` | `CARDS_WAIT_COMMAND_FORMAT` | `path`。`wait_command` 的形式。指定后 `--wait-command` 也会生效。`path` 为当前电脑的绝对路径，`npx` 为 `npx -y swipe-decision-cards-mcp@<版本>`，`name` 为 `swipe-decision-cards-mcp`（执行方需要与服务器相同或更高的版本）。`npx` 和 `name` 不包含数据位置，因此若不是默认位置，需在智能体侧设置 `CARDS_DATA_DIR`，或设置 `CARDS_URL` 和 `CARDS_API_KEY_FILE` |
 | `--answer-webhook-url` | `CARDS_ANSWER_WEBHOOK_URL` | 无（不发送）。还需要 `CARDS_ANSWER_WEBHOOK_SECRET`（仅环境变量）（[回答时的 Webhook](#回答时的-webhook)） |
 | `--slack-config` | `CARDS_SLACK_CONFIG` | 无。还需要 `CARDS_SLACK_BOT_TOKEN` 和 `CARDS_SLACK_APP_TOKEN`（[在 Slack 中回答](#在-slack-中回答团队)） |
+| — | `CARDS_SLACK_CLIENT_ID`、`CARDS_SLACK_CLIENT_SECRET` | 无。`--auth slack` 时必填，只能用环境变量（[docs/slack.md](docs/slack.md#6-logging-in-to-the-web-ui-with-slack---auth-slack)） |
 
 ## 有风险的选项
 
@@ -569,7 +570,7 @@ npx -y swipe-decision-cards-mcp@latest upgrade --api-key-file api.key --expect-v
 | MCP（8792） | `/mcp` 与 `/wait`（Bearer 令牌）、`/uploads/<一次性令牌>`、`/healthz` | 可以公开到互联网（例如通过 Cloudflare Tunnel）。没有频率限制 |
 | Web（8793） | Web 界面和回答 API | **只限你自己的设备** |
 
-**Web 界面及其 API 需要用通行密钥登录**（`--auth off` 除外）。本机上的 AI agent 即使直接调用 API，也无法回答卡片或修改设置。切勿把 Web 端口公开到互联网。在 `--auth slack` 下，改为用 Slack 账户登录，有角色的成员也会使用（[docs/slack.md（英文）](docs/slack.md#6-logging-in-to-the-web-ui-with-slack---auth-slack)）。
+**Web 界面及其 API 需要用通行密钥登录**（`--auth off` 除外）。本机上的 AI agent 即使直接调用 API，也无法回答卡片或修改设置。除 `--auth slack` 外，切勿把 Web 端口公开到互联网。在 `--auth slack` 下，改为用 Slack 账户登录，有角色的成员也会使用；如果他们没有其他访问途径，可以只公开 Web 端口（[docs/slack.md（英文）](docs/slack.md#6-logging-in-to-the-web-ui-with-slack---auth-slack)）。
 
 仍然防不住的情况：
 

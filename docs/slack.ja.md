@@ -179,6 +179,7 @@ npx -y swipe-decision-cards-mcp --api-key-file /path/to/api-keys --auth slack --
 
 ### インターネットに公開する場合
 
+- これは `--auth slack` の場合だけです。ほかのモードでは、Web のポートを公開しないでください。
 - **公開するのは Web のポート（既定 `8793`）だけです。** MCP のポート（`8792`）は公開しないでください。
 - カードの内容は、公開に使うサービス（Cloudflare など）も通ります。
 

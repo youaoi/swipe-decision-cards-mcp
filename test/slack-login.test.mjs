@@ -616,6 +616,15 @@ test('Slack の障害中：重要な承認の連打では、問い合わせを�
   assert.equal(asked(), first);
 });
 
+test('Slack に接続できない間のログイン開始は、エラー画面にせずログイン画面に戻す', async (t) => {
+  const store = createStore({ dataDir: tmp(t), lang: 'ja' });
+  t.after(() => store.close());
+  const slack = { team: async () => { throw new Error('auth.test: HTTP 503'); } };
+  const sso = createSlackAuth({ store, slack, ...SSO, webUrl: WEB_URL, log: () => {} });
+  assert.equal((await sso.start('c_0a')).location, '/#slack-error=failed&card=c_0a');
+  assert.equal((await sso.start('x')).location, '/#slack-error=failed');
+});
+
 // ---- (5) 取り消しと同時回答 ----
 
 test('取り消せるのは、回答した本人と管理者だけ', async (t) => {

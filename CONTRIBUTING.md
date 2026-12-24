@@ -9,7 +9,7 @@ npm ci
 npm test
 ```
 
-Node.js 24 or later. The runtime dependencies are the MCP SDK, `@simplewebauthn/server` and `uqr`. Please discuss before adding another.
+Node.js 24 or later. The runtime dependencies are the MCP SDK, `@simplewebauthn/server`, `uqr` and `web-push`. Please discuss before adding another.
 
 ## Guidelines
 

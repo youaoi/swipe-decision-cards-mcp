@@ -119,7 +119,7 @@ export async function startApp(options) {
   const slackConfig = readSlackConfig(config.slack ?? {});
   const webhookConfig = checkWebhook(config.answerWebhook);
   // Web を誰でも開ける状態では、Slack で承認者を絞っても意味がない
-  if (slackConfig && config.auth === 'off') throw new Error('Not starting: Slack needs --auth on or strict');
+  if (slackConfig && config.auth === 'off') throw new Error('Not starting: Slack needs --auth on, strict or slack');
   const slackLogin = config.auth === 'slack';
   const { clientId, clientSecret } = config.slackLogin ?? {};
   if (slackLogin && !(slackConfig && clientId && clientSecret)) {

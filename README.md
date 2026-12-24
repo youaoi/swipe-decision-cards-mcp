@@ -452,6 +452,7 @@ The cards of the projects you choose can be posted to Slack channels, where only
 | `--wait-command-format` | `CARDS_WAIT_COMMAND_FORMAT` | `path`. The form of `wait_command`. Setting it also enables `--wait-command`. `path` is the absolute path on this computer; `npx` is `npx -y swipe-decision-cards-mcp@<version>`; `name` is `swipe-decision-cards-mcp` (the side that runs it needs the same version or newer as the server). `npx` and `name` do not contain the data directory, so if it is not the default, set `CARDS_DATA_DIR` on the agent side, or `CARDS_URL` and `CARDS_API_KEY_FILE` |
 | `--answer-webhook-url` | `CARDS_ANSWER_WEBHOOK_URL` | none (nothing is sent). Also needs `CARDS_ANSWER_WEBHOOK_SECRET` (environment variable only) ([Answer webhook](#answer-webhook)) |
 | `--slack-config` | `CARDS_SLACK_CONFIG` | none. Also needs `CARDS_SLACK_BOT_TOKEN` and `CARDS_SLACK_APP_TOKEN` ([Answering in Slack](#answering-in-slack-teams)) |
+| — | `CARDS_SLACK_CLIENT_ID`, `CARDS_SLACK_CLIENT_SECRET` | none. Required with `--auth slack`, environment variables only ([docs/slack.md](docs/slack.md#6-logging-in-to-the-web-ui-with-slack---auth-slack)) |
 
 ## Risky options
 
@@ -569,7 +570,7 @@ Both listeners accept connections from this computer only (`127.0.0.1`). The web
 | MCP (8792) | `/mcp` and `/wait` (Bearer token), `/uploads/<one-time token>`, `/healthz` | The internet is possible (for example through Cloudflare Tunnel). There is no rate limiting |
 | Web (8793) | The web UI and the answer API | **Only your own devices** |
 
-**The web UI and its API need a passkey login** (unless `--auth off`). An agent on the same computer that calls the API directly cannot answer cards or change settings. Never expose the web port to the internet. With `--auth slack` the login is a Slack account instead, and the people with a role use it too ([docs/slack.md](docs/slack.md#6-logging-in-to-the-web-ui-with-slack---auth-slack)).
+**The web UI and its API need a passkey login** (unless `--auth off`). An agent on the same computer that calls the API directly cannot answer cards or change settings. Never expose the web port to the internet, except with `--auth slack`: there the login is a Slack account, the people with a role use it too, and only the web port may be exposed if they cannot reach it otherwise ([docs/slack.md](docs/slack.md#6-logging-in-to-the-web-ui-with-slack---auth-slack)).
 
 What it still cannot prevent:
 
