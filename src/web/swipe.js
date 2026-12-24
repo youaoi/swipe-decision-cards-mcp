@@ -63,6 +63,13 @@ export function attachSwipe(card, { stamps, onSwipe, onTap, onDragChange }) {
     onDragChange(false);
   };
 
+  const unwatch = (event) => {
+    if (!event.isPrimary) return;
+    document.removeEventListener('pointerdown', second, true);
+    document.removeEventListener('pointerup', unwatch);
+    document.removeEventListener('pointercancel', unwatch);
+  };
+
   const measure = (event) => {
     const dx = event.clientX - start.x;
     const dy = event.clientY - start.y;
@@ -70,11 +77,18 @@ export function attachSwipe(card, { stamps, onSwipe, onTap, onDragChange }) {
     return { dx, dy, up, limitX: card.offsetWidth * LIMIT_X, limitY: LIMIT_Y };
   };
 
+  // 2本目の指（ピンチ）は、カードの外に触れても、スワイプとタップをやめる
+  const second = (event) => { if (!event.isPrimary && start) reset(); };
+
   card.addEventListener('pointerdown', (event) => {
-    // 2本目の指（ピンチ）が触れたら、スワイプもタップもやめる
-    if (!event.isPrimary && start) reset();
+    // カードは描き直すので、監視は操作している間だけ
+    if (event.isPrimary) {
+      document.addEventListener('pointerdown', second, true);
+      document.addEventListener('pointerup', unwatch);
+      document.addEventListener('pointercancel', unwatch);
+    }
     if (!event.isPrimary || event.button !== 0) return;
-    if (event.target.closest('button, a, video')) return;
+    if (event.target.closest('button, a, video, audio')) return;
     if (event.clientX < EDGE || event.clientX > window.innerWidth - EDGE) return;
     start = { x: event.clientX, y: event.clientY, target: event.target, moved: false, samples: [] };
     card.setPointerCapture(event.pointerId);

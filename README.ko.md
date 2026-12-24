@@ -211,6 +211,8 @@ npx -y swipe-decision-cards-mcp auth code    # --data-dir을 지정해 시작했
 - `risk: high` 카드, `kind: "compare"`(비교 판단 카드), 본문이 화면에 다 들어가지 않는 카드는 상세/비교 화면에서 승인합니다
 - `kind: "compare"` 카드는 1장 1질문으로 이미지나 텍스트 안을 나란히 비교할 수 있으며, 기준 항목, 동일 배율 `focus_box` 크롭, 전체 화면 비교 뷰어(나란히 / 전후 슬라이더), 블라인드 모드, 비교 기준 표, 줄 단위 차이를 지원합니다
 - 이미지는 전체 화면 뷰어에서 확대할 수 있습니다. 첨부 이미지는 탭하고, 모든 이미지는 핀치 아웃으로 엽니다. 핀치, 더블 탭, 휠로 확대하고 드래그로 이동합니다. 비교하는 두 이미지는 전후 슬라이더에서도 함께 움직입니다. 핀치로 페이지 전체를 확대할 수 없으므로 글자 크기는 설정에서 선택하세요(기기별 저장)
+- 오디오(wav, mp3, m4a, ogg) 후보는 들어보고 비교할 수 있습니다. 파형을 같은 시간축에 나란히 표시하고, 재생 위치를 유지한 채 후보를 전환하며, 드래그한 구간을 반복합니다. 음량은 기본으로 맞춥니다. 같은 화면에서 바로 선택할 수 있습니다
+- 동영상 후보는 같은 전체 화면 뷰어에서 비교합니다. 나란히 또는 슬라이더로 동기 재생하며, 위치 이동, 프레임 이동, 0.25~2배속, 확대, 소리를 낼 쪽 선택이 가능합니다
 - 이유나 메모를 붙인 승인은 `has_conditions: true`가 됩니다
 - “보내기” 왼쪽 버튼으로 답에 이미지(PNG, JPEG, GIF, WebP)를 4장까지 붙일 수 있습니다. 브라우저가 긴 변을 1024px(`--answer-image-edge`로 변경 가능)로 줄이므로 위치 정보 같은 EXIF는 남지 않습니다. `get_card`는 이미지를 MCP image 콘텐츠로 AI에게 전달합니다(답을 바꾸는 동안에는 전달하지 않습니다). 이미지를 붙인 승인은 조건부(`has_conditions`)가 되어 `gate`는 명령을 실행하지 않습니다. 첨부는 웹 화면에서만 할 수 있고 Slack에서는 할 수 없습니다
 - “기타”는 카드를 AI에게 되돌리거나(`returned`) 보류합니다(`hold`)
@@ -255,7 +257,7 @@ npx -y swipe-decision-cards-mcp auth code    # --data-dir을 지정해 시작했
 | `get_project` | 프로젝트의 작성 방침과 버전(`guidelines_rev`), 카드 언어, 고정 규칙, 글자 수 제한을 읽습니다. 생략하면 프로젝트 목록 |
 | `update_project` | 프로젝트 생성·변경: 이름, 색, 아이콘, 순서, 일시 중지, 알림, 작성 방침, 이유 선택지 |
 | `get_settings` / `update_settings` | 모든 설정 읽기 / 전체 설정(언어, 알림 끄는 시간대) 변경 |
-| `create_upload` | 일회용 업로드 URL(10분). 이미지 20MB, 동영상 95MB, 기타 50MB. `upload_id`는 `attachments` 또는 `kind: "compare"`의 `options[].upload_id` / `references[].upload_id`에 전달(최대 12개) |
+| `create_upload` | 일회용 업로드 URL(10분). 이미지 20MB, 동영상 95MB, 오디오(wav, mp3, m4a, ogg)와 기타 50MB. `upload_id`는 `attachments` 또는 `kind: "compare"`의 `options[].upload_id` / `references[].upload_id`에 전달(최대 12개) |
 | `create_card` | 카드 만들기(`kind`: `"yesno"`, `"choice"`, `"compare"`, `"command"`, `"number"`, `"datetime"`, `"rank"`, `"diff"`). `guidelines_rev`가 오래되면 거절하므로 AI는 먼저 방침을 읽습니다 |
 | `create_cards` | 1~20장을 한꺼번에 만듭니다. 전부 만들거나, 한 장도 만들지 않습니다. `asker`와 `tag`는 공통 값이며 카드마다 덮어쓸 수 있습니다 |
 | `get_card` / `list_cards` | 답 읽기(`choice` / `compare`는 `verdict.selected`, `compare`는 `selected_labels` / `selected_meta`, `number` / `datetime`은 `verdict.value`, `diff`는 `verdict.comments`, Slack 답변 시 답변자 `verdict.by` 포함). 답에 붙인 이미지(`verdict.attachments`)는 `get_card`가 반환합니다. `get_card`는 설정 변경 요청의 상태도 읽습니다 |

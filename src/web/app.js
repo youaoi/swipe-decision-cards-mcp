@@ -3,6 +3,7 @@ import { LANGUAGES, matchLanguage, translator } from '/i18n.js';
 import { actionChallenge, createPasskey, getPasskey, supported } from '/passkey.js';
 import { attachSwipe, playSwipe, settle } from '/swipe.js';
 import { openViewer } from '/viewer.js';
+import { openCompareAudio } from '/audio.js';
 import { guardPageZoom } from '/zoom.js';
 import { detectDanger, markParts, visible } from '/danger.js';
 import { fileStates, parseDiff } from '/diff.js';
@@ -186,6 +187,8 @@ const ICONS = {
   file: 'M14 3H6v18h12V7zM14 3v4h4',
   refresh: 'M21 12a9 9 0 1 1-2.64-6.36L21 8M21 3v5h-5',
   info: 'M12 11v6M12 7h.01M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20',
+  play: 'M7 5l12 7-12 7z',
+  pause: 'M8 5v14M16 5v14',
   zoom: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4.2-4.2M11 8v6M8 11h6',
 };
 
@@ -208,7 +211,19 @@ const attachmentUrl = (card, id) => {
   return att ? fileUrl(card, att) : null;
 };
 const isBlindHidden = (card) => Boolean(card.kind === 'compare' && card.blind && card.status === 'open');
-const compareHasImages = (card) => card.kind === 'compare' && card.options.some((o) => attachmentOf(card, o.attachment_id)?.kind === 'image');
+const compareHasImages = (card) => card.kind === 'compare' && card.options.some((o) => isVisual(attachmentOf(card, o.attachment_id)));
+// 画像か動画（拡大画面で見比べられるもの）
+const isVisual = (attachment) => attachment?.kind === 'image' || attachment?.kind === 'video';
+// 一覧の小さい表示。動画は最初の場面を出す
+const thumbOf = (card, id, alt) => (attachmentOf(card, id)?.kind === 'video'
+  ? h('video', { src: `${attachmentUrl(card, id)}#t=0.1`, 'aria-label': alt, preload: 'metadata', muted: true, playsinline: true, disablepictureinpicture: true })
+  : h('img', { src: attachmentUrl(card, id), alt, draggable: 'false' }));
+// 比較の候補と参照のうち、音声のもの
+const audioTracks = (card) => (card.kind !== 'compare' ? [] : [
+  ...card.options.map((o) => ({ option: o, label: o.label, badge: o.badge, value: o.value })),
+  ...(card.references ?? []).map((r) => ({ option: r, label: r.label })),
+]).flatMap(({ option, ...track }) => (attachmentOf(card, option.attachment_id)?.kind === 'audio'
+  ? [{ ...track, url: attachmentUrl(card, option.attachment_id) }] : []));
 const projectOf = (slug) => state.projects.find((p) => p.slug === slug);
 const cardById = (id) => state.cards.find((c) => c.id === id);
 // 一時停止中のプロジェクトのカードは、束にも一覧にも出さない
@@ -1398,6 +1413,7 @@ function media(card, attachment) {
     return zoomable(h('img', { src: url, alt: attachment.caption || attachment.name, draggable: 'false' }),
       () => openImages(imageItems(card), url));
   }
+  if (attachment.kind === 'audio') return h('audio', { src: url, controls: true, preload: 'metadata', 'aria-label': attachment.caption || attachment.name });
   if (attachment.kind === 'video') return h('video', { src: url, controls: true, playsinline: true, preload: 'metadata' });
   return h('a', { class: 'file', href: url, download: attachment.name }, icon('file', 'inline'), attachment.name);
 }
@@ -1424,10 +1440,10 @@ function compareMiniPreview(card) {
       h('div', { class: `compare-mini-grid ${cols}` }, card.options.map((o) => {
         const url = attachmentUrl(card, o.attachment_id);
         const thumb = h('div', { class: 'compare-mini-thumb' },
-          url ? h('img', { src: url, alt: o.label, draggable: 'false' }) : h('span', { class: 'compare-mini-empty' }, o.badge || '?'),
+          isVisual(attachmentOf(card, o.attachment_id)) ? thumbOf(card, o.attachment_id, o.label) : h('span', { class: 'compare-mini-empty' }, o.badge || '?'),
           h('span', { class: 'compare-badge' }, o.badge || ''),
           !blind && card.predicted.includes(o.value) && h('span', { class: 'compare-pred' }, t('compare.recommended')));
-        if (url) zoomable(thumb, () => openZoomModal(card, o, null));
+        if (isVisual(attachmentOf(card, o.attachment_id))) zoomable(thumb, () => openZoomModal(card, o, null));
         return h('div', { class: 'compare-mini-item' },
           thumb,
           h('span', { class: 'compare-mini-label' }, o.label));
@@ -1966,6 +1982,7 @@ async function decide(request, decision) {
 const requestKey = () => state.requests.map((r) => r.id).join();
 
 function openRequests() {
+  closeZoomModal();
   if (!state.requests.length) return closeSheet();
   const item = (request) => {
     const project = request.project && projectOf(request.project);
@@ -2259,13 +2276,13 @@ function showViewer(options) {
 }
 
 function openZoomModal(card, opt, sheet, onSelect) {
-  const isImage = (id) => attachmentOf(card, id)?.kind === 'image';
-  // 左右に出せる画像：画像のある候補と、画像の参照（基準）。左右とも、ドロップダウンで切り替える
+  const media = (id) => ({ url: attachmentUrl(card, id), video: attachmentOf(card, id).kind === 'video' });
+  // 左右に出せるもの：画像か動画のある候補と、参照（基準）。左右とも、ドロップダウンで切り替える
   const items = [
-    ...card.options.filter((o) => isImage(o.attachment_id))
-      .map((o) => ({ label: `${o.badge} ${o.label}`.trim(), url: attachmentUrl(card, o.attachment_id), value: o.value, badge: o.badge })),
-    ...(card.references ?? []).filter((r) => isImage(r.attachment_id))
-      .map((r) => ({ label: r.label, url: attachmentUrl(card, r.attachment_id) })),
+    ...card.options.filter((o) => isVisual(attachmentOf(card, o.attachment_id)))
+      .map((o) => ({ label: `${o.badge} ${o.label}`.trim(), ...media(o.attachment_id), value: o.value, badge: o.badge })),
+    ...(card.references ?? []).filter((r) => isVisual(attachmentOf(card, r.attachment_id)))
+      .map((r) => ({ label: r.label, ...media(r.attachment_id) })),
   ];
   const left = items.findIndex((item) => item.value === opt.value);
   if (left < 0) return;
@@ -2288,6 +2305,16 @@ function zoomable(el, open) {
   return el;
 }
 
+function openAudio(card, sheet, onSelect) {
+  closeZoomModal();
+  const tracks = audioTracks(card);
+  const active = tracks.findIndex((track) => sheet.selected.includes(track.value));
+  const canPick = card.status !== 'closed' && sheet.editing;
+  state.zoomClose = openCompareAudio({
+    h, icon, t, tracks, active, onPick: canPick ? onSelect : undefined, onClose: () => { state.zoomClose = null; },
+  });
+}
+
 const imageItems = (card) => card.attachments.filter((a) => a.kind === 'image')
   .map((a) => ({ label: a.caption || a.name, url: fileUrl(card, a) }));
 
@@ -2297,7 +2324,7 @@ function compareView(card, sheet, onChange) {
   const textRef = (card.references ?? []).find((r) => r.text);
   const textRefs = (card.references ?? []).filter((r) => r.text);
   const hasDiff = textRefs.length > 0 && card.options.some((o) => o.detail);
-  const imgRefs = (card.references ?? []).filter((r) => attachmentOf(card, r.attachment_id)?.kind === 'image');
+  const imgRefs = (card.references ?? []).filter((r) => isVisual(attachmentOf(card, r.attachment_id)));
   const box = h('div', { class: `compare-view${sheet.editing ? '' : ' readonly'}` });
 
   const toggleValue = (value) => {
@@ -2336,11 +2363,16 @@ function compareView(card, sheet, onChange) {
         blind && h('span', {}, t('compare.blindNote'))));
     }
 
+    if (audioTracks(card).length) {
+      parts.push(h('button', { class: 'button primary wide', type: 'button', onclick: () => openAudio(card, sheet, pickValue) },
+        icon('play', 'inline'), t('audio.open')));
+    }
+
     if (hasImages) {
       const cols = card.options.length === 2 || card.options.length === 4 ? 'cols-2' : 'cols-3';
       parts.push(h('div', { class: `compare-grid ${cols}`, role: card.multi ? 'group' : 'radiogroup' },
         card.options.map((o) => {
-          const url = attachmentUrl(card, o.attachment_id);
+          const url = isVisual(attachmentOf(card, o.attachment_id)) ? attachmentUrl(card, o.attachment_id) : null;
           const selected = sheet.selected.includes(o.value);
           return h('div', { class: `compare-opt${selected ? ' selected' : ''}` },
             h('button', {
@@ -2351,7 +2383,7 @@ function compareView(card, sheet, onChange) {
               onclick: () => toggleValue(o.value),
             },
             h('div', { class: 'compare-thumb' },
-              url ? zoomable(h('img', { src: url, alt: o.label, draggable: 'false' }), () => openZoomModal(card, o, sheet, pickValue)) : h('span', { class: 'compare-mini-empty' }, o.badge || '?'),
+              url ? zoomable(thumbOf(card, o.attachment_id, o.label), () => openZoomModal(card, o, sheet, pickValue)) : h('span', { class: 'compare-mini-empty' }, o.badge || '?'),
               h('span', { class: 'compare-badge' }, o.badge || ''),
               !blind && card.predicted.includes(o.value) && h('span', { class: 'compare-pred' }, t('compare.recommended'))),
             h('strong', { class: 'compare-opt-label' }, o.label),
@@ -2366,9 +2398,9 @@ function compareView(card, sheet, onChange) {
 
       if (card.focus_box) {
         const items = [
-          ...imgRefs.map((r) => ({ url: attachmentUrl(card, r.attachment_id), label: r.label, badge: '', opt: null })),
-          ...card.options.map((o) => ({ url: attachmentUrl(card, o.attachment_id), label: o.label, badge: o.badge, opt: o })).filter((x) => x.url),
-        ];
+          ...imgRefs.map((r) => ({ id: r.attachment_id, label: r.label, badge: '', opt: null })),
+          ...card.options.map((o) => ({ id: o.attachment_id, label: o.label, badge: o.badge, opt: o })),
+        ].filter((x) => attachmentOf(card, x.id)?.kind === 'image').map((x) => ({ ...x, url: attachmentUrl(card, x.id) }));
         if (items.length) {
           parts.push(h('div', { class: 'focus-section' },
             h('div', { class: 'focus-head' },
@@ -2385,14 +2417,14 @@ function compareView(card, sheet, onChange) {
       if (card.criteria?.length) parts.push(renderCriteriaGrid());
 
       if (imgRefs.length) {
-        const target = card.options.find((o) => sheet.selected.includes(o.value) && attachmentUrl(card, o.attachment_id))
-          ?? card.options.find((o) => attachmentUrl(card, o.attachment_id));
+        const visual = (o) => isVisual(attachmentOf(card, o.attachment_id));
+        const target = card.options.find((o) => sheet.selected.includes(o.value) && visual(o)) ?? card.options.find(visual);
         parts.push(h('div', { class: 'compare-refs' }, imgRefs.map((r) => h('button', {
           class: 'compare-ref-btn',
           type: 'button',
           onclick: () => { if (target) openZoomModal(card, target, sheet, pickValue); },
         },
-        h('img', { src: attachmentUrl(card, r.attachment_id), alt: r.label }),
+        thumbOf(card, r.attachment_id, r.label),
         h('span', {}, r.label)))));
       }
 

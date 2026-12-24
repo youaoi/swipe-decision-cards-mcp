@@ -211,6 +211,8 @@ npx -y swipe-decision-cards-mcp auth code    # 如果启动时指定了 --data-d
 - `risk: high` 的卡片、`kind: "compare"`（对比决策卡片），以及内容超出屏幕的卡片，需要在详情/对比视图中批准
 - `kind: "compare"` 每卡一问，支持并排对比图片或文本方案（基准参考、`focus_box` 等倍裁剪、全屏对比查看器（并排／滑动对比）、盲测模式、对比维度表和行级差异）
 - 图片可以在全屏查看器中放大：点按附件图片，或在任意图片上双指张开即可打开。用双指、双击或滚轮缩放，拖动平移；对比的两张图片在滑动对比中也一起移动。页面本身无法用双指缩放，文字大小请在设置中选择（按设备保存）
+- 音频（wav、mp3、m4a、ogg）候选可以试听对比：波形在同一时间轴上排列，切换候选时保持播放位置，拖选的区间可循环播放，默认统一音量。可在同一画面直接选择
+- 视频候选在同一全屏查看器中对比：并排或滑动对比时同步播放，支持定位、逐帧、0.25～2 倍速、缩放，并可选择播放哪一侧的声音
 - 附理由或备注的批准会标记 `has_conditions: true`
 - 用“发送”左侧的按钮，每次回答最多可附 4 张图片（PNG、JPEG、GIF、WebP）。浏览器会将长边缩小到 1024px（可用 `--answer-image-edge` 修改），位置信息等 EXIF 会被去除。`get_card` 以 MCP image 的形式把图片交给 AI（修改回答期间不提供）。附图片的批准视为有条件（`has_conditions`），`gate` 不会执行命令。只能在网页界面附图，不能从 Slack 附图
 - “其他”会把卡片退回给 AI（`returned`），或搁置（`hold`）
@@ -255,7 +257,7 @@ npx -y swipe-decision-cards-mcp auth code    # 如果启动时指定了 --data-d
 | `get_project` | 读取项目的创建方针和版本号（`guidelines_rev`）、卡片语言、固定规则和字数上限；不带参数时返回项目列表 |
 | `update_project` | 创建或修改项目：名称、颜色、图标、排序、暂停、通知、创建方针、理由选项 |
 | `get_settings` / `update_settings` | 读取全部设置／修改全局设置（语言、免打扰时段） |
-| `create_upload` | 获取一次性上传 URL（10 分钟）。图片 20 MB，视频 95 MB，其他文件 50 MB。`upload_id` 可传入 `attachments`，或 `kind: "compare"` 的 `options[].upload_id` / `references[].upload_id`（最多 12 个） |
+| `create_upload` | 获取一次性上传 URL（10 分钟）。图片 20 MB，视频 95 MB，音频（wav、mp3、m4a、ogg）和其他文件 50 MB。`upload_id` 可传入 `attachments`，或 `kind: "compare"` 的 `options[].upload_id` / `references[].upload_id`（最多 12 个） |
 | `create_card` | 创建卡片（`kind`：`"yesno"`、`"choice"`、`"compare"`、`"command"`、`"number"`、`"datetime"`、`"rank"` 或 `"diff"`）。`guidelines_rev` 过期时会拒绝，因此 AI 会先读方针 |
 | `create_cards` | 一次创建 1–20 张卡片。要么全部创建，要么一张都不创建。`asker` 和 `tag` 为共用值（可按卡片覆盖） |
 | `get_card` / `list_cards` | 读取回答（`choice` / `compare` 返回 `verdict.selected`，`compare` 同时返回 `selected_labels` 和 `selected_meta`，`number` / `datetime` 返回 `verdict.value`，`diff` 返回 `verdict.comments`，从 Slack 回答时还会返回回答人 `verdict.by`）。回答所附的图片（`verdict.attachments`）由 `get_card` 返回。`get_card` 也可读取设置变更请求的状态 |

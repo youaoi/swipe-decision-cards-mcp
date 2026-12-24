@@ -7,6 +7,9 @@ const PIXEL = 4; // 画像の1画素が、この大きさになるまで拡大�
 const LIMIT = 64;
 const DOUBLE_TAP = 2.5;
 
+// 画像と動画の、元の大きさ
+const sizeOf = (media) => ({ w: media.naturalWidth || media.videoWidth || 0, h: media.naturalHeight || media.videoHeight || 0 });
+
 // 枠に全体を収めたときの、画像の1画素の大きさ
 export const fitRatio = (pane, natural) => (natural.w && natural.h ? Math.min(pane.w / natural.w, pane.h / natural.h) : 1);
 
@@ -36,7 +39,7 @@ export function createZoom({ onChange } = {}) {
     let ratio = Infinity;
     for (const { el, img } of panes) {
       const size = { w: el.clientWidth, h: el.clientHeight };
-      const natural = { w: img.naturalWidth, h: img.naturalHeight };
+      const natural = sizeOf(img);
       const fit = fitRatio(size, natural);
       pane.w = size.w;
       pane.h = size.h;
@@ -52,7 +55,7 @@ export function createZoom({ onChange } = {}) {
     view = clampView(next, pane, content, maxScale(ratio));
     for (const { el, img } of panes) {
       img.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.scale})`;
-      const fit = fitRatio({ w: el.clientWidth, h: el.clientHeight }, { w: img.naturalWidth, h: img.naturalHeight });
+      const fit = fitRatio({ w: el.clientWidth, h: el.clientHeight }, sizeOf(img));
       // 画素を確かめる倍率では、ぼかさずに見せる
       img.classList.toggle('pixelated', fit * view.scale >= PIXEL);
     }
@@ -75,7 +78,7 @@ export function createZoom({ onChange } = {}) {
 
   function attach(el, img) {
     panes.push({ el, img });
-    img.addEventListener('load', () => apply(view));
+    for (const type of ['load', 'loadedmetadata']) img.addEventListener(type, () => apply(view));
     el.addEventListener('pointerdown', (event) => {
       if (event.button !== 0 || event.target.closest('select, button, [role="slider"]')) return;
       el.setPointerCapture(event.pointerId);
@@ -147,7 +150,7 @@ export function createZoom({ onChange } = {}) {
     // 同じ枠に重ねた画像。変形だけを合わせる
     follow: (el, img) => {
       panes.push({ el, img });
-      img.addEventListener('load', () => apply(view));
+      for (const type of ['load', 'loadedmetadata']) img.addEventListener(type, () => apply(view));
       apply(view);
     },
     // 画像を入れ替えるときは、枠を登録し直す（倍率と位置は残る）

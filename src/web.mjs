@@ -23,6 +23,8 @@ const STATIC = {
   '/swipe.js': ['swipe.js', 'text/javascript; charset=utf-8'],
   '/zoom.js': ['zoom.js', 'text/javascript; charset=utf-8'],
   '/viewer.js': ['viewer.js', 'text/javascript; charset=utf-8'],
+  '/audio.js': ['audio.js', 'text/javascript; charset=utf-8'],
+  '/transport.js': ['transport.js', 'text/javascript; charset=utf-8'],
   '/passkey.js': ['passkey.js', 'text/javascript; charset=utf-8'],
   '/i18n.js': ['i18n.js', 'text/javascript; charset=utf-8'],
   '/kinds.js': ['kinds.js', 'text/javascript; charset=utf-8'],
@@ -97,7 +99,7 @@ async function readJson(req) {
   return body;
 }
 
-// 画像と動画だけを画面内に表示し、それ以外はダウンロードさせる
+// 画像・動画・音声だけを画面内に表示し、それ以外はダウンロードさせる
 function serveAttachment(req, res, file) {
   const { size } = fs.statSync(file.filePath);
   const inline = file.kind !== 'file';

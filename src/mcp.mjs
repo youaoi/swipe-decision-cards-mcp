@@ -151,7 +151,7 @@ function toolsFor(lang, guarded, waitCommand = false) {
     },
     {
       name: 'create_upload',
-      description: 'Make a one-time URL to attach an image, video or file. Send it with the returned curl, then pass upload_id in attachments of create_card — or in options[].upload_id / references[].upload_id for kind "compare" (attached automatically, up to 12).',
+      description: 'Make a one-time URL to attach an image, video, audio (wav, mp3, m4a, ogg) or file. In a compare card the user can view images and videos side by side or with a slider (videos play in sync), and listen to audio as waveforms. Send it with the returned curl, then pass upload_id in attachments of create_card — or in options[].upload_id / references[].upload_id for kind "compare" (attached automatically, up to 12).',
       inputSchema: object({ project: str('Project'), filename: str('File name with extension') }, ['project', 'filename']),
     },
     {

@@ -41,5 +41,6 @@ export const ANSWER_IMAGE_MAX = 4;
 export const UPLOAD_LIMITS = {
   image: 20 * 1024 * 1024,
   video: 95 * 1024 * 1024,
+  audio: 50 * 1024 * 1024,
   file: 50 * 1024 * 1024,
 };

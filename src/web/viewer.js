@@ -1,7 +1,8 @@
-// 画像の全画面ビューア。1枚の表示と、2枚の並列・ワイプ比較
+// 画像と動画の全画面ビューア。1つの表示と、2つの並列・ワイプ比較。動画は再生位置をそろえる
 import { createZoom } from '/zoom.js';
+import { createTransport } from '/transport.js';
 
-// items: [{ label, url, value?, badge? }]。right があれば2枚の比較。onPick があれば「選ぶ」ボタンを出す
+// items: [{ label, url, video?, value?, badge? }]。right があれば2枚の比較。onPick があれば「選ぶ」ボタンを出す
 export function openViewer({ h, icon, t, items, left, right = -1, onPick, onClose }) {
   const paired = right >= 0;
   const index = { left, right };
@@ -26,10 +27,23 @@ export function openViewer({ h, icon, t, items, left, right = -1, onPick, onClos
     return el;
   };
 
-  const image = (side, cls = '') => {
+  const transport = items.some((item) => item.video) ? createTransport({ h, icon, t }) : null;
+
+  // 同じ動画は作り直さない（並列とワイプを切り替えても、読み込み直さない）
+  const videos = new Map();
+  const image = (side) => {
     const item = items[index[side]];
-    return h('img', { class: cls, src: item.url, alt: item.label, draggable: 'false' });
+    if (!item.video) return h('img', { src: item.url, alt: item.label, draggable: 'false' });
+    const key = `${side}:${index[side]}`;
+    if (!videos.has(key)) {
+      videos.set(key, h('video', { src: `${item.url}#t=0.001`, 'aria-label': item.label, preload: 'auto', playsinline: true, muted: true }));
+      videos.get(key).muted = true;
+    }
+    return videos.get(key);
   };
+  // 見えている動画を、再生の操作に渡す
+  const follow = (shown) => transport?.use(shown.filter(([, el]) => el.tagName === 'VIDEO')
+    .map(([side, el]) => ({ el, label: items[index[side]].badge || items[index[side]].label })));
 
   const drawWipe = () => {
     const pane = h('div', { class: 'viewer-pane wipe' });
@@ -66,6 +80,7 @@ export function openViewer({ h, icon, t, items, left, right = -1, onPick, onClos
     stage.replaceChildren(pane);
     zoom.attach(pane, base);
     zoom.follow(pane, top);
+    follow([['left', top], ['right', base]]);
   };
 
   function draw() {
@@ -80,6 +95,7 @@ export function openViewer({ h, icon, t, items, left, right = -1, onPick, onClos
       });
       stage.replaceChildren(...panes.map((p) => p.el));
       for (const { el, img } of panes) zoom.attach(el, img);
+      follow(panes.map((p, i) => [sides[i], p.img]));
     }
     updatePick();
   }
@@ -120,6 +136,7 @@ export function openViewer({ h, icon, t, items, left, right = -1, onPick, onClos
       h('button', { class: 'close', type: 'button', 'aria-label': t('close'), onclick: () => close() }, icon('cross')),
       tabs),
     stage,
+    transport?.el,
     h('div', { class: 'viewer-bar foot' },
       h('div', { class: 'viewer-side' }, picks[0]?.[1]),
       level,
@@ -127,6 +144,7 @@ export function openViewer({ h, icon, t, items, left, right = -1, onPick, onClos
 
   viewer.addEventListener('keydown', (event) => {
     if (event.target.tagName === 'SELECT' || event.metaKey || event.ctrlKey || event.altKey) return;
+    if (transport?.key(event) || event.target.tagName === 'INPUT') return;
     const pan = { ArrowLeft: [40, 0], ArrowRight: [-40, 0], ArrowUp: [0, 40], ArrowDown: [0, -40] }[event.key];
     if (pan) zoom.panBy(...pan);
     else if (event.key === '+' || event.key === '=') zoom.zoomBy(1.4);
@@ -144,6 +162,8 @@ export function openViewer({ h, icon, t, items, left, right = -1, onPick, onClos
   function close() {
     if (closed) return;
     closed = true;
+    transport?.close();
+    for (const video of videos.values()) { video.removeAttribute('src'); video.load(); }
     window.removeEventListener('resize', resize);
     viewer.remove();
     for (const [el, inert] of behind) el.inert = inert;

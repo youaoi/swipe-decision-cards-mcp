@@ -211,6 +211,8 @@ npx -y swipe-decision-cards-mcp auth code    # --data-dir を指定して起動�
 - `risk: high` のカード、`kind: "compare"`（比較判断カード）、本文が画面に収まらないカードは、詳細・比較シートを開いて承認します
 - `kind: "compare"` は1枚1問で、画像や文章案を並べて比較できます（基準画像・`focus_box` の等倍切り出し・全画面の拡大比較（並列／ワイプ）・ブラインドモード・比較軸表・行差分に対応）
 - 画像は全画面で拡大できます。添付画像はタップ、どの画像もピンチアウトで開きます。ピンチ、ダブルタップ、ホイールで拡大し、ドラッグで移動します。比較の2枚は、ワイプ比較でも一緒に動きます。ページ全体はピンチで拡大できないため、文字の大きさは設定で選んでください（端末ごとに保存）
+- 音声（wav・mp3・m4a・ogg）の候補は聴き比べできます。波形を同じ時間軸で並べ、再生位置を保ったまま候補を切り替え、ドラッグした区間を繰り返せます。音量は既定でそろえます。そのまま同じ画面で選べます
+- 動画の候補は、同じ全画面の拡大比較で見比べます。並列でもワイプでも再生位置がそろい、位置の移動、コマ送り、0.25〜2倍の速度、拡大、音を出す側の選択ができます
 - 理由や入力つきの承認は `has_conditions: true`（条件つき承認）になります
 - 送信ボタンの左のボタンで、回答に画像（PNG・JPEG・GIF・WebP）を4枚まで添付できます。画面側で長辺1024px（`--answer-image-edge` で変更可）に縮めるため、位置情報などの EXIF は残りません。`get_card` は画像そのものを MCP の image として AI に渡します（答え直し中は渡しません）。画像つきの承認は条件つき（`has_conditions`）になり、`gate` はコマンドを実行しません。添付できるのは画面からだけで、Slack からはできません
 - 「その他」は差し戻し（`returned`）、理由が「保留」なら `hold` です
@@ -255,7 +257,7 @@ npx -y swipe-decision-cards-mcp auth code    # --data-dir を指定して起動�
 | `get_project` | 作成方針と版番号（`guidelines_rev`）、カードを書く言語、固定ルール、文字数の上限を読む。省略するとプロジェクト一覧 |
 | `update_project` | プロジェクトの作成・変更（名前、色、アイコン、並び順、一時停止、通知、作成方針、理由の候補） |
 | `get_settings` / `update_settings` | 設定の一覧を読む／全体の設定（言語、通知しない時間帯）を変える |
-| `create_upload` | 添付用の使い捨て URL（10分間有効）。画像20MB、動画95MB、その他50MBまで。`upload_id` は `attachments`、または `kind: "compare"` の `options[].upload_id` / `references[].upload_id` に渡す（最大12件） |
+| `create_upload` | 添付用の使い捨て URL（10分間有効）。画像20MB、動画95MB、音声（wav・mp3・m4a・ogg）とその他は50MBまで。`upload_id` は `attachments`、または `kind: "compare"` の `options[].upload_id` / `references[].upload_id` に渡す（最大12件） |
 | `create_card` | カードを作る（`kind`: `"yesno"` / `"choice"` / `"compare"` / `"command"` / `"number"` / `"datetime"` / `"rank"` / `"diff"`）。`guidelines_rev` が古いと拒否するので、AI は方針を読んでから作る |
 | `create_cards` | 1〜20枚をまとめて作る。全部作るか、1枚も作らない。`asker` と `tag` は共通の値（カードごとに上書き可） |
 | `get_card` / `list_cards` | 回答を読む（`choice` / `compare` は `verdict.selected`、`compare` は `selected_labels` / `selected_meta`、`number` / `datetime` は `verdict.value`、`diff` は `verdict.comments`、Slack 回答時は回答者 `verdict.by` も返す）。回答に添えた画像（`verdict.attachments`）は `get_card` が返す。`get_card` は設定の変更リクエストの状態も返す |
