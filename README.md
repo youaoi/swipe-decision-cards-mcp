@@ -422,7 +422,7 @@ A device where you added the web UI to the Home Screen can receive notifications
 - `urgent` cards always arrive. For `normal` cards each device chooses **one by one**, **in a digest** (same schedule as above) or **do not receive**. Paused projects, per-project notification settings and quiet hours apply as they do for ntfy.
 - The icon shows the number of waiting cards (the app badge). On iPhone it is updated when a notification arrives and while the app is open.
 - Only the card **title** is sent, through the push service of the browser vendor (Apple, Google, Mozilla or Microsoft), end-to-end encrypted. The question is not included.
-- A normal card received one by one gets **approve / reject buttons** in the notification, on browsers that support them (Chrome on Android and computers). iPhone does not show them: tap the notification to open the card. High-risk, choice, and compare cards never get buttons. The buttons carry a token for that card and revision, valid for 24 hours, so a card can only be answered once from the notification (you can still open the card in the app to change your answer).
+- A normal card received one by one gets **approve / reject buttons** in the notification, on browsers that support them (Chrome on Android and computers). iPhone does not show them: tap the notification to open the card. High-risk, choice, and compare cards never get buttons. The buttons carry a token for that card and revision, valid for 24 hours, so a card can only be answered once from the notification (you can still open the card in the app to change your answer). With `--auth slack` no notification has buttons.
 - Security notices (device registration or removal, resets, registration codes) and setting change requests are shown in the app and sent via `CARDS_NTFY_URL`, not via push notifications.
 - With `--auth slack`, each person subscribes their own devices and receives only the projects they have a role in. Subscriptions made with a passkey login are not used in this mode, and the other way round ([docs/slack.md](docs/slack.md#6-logging-in-to-the-web-ui-with-slack---auth-slack)).
 - Removing a device in Settings also removes its push subscription.
@@ -585,7 +585,7 @@ What it does do:
 - Card text and attachments are treated as untrusted input. The UI never renders them as HTML, and only images and videos are shown inline.
 - Requests from other web pages (CSRF, DNS rebinding) are refused.
 - Upload URLs work once.
-- The only web API that works without login is `/api/push/act`, used by the notification buttons. It accepts a signed token for one card and revision (24 hours), only for normal-risk yes/no cards, and each card can be answered once. Push subscriptions are accepted only for the push services of Apple, Google, Mozilla and Microsoft.
+- The only web API that works without login is `/api/push/act`, used by the notification buttons. It accepts a signed token for one card and revision (24 hours), only for normal-risk yes/no cards, and each card can be answered once. Push subscriptions are accepted only for the push services of Apple, Google, Mozilla and Microsoft. With `--auth slack` it is always refused; what works before login there is the Slack login (`/auth/slack/start`, `/auth/slack/callback`, `/api/auth/slack/session`).
 
 ## Not yet
 

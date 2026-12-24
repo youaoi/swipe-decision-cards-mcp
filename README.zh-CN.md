@@ -422,7 +422,7 @@ MCP 工具 `search_cards` 会从已确定批准或否决的卡片（包括之后
 - `urgent` 一定会送达。`normal` 可按设备选择**逐张**、**汇总**（间隔同上）或**不接收**。暂停、各项目的通知设置和免打扰时段的效果与 ntfy 相同。
 - 图标角标显示待回答卡片的数量。在 iPhone 上，会在通知送达时以及应用打开期间更新。
 - 只发送**标题**，并以加密状态经过浏览器厂商（Apple、Google、Mozilla、Microsoft）的推送服务。不包含问题内容。
-- 逐张接收的普通卡片，在支持的浏览器（Android 和电脑上的 Chrome）中，通知里会带有**批准/拒绝按钮**。iPhone 不会显示，请点按通知打开卡片。高风险卡片、选择题卡片和对比卡片不带按钮。按钮内含只对该卡片和该版本有效、24 小时内可用的令牌，从通知只能回答一次（在应用中打开卡片仍可修改回答）。
+- 逐张接收的普通卡片，在支持的浏览器（Android 和电脑上的 Chrome）中，通知里会带有**批准/拒绝按钮**。iPhone 不会显示，请点按通知打开卡片。高风险卡片、选择题卡片和对比卡片不带按钮。按钮内含只对该卡片和该版本有效、24 小时内可用的令牌，从通知只能回答一次（在应用中打开卡片仍可修改回答）。使用 `--auth slack` 时，任何通知都没有按钮。
 - 安全提醒（注册或删除设备、重置、签发注册码）和设置变更请求会在应用中显示并通过 `CARDS_NTFY_URL` 发送（不通过推送通知发送）。
 - 在 `--auth slack` 下，每个人订阅自己的设备，只接收自己有角色的项目的通知。用通行密钥登录时创建的订阅在此模式下不会使用，反之亦然（[docs/slack.md（英文）](docs/slack.md#6-logging-in-to-the-web-ui-with-slack---auth-slack)）。
 - 在设置中删除设备时，该设备的订阅也会一并删除。
@@ -585,7 +585,7 @@ npx -y swipe-decision-cards-mcp@latest upgrade --api-key-file api.key --expect-v
 - 卡片文字和附件视为不可信输入。界面从不把它们当作 HTML 渲染，页面内只显示图片和视频
 - 拒绝来自其他网页的请求（CSRF、DNS rebinding）
 - 上传 URL 只能使用一次
-- 无需登录即可使用的 Web API 只有通知按钮使用的 `/api/push/act`。它只接受绑定到某一张卡片及其版本的签名令牌（24 小时），仅适用于普通风险的 yes/no 卡片，每张卡片只能回答一次。推送订阅只接受 Apple、Google、Mozilla 和 Microsoft 的推送服务。
+- 无需登录即可使用的 Web API 只有通知按钮使用的 `/api/push/act`。它只接受绑定到某一张卡片及其版本的签名令牌（24 小时），仅适用于普通风险的 yes/no 卡片，每张卡片只能回答一次。推送订阅只接受 Apple、Google、Mozilla 和 Microsoft 的推送服务。使用 `--auth slack` 时该 API 一律拒绝，登录前可用的只有 Slack 登录入口（`/auth/slack/start`、`/auth/slack/callback`、`/api/auth/slack/session`）。
 
 ## 尚未支持
 

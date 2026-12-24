@@ -191,7 +191,8 @@ export function createNotifier({ store, ntfyUrl, webUrl, push, audience = DEFAUL
   async function badgeFor(sub) {
     if (!audience.owns(sub)) return 0;
     const cards = openCards();
-    const { allowed } = await visible(sub, cards.map((c) => c.project));
+    const { allowed, unknown } = await visible(sub, cards.map((c) => c.project));
+    if (unknown.size) return undefined;
     return cards.filter((c) => allowed.has(c.project)).length;
   }
 
@@ -353,7 +354,8 @@ export function createNotifier({ store, ntfyUrl, webUrl, push, audience = DEFAUL
         const card = store.getCard(p.card.id);
         if (card.status !== 'open' || card.rev !== p.item.rev) store.markNotified(p.item.id);
         else if (allowed.has(p.project.slug)) batch.push(p);
-        else if (unknown.has(p.project.slug)) store.retryNotification(p.item.id, 'permission check failed');
+        // 確かめられない分は、再送の回数に数えず、後でもう一度確かめる
+        else if (unknown.has(p.project.slug)) store.postpone(p.item.id, now() + 60_000);
         else store.markNotified(p.item.id);
       }
       if (!batch.length) continue;

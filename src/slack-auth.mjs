@@ -120,18 +120,24 @@ export function createSlackAuth({ store, slack, clientId, clientSecret, webUrl, 
   const roleFor = (userId, slug) => slack.roleFor(userId, slug).catch(unavailable);
   const permits = (userId, slug, high, options) => slack.permits(userId, slug, high, options).catch(unavailable);
 
-  // 重要な承認の拒否は少しの間覚え、同時の確認はまとめる（連打で Slack の回数制限を使い切らせない）。許可は覚えない
+  // 重要な承認の拒否と確認の失敗は少しの間覚え、同時の確認はまとめる（連打で Slack の回数制限を使い切らせない）。許可は覚えない
   const denied = new Map();
   const checking = new Map();
+  const broken = new Map();
   async function permitsHigh(userId, slug) {
     const key = `${userId}:${slug}`;
     if ((denied.get(key) ?? 0) > now()) return false;
+    if ((broken.get(key) ?? 0) > now()) fail('slack.checkFailed', {}, 502);
     let work = checking.get(key);
     if (!work) {
       work = permits(userId, slug, true, { fresh: true }).then((allowed) => {
         for (const [k, until] of denied) if (until <= now()) denied.delete(k);
         if (!allowed) denied.set(key, now() + DENIED_COOLDOWN);
         return allowed;
+      }, (error) => {
+        for (const [k, until] of broken) if (until <= now()) broken.delete(k);
+        broken.set(key, now() + DENIED_COOLDOWN);
+        throw error;
       }).finally(() => checking.delete(key));
       checking.set(key, work);
     }

@@ -266,7 +266,7 @@ export function createSlack({
     const found = await Promise.allSettled(groups.map((usergroup) => api('usergroups.users.list', { usergroup }, { timeout: CHECK_TIMEOUT })));
     if (found.some((r) => r.status === 'fulfilled' && (r.value.users ?? []).includes(userId))) return true;
     // 引けないグループがあると、所属していないとは言い切れない
-    const failed = found.find((r) => r.status === 'rejected');
+    const failed = found.find((r) => r.status === 'rejected' && r.reason.code !== 'no_such_subteam');
     if (failed) throw failed.reason;
     return false;
   }

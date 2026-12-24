@@ -514,16 +514,19 @@ async function disablePush() {
   }
 }
 
-// ログアウトの前に、この端末の購読を外す。ブラウザ側で外れれば、サーバーの分は次の送信で消える
+// ログアウトの前に、この端末の購読を外す。ブラウザ側で外れれば、サーバーの分は次の送信で消える。
+// 外せなければ、そのお知らせを返す（ログアウトでお知らせ欄が消えるので、呼び出し側が後で出す）
 async function dropSubscription() {
   try {
     const registration = await navigator.serviceWorker?.getRegistration();
     const subscription = await registration?.pushManager?.getSubscription();
-    if (!subscription) return;
+    if (!subscription) return '';
     if (state.pushId) await api('/api/push/unsubscribe', { id: state.pushId }).catch(() => {});
     await subscription.unsubscribe();
+    await syncPushState();
+    return '';
   } catch (error) {
-    notify(t('push.failed', { message: error.message }));
+    return t('push.failed', { message: error.message });
   }
 }
 
@@ -1993,8 +1996,9 @@ function accountSettings() {
 // サーバーで取り消せなかったときは、ログインしたままにする（取り消せたように見せない）
 async function logOut() {
   // Slack ログインでは、共有の端末に件名が届き続けないように、先にこの端末の通知を解除する
-  if (state.me) await dropSubscription();
-  return deviceAction('/api/auth/logout', false, () => { forget(); });
+  const warning = state.me ? await dropSubscription() : '';
+  await deviceAction('/api/auth/logout', false, () => { forget(); });
+  if (warning) notify(warning);
 }
 
 function settingsView() {

@@ -604,6 +604,18 @@ test('Slack の障害中でも、問い合わせの要らないプロジェク�
   assert.deepEqual(res.body.cards.map((c) => c.project), ['secretproj']);
 });
 
+test('Slack の障害中：重要な承認の連打では、問い合わせを繰り返さない', async (t) => {
+  const { slackApi, login, make, answer } = await ssoApp(t);
+  const normal = await login('UNORMAL');
+  const high = make({ risk: 'high' });
+  slackApi.failures['usergroups.users.list'] = 'ratelimited';
+  const asked = () => slackApi.calls.filter((c) => c.method === 'usergroups.users.list').length;
+  assert.equal((await answer(normal, high, { method: 'sheet' })).status, 502);
+  const first = asked();
+  for (let n = 0; n < 5; n += 1) assert.equal((await answer(normal, high, { method: 'sheet' })).status, 502);
+  assert.equal(asked(), first);
+});
+
 // ---- (5) 取り消しと同時回答 ----
 
 test('取り消せるのは、回答した本人と管理者だけ', async (t) => {
@@ -739,6 +751,13 @@ test('プッシュ：まとめ通知の件名・件数・バッジも、見ら�
   await pause();
   assert.equal(sent.length, 0);
   assert.equal(store.pendingNotifications().length > 0, true, '確かめられない分は、捨てずに残す');
+
+  // 障害が15分より長引いても、再送の回数切れで捨てない
+  for (let n = 0; n < 30; n += 1) {
+    clock += 2 * 60_000;
+    await notifier.flush();
+  }
+  assert.equal(sent.length, 0);
 
   // 直った後のやり直しで届く
   broken = false;
