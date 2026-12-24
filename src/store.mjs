@@ -1149,6 +1149,8 @@ export function createStore({
       }
       if (VALUE_KINDS.includes(data.kind)) selected = answeredValue(data, input.selected, now());
     }
+    // 中身を判断できないカードは、否認や差し戻しも Slack では受けない
+    if (via === 'slack' && !slackApprovable(data)) fail('slack.webOnlyContent', {}, 403);
     if (data.kind === 'choice' && decision === 'approve') {
       selected = input.selected === undefined ? data.predicted : stringList(input.selected, 'selected', 6, MAX_LIMITS.shortText);
       const values = data.options.map((o) => o.value);

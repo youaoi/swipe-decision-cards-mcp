@@ -440,7 +440,7 @@ export function createSlack({
       return;
     }
     const { card, project } = foundTarget;
-    if (card.rev !== meta.rev) return;
+    if (card.rev !== meta.rev || !slackApprovable(card)) return;
     if (decision === 'approve' && card.risk === 'high' && strict) return;
     await api('views.update', {
       view_id: payload.view.id,

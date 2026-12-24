@@ -1425,7 +1425,8 @@ function cardFace(card, page) {
     right: stamp(locked ? 'right locked' : 'right', isCompare && allowed ? 'zoom' : 'check',
       locked ? lockedLabel : yesLabel(card),
       t(locked ? 'stamp.lockedHint' : 'stamp.commitHint')),
-    left: stamp('left', 'cross', card.no_label, t(card.kind === 'choice' || isCompare || !canAnswer(card) ? 'stamp.lockedHint' : 'stamp.commitHint')),
+    left: stamp(canAnswer(card) ? 'left' : 'left locked', 'cross', canAnswer(card) ? card.no_label : t('auth.slack.cannotApprove'),
+      t(card.kind === 'choice' || isCompare || !canAnswer(card) ? 'stamp.lockedHint' : 'stamp.commitHint')),
     up: stamp('up', 'up', t('stamp.details'), t('stamp.openHint')),
   };
   const body = attachment
@@ -1437,7 +1438,7 @@ function cardFace(card, page) {
       card.kind === 'choice' && optionList(card, selectedOf(card), (values) => {
         state.choice.set(card.id, values);
         render();
-      }),
+      }, !canAnswer(card)),
       isCompare && compareMiniPreview(card),
       kindFace(card),
       (!allowed || (!isCompare && needsSheet(card)))
@@ -1487,7 +1488,7 @@ function approveButton(card) {
   if (!allowed) label = t('auth.slack.cannotApprove');
   else if (card) label = compare ? t('compare.open') : needsSheet(card) ? t('stamp.locked') : yesLabel(card);
   return roundButton(card && (needsSheet(card) || !allowed) ? 'locked' : 'approve', compare && allowed ? 'zoom' : 'check',
-    label, () => act(card, 'approve', 'button'), { disabled: !card });
+    label, () => act(card, 'approve', 'button'), { disabled: !card || !canAnswer(card) });
 }
 
 function deckView() {

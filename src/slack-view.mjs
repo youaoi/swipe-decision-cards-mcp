@@ -231,7 +231,7 @@ export function messageFor(card, project, { lang, webUrl, allowHighRisk, strict 
   const value = buttonValue(card);
   const elements = [];
   // 重要カードは、strict でなければ入力画面から承認できる。直接のボタンは起動オプションがあるときだけ
-  const direct = !high || allowHighRisk;
+  const direct = !high || (allowHighRisk && !strict);
   const highNote = () => blocks.push(context(t(strict ? 'slack.webOnly' : 'slack.highInModal')));
   if (card.kind === 'compare') {
     // 比較カードは候補を選んで回答する必要があるので、直接の承認・否認ボタンは出さない

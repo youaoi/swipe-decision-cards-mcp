@@ -186,7 +186,7 @@ npx -y swipe-decision-cards-mcp auth code    # 如果启动时指定了 --data-d
 | 模式 | 要求 |
 | --- | --- |
 | `--auth on`（默认） | 每台设备登录一次。有效 30 天，使用时顺延，最长 90 天 |
-| `--auth strict` | 此外，批准重要卡片、在页面上修改与安全相关的设置（创建方针、暂停、通知、免打扰时段）、添加或删除设备时，每次都需要通行密钥。无法滑动批准重要卡片 |
+| `--auth strict` | 此外，批准重要卡片、在页面上修改与安全相关的设置（创建方针、暂停、通知、免打扰时段）、添加或删除设备时，每次都需要通行密钥。无法滑动批准重要卡片，也无法在 Slack 中批准 |
 | `--auth off` | 无需登录。有风险，见下文 |
 | `--auth slack` | 用 Slack 登录代替通行密钥。登录有效 24 小时，能看到和能做什么由 Slack 中的角色决定（[docs/slack.md（英文）](docs/slack.md#6-logging-in-to-the-web-ui-with-slack---auth-slack)） |
 
@@ -228,7 +228,7 @@ npx -y swipe-decision-cards-mcp auth code    # 如果启动时指定了 --data-d
 
 - `approved` 为 true 但 `modified` 为 true 时，请遵循 `value` 或 `selected`，而不是预测的值。
 - `command` 会原样保存。对删除、覆盖、Git 或数据库的破坏性操作、`sudo`、`curl … | sh`，以及不可见字符（显示为 `⟨U+202E⟩` 这样的形式），会加上标记。**标记仅供参考，没有标记也不代表安全。** `risk` 不会自动改变。
-- 带标记的 `command` 和 `diff` 无法通过滑动、通知按钮或 Slack 批准（服务器端会拒绝）。在 `--auth strict` 下，这两类的批准还需要通行密钥确认。
+- 带标记的 `command` 和 `diff` 无法通过滑动或通知按钮批准，在 Slack 中也无法否决或退回（服务器端会拒绝）。在 `--auth strict` 下，这两类的批准还需要通行密钥确认。
 - `risk` 为 `high` 的 `command` 即使没有标记，也只能在详情页中批准。即使指定了 `--allow-high-risk-swipe` 或 `--allow-high-risk-slack`，也是如此。
 - 标记还包括获取并执行、改写 Git 历史、覆盖、删除、`eval`、`base64 -d`，以及词中间的引号或 `\` 等难以阅读的写法。CR（换行符差异）也会作为不可见字符显示。
 - `diff` 在折叠状态下，删除、重命名、权限变更和二进制文件也会在标题中显示；未展开的文件数量会显示在批准按钮上方。
@@ -459,7 +459,7 @@ MCP 工具 `search_cards` 会从已确定批准或否决的卡片（包括之后
 | 选项 | 环境变量 | 你放弃的东西 |
 | --- | --- | --- |
 | `--allow-high-risk-swipe` | `CARDS_ALLOW_HIGH_RISK_SWIPE=1` | 配合项目设置 `allow_swipe_high_risk`，重要卡片可以一次滑动批准（`command` 卡片除外） |
-| `--allow-high-risk-slack` | `CARDS_ALLOW_HIGH_RISK_SLACK=1` | 在 Slack 的重要卡片上显示批准和否决按钮。即使不指定，管理员和高风险审批人也可以在 Slack 的填写窗口中批准，且无需通行密钥确认（`command` 卡片除外；`--auth strict` 下不可） |
+| `--allow-high-risk-slack` | `CARDS_ALLOW_HIGH_RISK_SLACK=1` | 在 Slack 的重要卡片上显示批准和否决按钮。即使不指定，管理员和高风险审批人也可以在 Slack 的填写窗口中批准，且无需通行密钥确认（`diff` 卡片以及高风险或带标记的 `command` 卡片除外；`--auth strict` 下不可） |
 | `--undo-seconds`（短于 5 秒） | `CARDS_UNDO_SECONDS` | 发现误操作并撤销的时间。`0` 时回答会立即对 AI 可见 |
 | `--wait-command` | `CARDS_WAIT_COMMAND=1` | `create_card` 和 `create_cards` 还会返回 `wait_command`。代理在后台运行它，卡片被回答时即可被唤醒（代理需在同一台电脑上运行。默认的 `path` 形式只以只读方式打开数据目录，不需要密钥） |
 | `--auth off` | `CARDS_AUTH=off` | 任何能访问 Web 端口的人（包括本机上的 AI agent）都能阅读、回答卡片并修改设置 |

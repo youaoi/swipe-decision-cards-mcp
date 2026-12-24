@@ -93,7 +93,7 @@ async function setup(t, { allowHighRisk = false, strict = false, undoSeconds = 0
   const store = createStore({ dataDir: dir, lang: 'ja', undoSeconds, allowHighRiskSlack: allowHighRisk, strict, now: () => clock.now });
   store.updateProject({ project: 'game' });
   const config = readSlackConfig({ ...TOKENS, configPath: configFile(dir, { admins: ['UADMIN'], projects: { game: projectConfig } }) });
-  const slack = createSlack({ store, config, webUrl, allowHighRisk, now: () => clock.now, ...slackApi.io });
+  const slack = createSlack({ store, config, webUrl, allowHighRisk, strict, now: () => clock.now, ...slackApi.io });
   slack.start();
   t.after(async () => {
     await slack.stop();
@@ -234,6 +234,30 @@ test('重要カードは、起動オプションがなければ直接のボタ�
   const ack = await submit('UADMIN', view, { decision: radio('approve') });
   assert.equal(ack.payload, undefined);
   assert.equal(store.getCard(id).verdict.approved, true);
+});
+
+test('strict の Slack は、重要カードに直接のボタンを出さず、入力画面でも承認を選べない', async (t) => {
+  const { store, create, submit, press, buttons, slackApi } = await setup(t, { allowHighRisk: true, strict: true });
+  const { id } = await create({ risk: 'high' });
+  assert.deepEqual(buttons().map((b) => b.action_id), ['details', 'open']);
+  await press('details', 'UADMIN');
+  const view = slackApi.of('views.open').at(-1).view;
+  assert.deepEqual(view.blocks.find((b) => b.block_id === 'decision').element.options.map((o) => o.value), ['reject', 'other']);
+  const ack = await submit('UADMIN', view, { decision: radio('approve') });
+  assert.ok(ack.payload.errors.note);
+  assert.equal(store.getCard(id).status, 'open');
+});
+
+test('中身を判断できないカードは、保存層でも Slack の否認と差し戻しを受けない', (t) => {
+  const store = createStore({ dataDir: tmp(t), lang: 'ja' });
+  t.after(() => store.close());
+  store.updateProject({ project: 'game' });
+  const diff = 'diff --git a/a.js b/a.js\n--- a/a.js\n+++ b/a.js\n@@ -1 +1 @@\n-old\n+new\n';
+  const { id } = store.createCard(card({ kind: 'diff', diff }));
+  for (const decision of ['approve', 'reject', 'other']) {
+    assert.throws(() => store.answer(id, { rev: 1, decision, note: 'x', method: 'sheet' }, 'slack'));
+  }
+  assert.equal(store.getCard(id).status, 'open');
 });
 
 test('strict では、オプションがあっても重要カードを承認できない', (t) => {
@@ -539,7 +563,7 @@ test('通常の単一選択比較カードと、重要比較カードの権限�
     options: [{ value: 'a', label: 'A案' }, { value: 'b', label: 'B案' }],
   });
   assert.deepEqual(closed.buttons().map((b) => b.action_id), ['details', 'open']);
-  assert.match(JSON.stringify(closed.lastMessage().blocks), /Web/);
+  assert.match(JSON.stringify(closed.lastMessage().blocks), /重要カードは、入力画面を開いて回答します/);
   await closed.press('details', 'UADMIN');
   const view = closed.slackApi.of('views.open').at(-1).view;
   assert.deepEqual(view.blocks.find((b) => b.block_id === 'decision').element.options.map((o) => o.value), ['approve', 'reject', 'other']);

@@ -73,6 +73,7 @@ const HELP = `Usage: swipe-decision-cards-mcp --api-key-file <path> [options]
   --auth <mode>            Login for the web UI (passkey or Slack), default on (CARDS_AUTH)
                              on      log in once per device
                              strict  also ask for high-risk approvals and safety settings
+                                     (high-risk cards cannot be approved from Slack)
                              off     Risky: anyone who can reach the web port can answer
                              slack   log in with Slack, with the roles of the Slack config. Also needs an https
                                      --web-url, CARDS_SLACK_CLIENT_ID and CARDS_SLACK_CLIENT_SECRET

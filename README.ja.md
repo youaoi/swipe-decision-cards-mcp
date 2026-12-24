@@ -186,7 +186,7 @@ npx -y swipe-decision-cards-mcp auth code    # --data-dir を指定して起動�
 | モード | 求めること |
 | --- | --- |
 | `--auth on`（既定） | 端末ごとに一度ログイン。30日間（使うたびに延長、最長90日） |
-| `--auth strict` | 加えて、重要カードの承認、画面からの安全に関わる設定の変更（作成方針、一時停止、通知、通知しない時間帯）、端末の追加と削除に、毎回パスキー。重要カードのスワイプ承認は使えません |
+| `--auth strict` | 加えて、重要カードの承認、画面からの安全に関わる設定の変更（作成方針、一時停止、通知、通知しない時間帯）、端末の追加と削除に、毎回パスキー。重要カードのスワイプ承認は使えません。Slack から重要カードは承認できません |
 | `--auth off` | ログインなし。危険です（下を参照） |
 | `--auth slack` | パスキーの代わりに Slack でログイン。ログインは24時間有効で、Slack の役割で見えるものとできることが決まります（[docs/slack.ja.md](docs/slack.ja.md#6-web-にも-slack-でログインする--auth-slack)） |
 
@@ -228,7 +228,7 @@ npx -y swipe-decision-cards-mcp auth code    # --data-dir を指定して起動�
 
 - `approved` が true でも `modified` が true なら、予想ではなく `value` か `selected` に従います
 - `command` は原文のまま保存します。削除・上書き、Git やデータベースの破壊的な操作、`sudo`、`curl … | sh`、見えない文字（`⟨U+202E⟩` のように表示）に印を付けます。**印は目安で、印がなくても安全とは限りません**。`risk` は自動では変わりません
-- `diff` と、印のある `command` は、スワイプ・通知のボタン・Slack からは承認できません（サーバー側で拒否します）。`--auth strict` では、この2つの承認にもパスキーの確認が必要です
+- `diff` と、印のある `command` は、スワイプと通知のボタンでは承認できず、Slack からは否認や差し戻しもできません（サーバー側で拒否します）。`--auth strict` では、この2つの承認にもパスキーの確認が必要です
 - `risk` が `high` の `command` は、印がなくても詳細シートだけで承認します。`--allow-high-risk-swipe` や `--allow-high-risk-slack` を指定していても同じです
 - 印には、取得して実行・Git の履歴の書き換え・上書き・消去のほか、`eval`、`base64 -d`、語の途中の引用符や `\` などの読みにくい書き方も含みます。CR（改行コードの違い）も見えない文字として表示します
 - `diff` は、削除・名前変更・権限の変更・バイナリ（中身は表示できません）を閉じた状態の見出しにも出し、開いていないファイルの件数を承認ボタンの上に出します
@@ -459,7 +459,7 @@ MCP ツール `search_cards` は、承認・否認が確定したカード（対
 | 引数 | 環境変数 | 失うもの |
 | --- | --- | --- |
 | `--allow-high-risk-swipe` | `CARDS_ALLOW_HIGH_RISK_SWIPE=1` | プロジェクト設定 `allow_swipe_high_risk` と合わせて、重要カードを1回のスワイプで承認できるようになる（`command` のカードは除く） |
-| `--allow-high-risk-slack` | `CARDS_ALLOW_HIGH_RISK_SLACK=1` | Slack の重要カードに「承認」「否認」ボタンを出す。指定しなくても、管理者と重要承認者は Slack の入力画面から、パスキーの確認なしに承認できる（`command` のカードは除く。`--auth strict` では不可） |
+| `--allow-high-risk-slack` | `CARDS_ALLOW_HIGH_RISK_SLACK=1` | Slack の重要カードに「承認」「否認」ボタンを出す。指定しなくても、管理者と重要承認者は Slack の入力画面から、パスキーの確認なしに承認できる（`diff` のカードと、重要または印のある `command` のカードは除く。`--auth strict` では不可） |
 | `--undo-seconds`（5 より短く） | `CARDS_UNDO_SECONDS` | 誤った回答に気づいて取り消す時間。`0` では、回答がその場で AI に見える |
 | `--wait-command` | `CARDS_WAIT_COMMAND=1` | `create_card` と `create_cards` が `wait_command` も返す。エージェントがバックグラウンドで実行すると、カードに回答が付いたときに再開される（エージェントが同じコンピューターで動いている必要がある。既定の `path` の形は、データの場所を読み取り専用で開くだけで、鍵は不要） |
 | `--auth off` | `CARDS_AUTH=off` | このコンピューターの AI を含め、画面のポートに届く人は誰でもカードを読み、回答し、設定を変えられる |

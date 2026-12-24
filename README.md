@@ -186,7 +186,7 @@ While no device is registered, cards and projects from agents are still accepted
 | Mode | What it asks |
 | --- | --- |
 | `--auth on` (default) | Log in once per device. A login lasts 30 days, extended while used, 90 days at most |
-| `--auth strict` | Also a passkey every time you approve a high-risk card, change a safety setting on the screen (guidelines, pause, notifications, quiet hours), or add or remove a device. Swipe approval of high-risk cards is not available |
+| `--auth strict` | Also a passkey every time you approve a high-risk card, change a safety setting on the screen (guidelines, pause, notifications, quiet hours), or add or remove a device. Swipe approval of high-risk cards is not available, and high-risk cards cannot be approved from Slack |
 | `--auth off` | No login. Risky, see below |
 | `--auth slack` | Log in with Slack instead of a passkey. A login lasts 24 hours, and Slack roles decide what each person sees and can do ([docs/slack.md](docs/slack.md#6-logging-in-to-the-web-ui-with-slack---auth-slack)) |
 
@@ -228,7 +228,7 @@ Besides `yesno`, `choice` and `compare`, these `kind` values exist. Each one req
 
 - If `approved` is true but `modified` is true, follow `value` or `selected`, not the prediction.
 - `command` is stored verbatim. Marks are shown for deleting or overwriting, destructive Git or database operations, `sudo`, `curl … | sh`, and invisible characters (shown like `⟨U+202E⟩`). **Marks are a guide. A card without a mark is not necessarily safe.** `risk` is not changed automatically.
-- A `diff`, and a `command` with a mark, cannot be approved by swiping, from notification buttons or from Slack; the server refuses. Under `--auth strict`, approving these two also requires a passkey.
+- A `diff`, and a `command` with a mark, cannot be approved by swiping or from notification buttons, and cannot be answered from Slack at all; the server refuses. Under `--auth strict`, approving these two also requires a passkey.
 - A high-risk `command` is approved only in the details sheet, even without a mark. This is the case even with `--allow-high-risk-swipe` or `--allow-high-risk-slack`.
 - Marks also cover fetching and running code, rewriting Git history, overwrites and deletions, `eval`, `base64 -d`, and hard-to-read forms such as quotes or `\` inside a word. CR (the difference in line endings) is also shown as an invisible character.
 - A `diff` also shows deletions, renames, permission changes and binary files (their contents cannot be shown) in the collapsed file headings, and shows the number of files not yet opened above the approve button.
@@ -459,7 +459,7 @@ The cards of the projects you choose can be posted to Slack channels, where only
 | Option | Environment variable | What you give up |
 | --- | --- | --- |
 | `--allow-high-risk-swipe` | `CARDS_ALLOW_HIGH_RISK_SWIPE=1` | With the project setting `allow_swipe_high_risk`, high-risk cards can be approved with a single swipe (except `command` cards) |
-| `--allow-high-risk-slack` | `CARDS_ALLOW_HIGH_RISK_SLACK=1` | Puts Approve and Reject buttons on high-risk cards in Slack. Without it, administrators and high-risk approvers can still approve them in the Slack form, without a passkey (except `command` cards; never with `--auth strict`) |
+| `--allow-high-risk-slack` | `CARDS_ALLOW_HIGH_RISK_SLACK=1` | Puts Approve and Reject buttons on high-risk cards in Slack. Without it, administrators and high-risk approvers can still approve them in the Slack form, without a passkey (except `diff` cards and `command` cards that are high-risk or highlighted; never with `--auth strict`) |
 | `--undo-seconds` (less than 5) | `CARDS_UNDO_SECONDS` | The time to notice a wrong answer and undo it. With `0`, the answer is visible to the agent immediately |
 | `--wait-command` | `CARDS_WAIT_COMMAND=1` | `create_card` and `create_cards` also return `wait_command`. The agent runs it in the background and is woken when the card is answered (the agent needs to run on the same computer. With the default `path` format it only opens the data directory read-only, no key needed) |
 | `--auth off` | `CARDS_AUTH=off` | Anyone who can reach the web port, including an agent on this computer, can read and answer cards and change settings |

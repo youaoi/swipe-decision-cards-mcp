@@ -186,7 +186,7 @@ npx -y swipe-decision-cards-mcp auth code    # --data-dir을 지정해 시작했
 | 모드 | 요구하는 것 |
 | --- | --- |
 | `--auth on`(기본값) | 기기마다 한 번 로그인. 30일 유지(사용할 때마다 연장, 최대 90일) |
-| `--auth strict` | 추가로 중요 카드 승인, 화면에서의 안전 관련 설정 변경(작성 방침, 일시 중지, 알림, 알림 끄는 시간대), 기기 추가·삭제 때마다 패스키. 중요 카드는 스와이프로 승인할 수 없습니다 |
+| `--auth strict` | 추가로 중요 카드 승인, 화면에서의 안전 관련 설정 변경(작성 방침, 일시 중지, 알림, 알림 끄는 시간대), 기기 추가·삭제 때마다 패스키. 중요 카드는 스와이프로 승인할 수 없고, Slack에서도 승인할 수 없습니다 |
 | `--auth off` | 로그인 없음. 위험합니다(아래 참조) |
 | `--auth slack` | 패스키 대신 Slack으로 로그인. 로그인은 24시간 유지되며, Slack의 역할에 따라 보이는 것과 할 수 있는 일이 정해집니다([docs/slack.md(영어)](docs/slack.md#6-logging-in-to-the-web-ui-with-slack---auth-slack)) |
 
@@ -228,7 +228,7 @@ npx -y swipe-decision-cards-mcp auth code    # --data-dir을 지정해 시작했
 
 - `approved`가 true여도 `modified`가 true이면 예상이 아니라 `value` 또는 `selected`를 따릅니다
 - `command`는 원문 그대로 저장합니다. 삭제・덮어쓰기, Git이나 데이터베이스의 파괴적 작업, `sudo`, `curl … | sh`, 보이지 않는 문자(`⟨U+202E⟩`처럼 표시)에 표시를 붙입니다. **표시는 참고용이며, 표시가 없다고 안전한 것은 아닙니다.** `risk`는 자동으로 바뀌지 않습니다
-- `diff`와 표시가 있는 `command`는 스와이프・알림 버튼・Slack으로 승인할 수 없습니다(서버에서 거부합니다). `--auth strict`에서는 이 두 가지 승인에도 패스키 확인이 필요합니다
+- `diff`와 표시가 있는 `command`는 스와이프・알림 버튼으로 승인할 수 없고, Slack에서는 거부나 반려도 할 수 없습니다(서버에서 거부합니다). `--auth strict`에서는 이 두 가지 승인에도 패스키 확인이 필요합니다
 - `risk`가 `high`인 `command`는 표시가 없어도 상세 시트에서만 승인합니다. `--allow-high-risk-swipe`나 `--allow-high-risk-slack`을 지정해도 마찬가지입니다
 - 표시 대상에는 실행을 위한 내려받기, Git 이력의 재작성・덮어쓰기・삭제 외에도 `eval`, `base64 -d`, 단어 중간의 따옴표나 `\` 등 읽기 어려운 표기가 포함됩니다. CR(줄바꿈 코드의 차이)도 보이지 않는 문자로 표시합니다
 - `diff`는 삭제・이름 변경・권한 변경・바이너리(내용은 표시할 수 없음)에 대해서도 접힌 상태의 제목을 표시하고, 열지 않은 파일 수를 승인 버튼 위에 나타냅니다
@@ -459,7 +459,7 @@ MCP 도구 `search_cards`는 승인・반려가 확정된 카드(대응 후에 �
 | 옵션 | 환경 변수 | 포기하는 것 |
 | --- | --- | --- |
 | `--allow-high-risk-swipe` | `CARDS_ALLOW_HIGH_RISK_SWIPE=1` | 프로젝트 설정 `allow_swipe_high_risk`와 함께, 중요 카드를 한 번의 스와이프로 승인할 수 있게 됩니다(`command` 카드는 제외) |
-| `--allow-high-risk-slack` | `CARDS_ALLOW_HIGH_RISK_SLACK=1` | Slack의 고위험 카드에 승인·거부 버튼을 표시합니다. 지정하지 않아도 관리자와 고위험 승인자는 Slack 입력 화면에서 패스키 확인 없이 승인할 수 있습니다(`command` 카드는 제외, `--auth strict`에서는 불가) |
+| `--allow-high-risk-slack` | `CARDS_ALLOW_HIGH_RISK_SLACK=1` | Slack의 고위험 카드에 승인·거부 버튼을 표시합니다. 지정하지 않아도 관리자와 고위험 승인자는 Slack 입력 화면에서 패스키 확인 없이 승인할 수 있습니다(`diff` 카드와 고위험이거나 표시가 있는 `command` 카드는 제외, `--auth strict`에서는 불가) |
 | `--undo-seconds`(5보다 짧게) | `CARDS_UNDO_SECONDS` | 잘못 누른 답변을 되돌리는 시간이 짧아집니다. `0`이면 답변이 바로 AI에게 보입니다 |
 | `--wait-command` | `CARDS_WAIT_COMMAND=1` | `create_card`와 `create_cards`가 `wait_command`도 반환합니다. 에이전트가 백그라운드에서 실행하면 카드에 답이 달릴 때 다시 시작됩니다(에이전트가 같은 컴퓨터에서 실행되어야 합니다. 기본 `path` 형식은 데이터 폴더를 읽기 전용으로 여는 것뿐이며 키는 필요 없습니다) |
 | `--auth off` | `CARDS_AUTH=off` | 이 컴퓨터의 AI 에이전트를 포함해 웹 포트에 접속할 수 있는 누구나 카드를 읽고 답하며 설정을 바꿀 수 있습니다 |

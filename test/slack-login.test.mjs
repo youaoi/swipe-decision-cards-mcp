@@ -501,6 +501,16 @@ test('添付の URL は署名がないと開けない', async (t) => {
 
 // ---- (4) 承認条件と役割 ----
 
+test('重要カードは、通常承認者が差し戻しも画像の追加もできない', async (t) => {
+  const { login, make, answer, status, post } = await ssoApp(t);
+  const [high, normal] = [await login('UHIGH'), await login('UNORMAL')];
+  const made = make({ risk: 'high' });
+  assert.equal((await answer(normal, made, { decision: 'other', note: 'x' })).status, 403);
+  assert.equal(status(made), 'open');
+  assert.equal((await post(`/api/cards/${made.id}/uploads`, PNG, { token: normal })).status, 403);
+  assert.equal((await post(`/api/cards/${made.id}/uploads`, PNG, { token: high })).status, 200);
+});
+
 test('重要カード・危険なコマンドの承認は重要承認者と管理者だけ。通常の diff は通常承認者もできる', async (t) => {
   const { login, make, answer, status } = await ssoApp(t);
   const [admin, high, normal] = [await login('UADMIN'), await login('UHIGH'), await login('UNORMAL')];
