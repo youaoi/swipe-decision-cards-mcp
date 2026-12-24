@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.15.0
+
+- **Changed, review before updating:** administrators and high-risk approvers can now approve high-risk cards from the Slack form without `--allow-high-risk-slack`. The option only adds the Approve and Reject buttons on the message. `--auth strict` still forbids approving them from Slack. `command` and `diff` cards are unchanged.
+- High-risk cards can be rejected or sent back only by high-risk approvers and administrators, in Slack and, with `--auth slack`, in the web UI.
+- Slack messages never show Reject without Approve. Cards that cannot be judged in Slack (`diff`, and `command` cards that are highlighted, high-risk or too long) have only Open in web.
+- Answered and closed cards in Slack shrink to a line or two in small text, with a small Open in web link instead of buttons (no more Change answer button). Change answers in the web UI.
+- Messages posted before this version keep their old buttons until the card changes. For cards that cannot be judged in Slack, answers from those buttons are refused.
+
 ## 0.14.0
 
 - New start-up mode `--auth slack` (the default stays `on`): the people in the Slack config log in to the web UI with Sign in with Slack, and see and answer only the projects they have a role in. It needs an https `--web-url`, the Slack settings, `CARDS_SLACK_CLIENT_ID` and `CARDS_SLACK_CLIENT_SECRET`, and a redirect URL (`<web-url>/auth/slack/callback`) and the user scopes `openid` and `profile` in the Slack app (reinstall it). A login lasts 24 hours.

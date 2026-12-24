@@ -233,7 +233,7 @@ Besides `yesno`, `choice` and `compare`, these `kind` values exist. Each one req
 - Marks also cover fetching and running code, rewriting Git history, overwrites and deletions, `eval`, `base64 -d`, and hard-to-read forms such as quotes or `\` inside a word. CR (the difference in line endings) is also shown as an invisible character.
 - A `diff` also shows deletions, renames, permission changes and binary files (their contents cannot be shown) in the collapsed file headings, and shows the number of files not yet opened above the approve button.
 - A screen that was open before the update cannot approve `command`, `diff`, `number`, `datetime` or `rank` cards. Reload the page.
-- Notification buttons are for `yesno` cards only. In Slack, `number` and `datetime` can be changed on the input screen, and `rank` can only be approved in the predicted order. A `command` longer than 3,000 characters cannot be approved from Slack.
+- Notification buttons are for `yesno` cards only. In Slack, `number` and `datetime` can be changed on the input screen, and `rank` can only be approved in the predicted order. A `command` longer than 3,000 characters cannot be answered from Slack.
 - **Before going back to 0.12.0 or earlier, close every open card of the new kinds.** Older versions show them like `yesno` cards without the command or the diff, and allow approving them.
 
 ## Project settings
@@ -347,7 +347,7 @@ The command itself can also return 124 to 127. When it did not run, the last lin
 - `gate` does not authenticate the server it connects to. While the real server is stopped, another process that uses port 8792 (the `--url` target) receives the API key and is trusted when it says the card was approved. Do not use it on a computer where another OS user runs the server.
 - If the response to the request that creates the card is lost (for example, a dropped connection), `gate` ends without running, but it cannot close that card because it does not know the card ID. An approval given later still runs nothing, so check the answer screen for unneeded cards.
 - The approval covers the command string only. It does not check the contents of a script that is run, environment variables, or what `PATH` leads to.
-- The command is saved on the card, and in projects that use Slack it is also shown in Slack (it cannot be approved there). Do not put secrets in arguments.
+- The command is saved on the card, and in projects that use Slack it is also shown in Slack (it cannot be answered there). Do not put secrets in arguments.
 - With git's pre-push hook, the pushed content is passed on standard input and does not appear on the card. If you use it, put the SHA in `--supplement`, or run the push itself through `gate` as in the example above.
 
 ## Answer webhook
@@ -459,7 +459,7 @@ The cards of the projects you choose can be posted to Slack channels, where only
 | Option | Environment variable | What you give up |
 | --- | --- | --- |
 | `--allow-high-risk-swipe` | `CARDS_ALLOW_HIGH_RISK_SWIPE=1` | With the project setting `allow_swipe_high_risk`, high-risk cards can be approved with a single swipe (except `command` cards) |
-| `--allow-high-risk-slack` | `CARDS_ALLOW_HIGH_RISK_SLACK=1` | Administrators and high-risk approvers can approve high-risk cards from Slack, without a passkey (except `command` cards) |
+| `--allow-high-risk-slack` | `CARDS_ALLOW_HIGH_RISK_SLACK=1` | Puts Approve and Reject buttons on high-risk cards in Slack. Without it, administrators and high-risk approvers can still approve them in the Slack form, without a passkey (except `command` cards; never with `--auth strict`) |
 | `--undo-seconds` (less than 5) | `CARDS_UNDO_SECONDS` | The time to notice a wrong answer and undo it. With `0`, the answer is visible to the agent immediately |
 | `--wait-command` | `CARDS_WAIT_COMMAND=1` | `create_card` and `create_cards` also return `wait_command`. The agent runs it in the background and is woken when the card is answered (the agent needs to run on the same computer. With the default `path` format it only opens the data directory read-only, no key needed) |
 | `--auth off` | `CARDS_AUTH=off` | Anyone who can reach the web port, including an agent on this computer, can read and answer cards and change settings |

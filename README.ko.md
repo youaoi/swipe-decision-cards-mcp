@@ -233,7 +233,7 @@ npx -y swipe-decision-cards-mcp auth code    # --data-dir을 지정해 시작했
 - 표시 대상에는 실행을 위한 내려받기, Git 이력의 재작성・덮어쓰기・삭제 외에도 `eval`, `base64 -d`, 단어 중간의 따옴표나 `\` 등 읽기 어려운 표기가 포함됩니다. CR(줄바꿈 코드의 차이)도 보이지 않는 문자로 표시합니다
 - `diff`는 삭제・이름 변경・권한 변경・바이너리(내용은 표시할 수 없음)에 대해서도 접힌 상태의 제목을 표시하고, 열지 않은 파일 수를 승인 버튼 위에 나타냅니다
 - 업데이트 전부터 열어 둔 화면에서는 `command`・`diff`・`number`・`datetime`・`rank`를 승인할 수 없습니다. 화면을 다시 불러오세요
-- 알림 버튼은 `yesno`에만 있습니다. Slack에서는 `number`・`datetime`을 입력 화면에서 바꿀 수 있고, `rank`는 예상 순서로만 승인할 수 있습니다. 3,000자를 넘는 `command`는 Slack에서 승인할 수 없습니다
+- 알림 버튼은 `yesno`에만 있습니다. Slack에서는 `number`・`datetime`을 입력 화면에서 바꿀 수 있고, `rank`는 예상 순서로만 승인할 수 있습니다. 3,000자를 넘는 `command`는 Slack에서 답변할 수 없습니다
 - **0.12.0 이전 버전으로 되돌리기 전에, 열려 있는 새 종류의 카드는 종료하세요.** 이전 버전은 내용을 보여 주지 않고 `yesno`처럼 표시하므로 승인이 가능해집니다
 
 ## 프로젝트 설정
@@ -347,7 +347,7 @@ swipe-decision-cards-mcp gate --project my-app --api-key-file ./api.key -- git p
 - `gate`는 연결 대상 서버를 인증하지 않습니다. 진짜 서버가 멈춰 있는 동안 다른 프로세스가 8792번 포트(`--url`의 연결 대상)를 쓰면, 그 프로세스에 API 키가 전송되고 승인되었다는 응답도 믿게 됩니다. 서버와 다른 OS 사용자가 쓰는 컴퓨터에서는 사용하지 마세요.
 - 카드를 만드는 요청의 응답이 유실된 경우(통신 끊김 등) `gate`는 실행하지 않고 끝나지만, 그 카드의 ID를 알 수 없어 닫을 수 없습니다. 나중에 승인해도 아무것도 실행되지 않으므로, 답변 화면에서 불필요한 카드를 확인하세요.
 - 승인의 대상은 명령 문자열입니다. 실행되는 스크립트의 내용, 환경 변수, `PATH`의 끝에 있는 것은 확인하지 않습니다.
-- 명령은 카드에 저장되며, Slack을 쓰는 프로젝트에서는 Slack에도 표시됩니다(Slack에서는 승인할 수 없습니다). 인수에 비밀 정보를 쓰지 마세요.
+- 명령은 카드에 저장되며, Slack을 쓰는 프로젝트에서는 Slack에도 표시됩니다(Slack에서는 답변할 수 없습니다). 인수에 비밀 정보를 쓰지 마세요.
 - git의 pre-push 훅에서는 push 내용이 표준 입력으로 전달되므로 카드에 나타나지 않습니다. 사용하려면 `--supplement`에 SHA를 넣거나, 위 예시처럼 push 자체를 `gate`로 실행하세요.
 
 ## 답변 시 Webhook
@@ -459,7 +459,7 @@ MCP 도구 `search_cards`는 승인・반려가 확정된 카드(대응 후에 �
 | 옵션 | 환경 변수 | 포기하는 것 |
 | --- | --- | --- |
 | `--allow-high-risk-swipe` | `CARDS_ALLOW_HIGH_RISK_SWIPE=1` | 프로젝트 설정 `allow_swipe_high_risk`와 함께, 중요 카드를 한 번의 스와이프로 승인할 수 있게 됩니다(`command` 카드는 제외) |
-| `--allow-high-risk-slack` | `CARDS_ALLOW_HIGH_RISK_SLACK=1` | 관리자와 고위험 승인자가 패스키 확인 없이 Slack에서 고위험 카드를 승인할 수 있게 됩니다(`command` 카드는 제외) |
+| `--allow-high-risk-slack` | `CARDS_ALLOW_HIGH_RISK_SLACK=1` | Slack의 고위험 카드에 승인·거부 버튼을 표시합니다. 지정하지 않아도 관리자와 고위험 승인자는 Slack 입력 화면에서 패스키 확인 없이 승인할 수 있습니다(`command` 카드는 제외, `--auth strict`에서는 불가) |
 | `--undo-seconds`(5보다 짧게) | `CARDS_UNDO_SECONDS` | 잘못 누른 답변을 되돌리는 시간이 짧아집니다. `0`이면 답변이 바로 AI에게 보입니다 |
 | `--wait-command` | `CARDS_WAIT_COMMAND=1` | `create_card`와 `create_cards`가 `wait_command`도 반환합니다. 에이전트가 백그라운드에서 실행하면 카드에 답이 달릴 때 다시 시작됩니다(에이전트가 같은 컴퓨터에서 실행되어야 합니다. 기본 `path` 형식은 데이터 폴더를 읽기 전용으로 여는 것뿐이며 키는 필요 없습니다) |
 | `--auth off` | `CARDS_AUTH=off` | 이 컴퓨터의 AI 에이전트를 포함해 웹 포트에 접속할 수 있는 누구나 카드를 읽고 답하며 설정을 바꿀 수 있습니다 |

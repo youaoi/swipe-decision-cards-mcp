@@ -137,7 +137,7 @@ export async function startApp(options) {
   const changes = auth ? createChanges({ store }) : null;
   const push = createPush({ store });
   const slack = slackConfig
-    ? createSlack({ store, config: slackConfig, webUrl, allowHighRisk: allowHighRiskSlack, ...config.slackIo }) // slackIo はテスト用
+    ? createSlack({ store, config: slackConfig, webUrl, allowHighRisk: allowHighRiskSlack, strict, ...config.slackIo }) // slackIo はテスト用
     : null;
   const sso = slackLogin ? createSlackAuth({ store, slack, clientId, clientSecret, webUrl }) : null;
   // Slack ログインでは、役割のあるプロジェクトの通知だけを、ログインした人の端末に送る

@@ -233,7 +233,7 @@ npx -y swipe-decision-cards-mcp auth code    # 如果启动时指定了 --data-d
 - 标记还包括获取并执行、改写 Git 历史、覆盖、删除、`eval`、`base64 -d`，以及词中间的引号或 `\` 等难以阅读的写法。CR（换行符差异）也会作为不可见字符显示。
 - `diff` 在折叠状态下，删除、重命名、权限变更和二进制文件也会在标题中显示；未展开的文件数量会显示在批准按钮上方。
 - 更新前就已打开的页面无法批准 `command`、`diff`、`number`、`datetime`、`rank`。请重新加载页面。
-- 通知按钮只适用于 `yesno`。在 Slack 中，`number` 和 `datetime` 可以在输入界面修改，`rank` 只能按预测的顺序批准。超过 3,000 字的 `command` 无法从 Slack 批准。
+- 通知按钮只适用于 `yesno`。在 Slack 中，`number` 和 `datetime` 可以在输入界面修改，`rank` 只能按预测的顺序批准。超过 3,000 字的 `command` 无法从 Slack 回答。
 - **回退到 0.12.0 或更早版本之前，请先结束所有打开中的新类型卡片。** 旧版会把它们显示为不显示内容的 `yesno`，并允许批准。
 
 ## 项目设置
@@ -347,7 +347,7 @@ swipe-decision-cards-mcp gate --project my-app --api-key-file ./api.key -- git p
 - `gate` 不会验证所连接服务器的身份。真正的服务器停止时，若其他进程占用了 8792 端口（`--url` 的连接目标），API 密钥会被发送给该进程，它声称的“已批准”也会被采信。请勿在与服务器使用不同操作系统用户的电脑上使用。
 - 创建卡片的请求响应丢失时（如通信中断），`gate` 不会执行并结束，但由于不知道卡片 ID，无法关闭它。之后即使批准也不会执行任何操作，请在回答页面中确认并删除不需要的卡片。
 - 批准的对象是命令字符串。不会检查将要执行的脚本内容、环境变量或 `PATH` 指向的内容。
-- 命令会保存在卡片中，使用 Slack 的项目中也会在 Slack 显示（Slack 中无法批准）。请勿在参数中写入机密。
+- 命令会保存在卡片中，使用 Slack 的项目中也会在 Slack 显示（Slack 中无法回答）。请勿在参数中写入机密。
 - Git 的 pre-push 钩子中，push 的内容通过标准输入传递，不会显示在卡片上。使用时，请在 `--supplement` 中写入 SHA，或像上例那样用 `gate` 执行 push 本身。
 
 ## 回答时的 Webhook
@@ -459,7 +459,7 @@ MCP 工具 `search_cards` 会从已确定批准或否决的卡片（包括之后
 | 选项 | 环境变量 | 你放弃的东西 |
 | --- | --- | --- |
 | `--allow-high-risk-swipe` | `CARDS_ALLOW_HIGH_RISK_SWIPE=1` | 配合项目设置 `allow_swipe_high_risk`，重要卡片可以一次滑动批准（`command` 卡片除外） |
-| `--allow-high-risk-slack` | `CARDS_ALLOW_HIGH_RISK_SLACK=1` | 管理员和高风险审批人可以不经通行密钥确认，在 Slack 中批准重要卡片（`command` 卡片除外） |
+| `--allow-high-risk-slack` | `CARDS_ALLOW_HIGH_RISK_SLACK=1` | 在 Slack 的重要卡片上显示批准和否决按钮。即使不指定，管理员和高风险审批人也可以在 Slack 的填写窗口中批准，且无需通行密钥确认（`command` 卡片除外；`--auth strict` 下不可） |
 | `--undo-seconds`（短于 5 秒） | `CARDS_UNDO_SECONDS` | 发现误操作并撤销的时间。`0` 时回答会立即对 AI 可见 |
 | `--wait-command` | `CARDS_WAIT_COMMAND=1` | `create_card` 和 `create_cards` 还会返回 `wait_command`。代理在后台运行它，卡片被回答时即可被唤醒（代理需在同一台电脑上运行。默认的 `path` 形式只以只读方式打开数据目录，不需要密钥） |
 | `--auth off` | `CARDS_AUTH=off` | 任何能访问 Web 端口的人（包括本机上的 AI agent）都能阅读、回答卡片并修改设置 |

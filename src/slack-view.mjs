@@ -132,31 +132,57 @@ function kindBlocks(card, lang, t) {
   return [];
 }
 
-function resultText(card, t, lang) {
+// 回答済み・取り下げのカードは目立たないように、小さな文字で1〜2行にまとめる。全文は Web で見る
+function doneBlocks(card, project, { t, lang, url }) {
   const verdict = card.verdict;
-  const { decision, reasons, note, selected, by } = verdict;
-  const picked = (card.kind === 'choice' || card.kind === 'compare') && decision === 'approve'
-    ? optionLabels(card, selected).join(t('listSeparator'))
-    : VALUE_KINDS.includes(card.kind) && decision === 'approve'
-      ? valueText(card, selected, lang)
-      : { approve: card.yes_label, reject: card.no_label }[decision];
-  const mark = { approve: '✅', reject: '❌', other: '↩️' }[decision];
-  const head = card.status === 'answered' ? t(`decision.${decision}`) : t(`status.${card.status}`);
-  return [
-    `${mark} ${head}${picked ? `: ${picked}` : ''}`,
-    reasons.length ? reasons.join(t('listSeparator')) : '',
-    note,
-    ...(verdict.comments ?? []).map((c) => `${visible(c.file)}:${c.line} ${c.text}`),
-    verdict.attachments ? t('slack.images', { count: verdict.attachments.length }) : '',
-    by ? t('slack.by', { name: by.name }) : t('slack.byWeb'),
-  ].filter(Boolean).join('\n');
+  const closed = card.status === 'closed';
+  let result = '';
+  let detail = '';
+  let by = '';
+  if (verdict) {
+    const { decision, reasons, note, selected } = verdict;
+    const picked = (card.kind === 'choice' || card.kind === 'compare') && decision === 'approve'
+      ? optionLabels(card, selected).join(t('listSeparator'))
+      : VALUE_KINDS.includes(card.kind) && decision === 'approve'
+        ? valueText(card, selected, lang)
+        : { approve: card.yes_label, reject: card.no_label }[decision];
+    const mark = { approve: '✅', reject: '❌', other: '↩️' }[decision];
+    const head = card.status === 'answered' || closed ? t(`decision.${decision}`) : t(`status.${card.status}`);
+    result = `${mark} ${head}${picked ? `: ${picked}` : ''}`;
+    detail = [
+      reasons.join(t('listSeparator')),
+      note,
+      ...(verdict.comments ?? []).map((c) => `${visible(c.file)}:${c.line} ${c.text}`),
+      verdict.attachments ? t('slack.images', { count: verdict.attachments.length }) : '',
+    ].filter(Boolean).join(' / ').replace(/\s+/g, ' ');
+    by = verdict.by ? t('slack.by', { name: verdict.by.name }) : t('slack.byWeb');
+  }
+  const line = [
+    closed ? t('sheet.closed', { reason: card.closed_reason }) : '',
+    result,
+    `${project.emoji} ${project.name}: ${titleText(card)}`,
+    by,
+  ].filter(Boolean).join(' · ');
+  return [{
+    type: 'context',
+    elements: [
+      plain([clip(line, 600), detail ? clip(detail, 200) : ''].filter(Boolean).join('\n')),
+      // mrkdwn にはサーバーの値だけを入れる（カードの文は入れない）
+      ...(url ? [{ type: 'mrkdwn', text: `<${url}|${t('slack.openWeb')}>` }] : []),
+    ],
+  }];
 }
 
-export function messageFor(card, project, { lang, webUrl, allowHighRisk }) {
+export function messageFor(card, project, { lang, webUrl, allowHighRisk, strict }) {
   const t = translator(lang);
   const high = card.risk === 'high';
   const blind = isBlind(card);
   const title = `${project.emoji} ${project.name}: ${titleText(card)}`;
+  const url = webUrl?.startsWith('https:') ? `${webUrl}/#card=${card.id}` : '';
+  // 取り下げたカードは開く必要がないので、リンクも出さない
+  if (card.status !== 'open') {
+    return { blocks: doneBlocks(card, project, { t, lang, url: card.status === 'closed' ? '' : url }), title };
+  }
   const blocks = [{ type: 'header', text: plain(title, LIMIT.header) }];
   blocks.push(context([
     high ? `⚠️ ${t('important')}` : '',
@@ -200,60 +226,53 @@ export function messageFor(card, project, { lang, webUrl, allowHighRisk }) {
   if (card.attachments.length) blocks.push(context(t('slack.attachments', { count: card.attachments.length })));
 
   const reply = card.messages.at(-1);
-  if (reply && card.status === 'open') blocks.push(section(t('slack.reply', { text: reply.text })));
+  if (reply) blocks.push(section(t('slack.reply', { text: reply.text })));
 
   const value = buttonValue(card);
   const elements = [];
-  if (card.status === 'open') {
-    if (card.kind === 'compare') {
-      // 比較カードは候補を選んで回答する必要があるので、直接の承認・否認ボタンは出さない
-      if (!high || allowHighRisk) {
-        elements.push(button('details', t('compare.choose'), value, { style: 'primary' }));
-      } else {
-        elements.push(button('details', t('slack.details'), value));
-        blocks.push(context(t('slack.webOnly')));
-      }
-    } else {
-      const approvable = slackApprovable(card);
-      if (approvable && (!high || allowHighRisk)) {
-        const confirm = high ? {
-          confirm: {
-            title: plain(t('slack.confirmTitle'), 100),
-            text: plain([t('slack.confirmText'), isLongSupplement(card) ? t('slack.confirmClipped') : ''].filter(Boolean).join('\n'), 300),
-            confirm: plain(t('slack.confirmOk'), 30),
-            deny: plain(t('cancel'), 30),
-          },
-        } : {};
-        // 先頭の語と色はサーバーが決める（AI がラベルで意味を取り違えさせないように）
-        elements.push(button('approve', `${t('decision.approve')}: ${card.yes_label}`, value, { style: 'primary', ...confirm }));
-      }
+  // 重要カードは、strict でなければ入力画面から承認できる。直接のボタンは起動オプションがあるときだけ
+  const direct = !high || allowHighRisk;
+  const highNote = () => blocks.push(context(t(strict ? 'slack.webOnly' : 'slack.highInModal')));
+  if (card.kind === 'compare') {
+    // 比較カードは候補を選んで回答する必要があるので、直接の承認・否認ボタンは出さない
+    elements.push(direct || !strict
+      ? button('details', t('compare.choose'), value, { style: 'primary' })
+      : button('details', t('slack.details'), value));
+    if (!direct) highNote();
+  } else if (!slackApprovable(card)) {
+    // 中身を見ないと判断できないカードは、Slack では回答させない
+    blocks.push(context(t('slack.webOnlyContent')));
+  } else {
+    // 承認ボタンを出せないときは、否認ボタンも出さない（否認だけが並ぶと押し間違える）
+    if (direct) {
+      const confirm = high ? {
+        confirm: {
+          title: plain(t('slack.confirmTitle'), 100),
+          text: plain([t('slack.confirmText'), isLongSupplement(card) ? t('slack.confirmClipped') : ''].filter(Boolean).join('\n'), 300),
+          confirm: plain(t('slack.confirmOk'), 30),
+          deny: plain(t('cancel'), 30),
+        },
+      } : {};
+      // 先頭の語と色はサーバーが決める（AI がラベルで意味を取り違えさせないように）
+      elements.push(button('approve', `${t('decision.approve')}: ${card.yes_label}`, value, { style: 'primary', ...confirm }));
       if (card.kind !== 'choice') {
         elements.push(button('reject', `${t('decision.reject')}: ${card.no_label}`, value, { style: 'danger' }));
       }
-      elements.push(button('details', t('slack.details'), value));
-      if (!approvable) blocks.push(context(t('slack.webOnlyContent')));
-      else if (high && !allowHighRisk) blocks.push(context(t('slack.webOnly')));
     }
-  } else if (card.status === 'closed') {
-    if (card.verdict) blocks.push(section(resultText({ ...card, status: 'answered' }, t, lang)));
-    blocks.push(context(t('sheet.closed', { reason: card.closed_reason })));
-  } else {
-    blocks.push(section(resultText(card, t, lang)));
-    elements.push(button('change', t('slack.change'), value));
+    elements.push(button('details', t('slack.details'), value));
+    if (!direct) highNote();
   }
-  if (card.status !== 'closed' && webUrl?.startsWith('https:')) {
-    elements.push(button('open', t('slack.openWeb'), value, { url: `${webUrl}/#card=${card.id}` }));
-  }
+  if (url) elements.push(button('open', t('slack.openWeb'), value, { url }));
   if (elements.length) blocks.push({ type: 'actions', elements });
   return { blocks, title };
 }
 
-export function modalFor(card, project, { lang, allowHighRisk, decision, meta }) {
+export function modalFor(card, project, { lang, strict, decision, meta }) {
   const t = translator(lang);
   const blind = isBlind(card);
   const approvable = slackApprovable(card);
   const decisions = ['approve', 'reject', 'other']
-    .filter((d) => d !== 'approve' || (approvable && (card.risk !== 'high' || allowHighRisk)));
+    .filter((d) => d !== 'approve' || (approvable && (card.risk !== 'high' || !strict)));
   const decisionOptions = decisions.map((d) => option(d, t(`decision.${d}`)));
   const initialDecision = decisionOptions.find((o) => o.value === decision);
   const blocks = [
@@ -262,7 +281,7 @@ export function modalFor(card, project, { lang, allowHighRisk, decision, meta })
     ...(approvable ? [] : [context(t('slack.webOnlyContent'))]),
     ...(card.supplement ? [context(isLongSupplement(card) ? t('slack.confirmClipped') : card.supplement)] : []),
     ...(blind ? [context(t('compare.blindNote'))] : []),
-    ...(card.risk === 'high' ? [context(allowHighRisk ? `⚠️ ${t('slack.confirmText')}` : t('slack.webOnly'))] : []),
+    ...(card.risk === 'high' ? [context(strict ? t('slack.webOnly') : `⚠️ ${t('slack.confirmText')}`)] : []),
     {
       type: 'input', block_id: 'decision', dispatch_action: true, label: plain(t('slack.decision')),
       element: {

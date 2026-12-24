@@ -69,9 +69,9 @@ Only `admins` and the `channel` of each project are required. If you work alone,
 | --- | --- | --- | --- | --- |
 | Administrator | `admins` (all projects) | yes | yes | yes* |
 | High-risk approver | `high_risk_approvers` | yes | yes | yes* |
-| Approver | `approvers` | yes | yes | no |
+| Approver | `approvers` | yes | no | no |
 
-\* Approving a high-risk card from Slack also needs the server option `--allow-high-risk-slack` (see High-risk cards below).
+\* From the form (**Add reason or conditions**). The **Approve** and **Reject** buttons on the message also need the server option `--allow-high-risk-slack`. With `--auth strict` high-risk cards cannot be approved from Slack (see High-risk cards below).
 
 - A role you leave empty is covered only by the roles above it. It never means "everyone in the channel".
 - People from another workspace (Slack Connect) cannot answer, even if listed.
@@ -92,9 +92,9 @@ On startup, the waiting cards of the listed projects are posted. If they do not 
 
 ## 5. Using it
 
-- **Approve** and **Reject** answer right away. **Add reason or conditions** opens a form for reasons, conditions or comments, sending a card back, and picking other options.
+- **Approve** and **Reject** answer right away. **Add reason or conditions** opens a form for approving or rejecting with reasons, conditions or comments, sending a card back, and picking other options. A card never shows **Reject** without **Approve**.
 - Comparison cards (`kind: "compare"`) show the options and criteria in the message, and post long details or baseline texts in the thread. In blind mode, origin/model metadata and predicted picks stay hidden until answered. Press **Select** to choose candidate(s) in the form. Open attached images in the web UI.
-- After answering, use **Change answer** to correct it. Slack has no undo countdown like the web UI.
+- An answered card shrinks to a line or two in small text (the answer, the title, who answered, and an **Open in web** link), whether it was answered in Slack or in the web UI. To change an answer, use the web UI (except with `--auth slack` the web UI is for administrators, so ask one). The links need an https `--web-url`. Slack has no undo countdown like the web UI.
 - Answers from Slack record who answered in `verdict.by` (`{ id, name }`) returned by `get_card`, and show it in the web UI history.
 - Answers, updates and closing done in the web UI or through MCP are reflected in the same message.
 - Long extra context is posted in full in the thread. Attachments are only counted; open them in the web UI.
@@ -102,13 +102,13 @@ On startup, the waiting cards of the listed projects are posted. If they do not 
 
 ### High-risk cards
 
-Slack has no passkey check. So by default a high-risk card can only be rejected or sent back from Slack, and is approved in the web UI.
+Slack has no passkey check. Only administrators and high-risk approvers can answer a high-risk card, including rejecting it or sending it back. By default the message has no **Approve** or **Reject** button: they open the form, choose the answer and send it.
 
-With `--allow-high-risk-slack` (`CARDS_ALLOW_HIGH_RISK_SLACK=1`), administrators and high-risk approvers can approve it from Slack after a confirmation dialog. With `--auth strict` the option is ignored: high-risk cards are always approved with a passkey in the web UI.
+With `--allow-high-risk-slack` (`CARDS_ALLOW_HIGH_RISK_SLACK=1`), the message also has the buttons, and approving asks for confirmation. With `--auth strict` the option is ignored: high-risk cards are always approved with a passkey in the web UI, and Slack can only reject them or send them back from the form.
 
-### Cards that cannot be approved from Slack
+### Cards that cannot be answered from Slack
 
-Whatever the options and roles, these are approved in the details sheet of the web UI.
+These cannot be judged in Slack, so the message has only **Open in web**. Whatever the options and roles, answer them in the web UI (approval is in the details sheet).
 
 - `diff` cards
 - `command` cards with a highlighted operation (such as deleting or overwriting), high-risk `command` cards, and commands too long to be shown in full in Slack
@@ -156,14 +156,15 @@ Roles are per project, as in section 3. Administrators have every project.
 | | Administrator | High-risk approver | Approver | No role |
 | --- | --- | --- | --- | --- |
 | See cards and projects | all | where they have the role | where they have the role | nothing |
-| Reject, send back, attach images, approve normal cards (including a normal-risk `diff`) | yes | yes | yes | no |
+| Reject, send back, approve normal cards (including a normal-risk `diff`), attach images to them | yes | yes | yes | no |
+| Reject or send back a high-risk card | yes | yes | no | no |
 | Approve a high-risk card, or a `command` with a highlighted operation | yes | yes | no | no |
 | Undo an answer | any | their own | their own | no |
 | Settings, projects, test notification, setting change requests | yes | no | no | no |
 | Push notifications on their own devices | yes | yes | yes | no |
 
 - Approving in the web UI follows the same conditions as with a passkey login (for example, a `diff` is approved from the details sheet). There is **no passkey check**, so whoever controls a Slack account with a role can use that role.
-- This mode does not change what the Slack buttons can do: approving a high-risk card from Slack still needs `--allow-high-risk-slack`.
+- Slack follows the same roles: see High-risk cards in section 5.
 - Passkeys and device registration are not used. Registered passkeys are kept, so you can go back to `--auth on`. Security notices are not shown.
 - A login lasts 24 hours. `auth reset` and `restore` end Slack logins too (`restore --keep-sessions` keeps them).
 - Push notifications cover only the projects you have a role in. A subscription belongs to one person (up to 5 each, 500 in all), and subscriptions made with a passkey login are not used in this mode. In this mode notifications have no approve or reject buttons: tap one to open the screen, log in and answer there.
@@ -172,7 +173,7 @@ Roles are per project, as in section 3. Administrators have every project.
 
 ### When a role changes or someone leaves
 
-- **Role check.** Approving a high-risk card, or a highlighted `command`, asks Slack every time (a refusal or a failed check is remembered for 10 seconds, so wait a moment after granting a role). Other actions use user group membership up to 30 seconds old. While Slack cannot be reached, it is used for 5 minutes at most.
+- **Role check.** Any answer to a high-risk card, and approving a highlighted `command`, asks Slack every time (a refusal or a failed check is remembered for 10 seconds, so wait a moment after granting a role). Other actions use user group membership up to 30 seconds old. While Slack cannot be reached, it is used for 5 minutes at most.
 - **What can linger.** After someone is removed from a user group, the screen and push notifications can still show the project for up to a few minutes. Links to attachments already loaded on a screen work for up to 2 hours. Anything already seen or downloaded stays with them.
 - **The configuration file** is read at startup. After removing a member ID from it, restart the server.
 - **Deactivated Slack accounts.** Slack signs a deactivated member out and [they cannot sign back in](https://slack.com/help/articles/204475027), so they cannot start a new login here. **The server does not check whether an account is deactivated**, though: a login made earlier lasts up to 24 hours, and push notifications keep arriving as long as the role remains. Slack's documentation does not say that deactivation removes someone from user groups. So **remove them from the configuration file (and restart) and from the listed user groups**. To end every login and push subscription at once, run `auth reset` (this also removes registered passkeys).

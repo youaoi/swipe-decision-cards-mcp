@@ -7,7 +7,7 @@ import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { startApp } from '../src/app.mjs';
 import { createSlack, readSlackConfig } from '../src/slack.mjs';
-import { messageFor, modalFor } from '../src/slack-view.mjs';
+import { buttonValue, messageFor, modalFor } from '../src/slack-view.mjs';
 import { createStore } from '../src/store.mjs';
 
 const TOKENS = { botToken: 'xoxb-test', appToken: 'xapp-test' };
@@ -186,7 +186,7 @@ test('許可した人だけが回答でき、回答者が残る', async (t) => {
   assert.equal(answered.status, 'answered');
   assert.equal(answered.verdict.via, 'slack');
   assert.deepEqual(answered.verdict.by, { id: 'UNORMAL', name: 'unormal' });
-  assert.deepEqual(buttons().map((b) => b.action_id), ['change', 'open']);
+  assert.deepEqual(buttons(), []);
 
   // 古いボタンからは、回答を上書きできない
   await press('reject', 'UADMIN', { button: approve });
@@ -222,17 +222,18 @@ test('内容が変わった後の古いボタンは使えない', async (t) => {
   assert.ok(slackApi.of('chat.postMessage').some((p) => p.thread_ts && p.text.includes('更新されました')));
 });
 
-test('重要カードは、起動オプションがなければ Slack から承認できない', async (t) => {
+test('重要カードは、起動オプションがなければ直接のボタンを出さず、入力画面から承認する', async (t) => {
   const { store, create, submit, press, buttons, slackApi } = await setup(t);
   const { id } = await create({ risk: 'high' });
-  assert.deepEqual(buttons().map((b) => b.action_id), ['reject', 'details', 'open']);
+  assert.deepEqual(buttons().map((b) => b.action_id), ['details', 'open']);
+  // ボタンとしての承認は、保存層で断る
+  assert.throws(() => store.answer(id, { rev: 1, decision: 'approve', method: 'button' }, 'slack'), /error.highRiskSlack/);
   await press('details', 'UADMIN');
   const view = slackApi.of('views.open').at(-1).view;
-  assert.deepEqual(view.blocks.find((b) => b.block_id === 'decision').element.options.map((o) => o.value), ['reject', 'other']);
-  // 画面にない「承認」を送っても、保存層で断る
+  assert.deepEqual(view.blocks.find((b) => b.block_id === 'decision').element.options.map((o) => o.value), ['approve', 'reject', 'other']);
   const ack = await submit('UADMIN', view, { decision: radio('approve') });
-  assert.equal(ack.payload.errors.note, 'このサーバーでは、重要カードを Slack から承認できません');
-  assert.equal(store.getCard(id).status, 'open');
+  assert.equal(ack.payload, undefined);
+  assert.equal(store.getCard(id).verdict.approved, true);
 });
 
 test('strict では、オプションがあっても重要カードを承認できない', (t) => {
@@ -245,17 +246,21 @@ test('strict では、オプションがあっても重要カードを承認で�
   }
 });
 
-test('重要カードの承認は、重要承認者と管理者だけ。通常承認者は止める回答ができる', async (t) => {
+test('重要カードの回答は、重要承認者と管理者だけ', async (t) => {
   const { store, create, press, buttons, slackApi } = await setup(t, { allowHighRisk: true });
   const first = await create({ risk: 'high' });
   assert.ok(buttons()[0].confirm);
   await press('approve', 'UNORMAL');
   assert.equal(store.getCard(first.id).status, 'open');
-  assert.equal(refusals(slackApi).at(-1), '重要カードを承認できるのは、重要承認者と管理者だけです');
+  assert.equal(refusals(slackApi).at(-1), '重要カードに回答できるのは、重要承認者と管理者だけです');
   await press('approve', 'UHIGH');
   assert.equal(store.getCard(first.id).verdict.approved, true);
   const second = await create({ risk: 'high' });
   await press('reject', 'UNORMAL');
+  await press('details', 'UNORMAL');
+  assert.equal(store.getCard(second.id).status, 'open');
+  assert.equal(slackApi.of('views.open').length, 0);
+  await press('reject', 'UHIGH');
   assert.equal(store.getCard(second.id).verdict.decision, 'reject');
 });
 
@@ -296,7 +301,8 @@ test('Web の回答と取り下げは、Slack の同じメッセージに反映�
   await settle();
   assert.equal(slackApi.of('chat.update').at(-1).ts, '100.1');
   assert.match(JSON.stringify(lastMessage().blocks), /前提が違います/);
-  assert.deepEqual(buttons().map((b) => b.action_id), ['change', 'open']);
+  assert.deepEqual(buttons(), []);
+  assert.match(lastMessage().blocks.at(-1).elements.at(-1).text, /^<https:\/\/cards\.example\.test\/#card=c_[a-f0-9]+\|Web で開く>$/);
   store.replyCard({ card_id: id, text: '前提を直しました' });
   await settle();
   assert.ok(slackApi.of('chat.postMessage').some((p) => p.thread_ts === '100.1' && p.text.includes('前提を直しました')));
@@ -536,13 +542,13 @@ test('通常の単一選択比較カードと、重要比較カードの権限�
   assert.match(JSON.stringify(closed.lastMessage().blocks), /Web/);
   await closed.press('details', 'UADMIN');
   const view = closed.slackApi.of('views.open').at(-1).view;
-  assert.deepEqual(view.blocks.find((b) => b.block_id === 'decision').element.options.map((o) => o.value), ['reject', 'other']);
-  const forced = await closed.submit('UADMIN', view, {
+  assert.deepEqual(view.blocks.find((b) => b.block_id === 'decision').element.options.map((o) => o.value), ['approve', 'reject', 'other']);
+  const sent = await closed.submit('UADMIN', view, {
     decision: radio('approve'),
     selected: { value: { selected_option: { value: 'a' } } },
   });
-  assert.equal(forced.payload.errors.note, 'このサーバーでは、重要カードを Slack から承認できません');
-  assert.equal(closed.store.getCard(first.id).status, 'open');
+  assert.equal(sent.payload, undefined);
+  assert.deepEqual(closed.store.getCard(first.id).verdict.selected, ['a']);
 
   const allowed = await setup(t, { allowHighRisk: true });
   const second = await allowed.create({
@@ -554,7 +560,7 @@ test('通常の単一選択比較カードと、重要比較カードの権限�
     predicted: [],
     options: [{ value: 'a', label: 'A案' }, { value: 'b', label: 'B案' }],
   });
-  await allowed.press('details', 'UNORMAL');
+  await allowed.press('details', 'UHIGH');
   const openView = allowed.slackApi.of('views.open').at(-1).view;
   const sel = openView.blocks.find((b) => b.block_id === 'selected').element;
   assert.equal(sel.type, 'radio_buttons');
@@ -563,7 +569,7 @@ test('通常の単一選択比較カードと、重要比較カードの権限�
     decision: radio('approve'),
     selected: { value: { selected_option: { value: 'b' } } },
   });
-  assert.equal(denied.payload.errors.note, '重要カードを承認できるのは、重要承認者と管理者だけです');
+  assert.equal(denied.payload.errors.note, '重要カードに回答できるのは、重要承認者と管理者だけです');
   const ok = await allowed.submit('UHIGH', openView, {
     decision: radio('approve'),
     selected: { value: { selected_option: { value: 'b' } } },
@@ -587,9 +593,10 @@ test('監査修正: 事前認可・モーダル入力検証・プロトコル異
   // 外部ワークスペース・静的設定での無権限者はモーダルを開けない
   await ctx.press('details', 'UNORMAL', { teamId: 'T-ext' });
   await ctx.press('details', 'UOTHER');
+  await ctx.press('details', 'UNORMAL'); // 通常承認者は、重要カードの入力画面も開けない
   assert.equal(ctx.slackApi.of('views.open').length, 0);
 
-  await ctx.press('details', 'UNORMAL');
+  await ctx.press('details', 'UADMIN');
   const opened = ctx.slackApi.of('views.open').at(-1).view;
   assert.equal(ctx.slackApi.of('views.update').length, 0);
 
@@ -701,16 +708,18 @@ async function mcpClient(app) {
 }
 
 test('新しい種類：直接の承認ボタンと入力画面は、中身を出せるものだけ', async (t) => {
-  const { create, press, buttons, lastMessage, slackApi, store } = await setup(t);
+  const { create, press, buttons, lastMessage, store } = await setup(t);
   const actions = () => buttons().map((b) => b.action_id);
-  const modal = () => slackApi.of('views.open').at(-1).view;
-  const decisions = (view) => view.blocks.find((b) => b.block_id === 'decision').element.options.map((o) => o.value);
 
   await create({ kind: 'diff', diff: 'diff --git a/a.js b/a.js\n--- a/a.js\n+++ b/a.js\n@@ -1 +1 @@\n-secret-old\n+secret-new\n' });
   assert.ok(!actions().includes('approve'));
   assert.ok(!JSON.stringify(lastMessage().blocks).includes('secret-new'), '本文はファイル一覧と行数だけ');
-  await press('details', 'UNORMAL');
-  assert.deepEqual(decisions(modal()), ['reject', 'other']);
+  assert.deepEqual(actions(), ['open']);
+  // 更新前のメッセージに残ったボタンからは、否認もできない
+  const old = lastMessage().blocks.find((b) => b.type === 'actions').elements[0];
+  const diffCard = old.value.split(':')[0];
+  await press('reject', 'UADMIN', { button: { value: old.value } });
+  assert.equal(store.getCard(diffCard).status, 'open');
 
   await create({ kind: 'command', command: 'rm -rf <!channel>' });
   assert.ok(!actions().includes('approve'));
@@ -771,7 +780,8 @@ test('回答し直すときは、予想ではなく承認済みの値から始�
   const approveOnWeb = async (card, selected) => {
     store.answer(card.id, { rev: card.rev, decision: 'approve', method: 'sheet', shown: card.kind, selected }, 'web');
     await settle();
-    await press('change', 'UNORMAL');
+    // 「回答を変える」ボタンは出さないが、以前のメッセージに残ったボタンは使える
+    await press('change', 'UNORMAL', { button: { value: buttonValue(store.getCard(card.id, 'human')) } });
     return slackApi.of('views.open').at(-1).view;
   };
 

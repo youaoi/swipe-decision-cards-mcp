@@ -523,8 +523,8 @@ test('重要カード・危険なコマンドの承認は重要承認者と管�
     assert.equal(status(first), 'open', label);
     assert.equal((await answer(high, first, { ...body, method: 'sheet' })).status, 200, `${label} 重要承認者`);
     assert.equal((await answer(admin, make(extra), { ...body, method: 'sheet' })).status, 200, `${label} 管理者`);
-    // 止める回答は通常承認者もできる
-    assert.equal((await answer(normal, make(extra), { decision: 'reject' })).status, 200, `${label} 否認`);
+    // 重要カードは止める回答もできない。重要でない危険なコマンドの否認はできる
+    assert.equal((await answer(normal, make(extra), { decision: 'reject' })).status, extra.risk === 'high' ? 403 : 200, `${label} 否認`);
   }
   assert.equal((await answer(normal, make({ kind: 'diff', diff: DIFF }), sheet('diff'))).status, 200);
   assert.equal((await answer(normal, make({ kind: 'diff', diff: DIFF }), { shown: 'diff' })).status, 403, 'diff はシートだけ');

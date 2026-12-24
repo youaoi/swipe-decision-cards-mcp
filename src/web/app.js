@@ -193,6 +193,8 @@ const needsSheet = (card) => card.kind === 'compare' || sheetOnly(card)
   || (card.risk === 'high' && !projectOf(card.project).allow_swipe_high_risk);
 // Slack ログインでは、重要カードと危険な command を承認できるのは重要承認者と管理者だけ（サーバーも確かめる）
 const canApprove = (card) => !state.me || state.me.admin || !needsHighRole(card) || ['admin', 'high'].includes(state.me.roles[card.project]);
+// 重要カードは、否認や差し戻しも重要承認者と管理者だけ
+const canAnswer = (card) => card.risk !== 'high' || canApprove(card);
 // 承認できない理由。危険な command は、重要カードでなくても重要承認者が要る
 const deniedKey = (card) => (card.risk === 'high' ? 'slack.notAllowedHigh' : 'auth.slack.dangerDenied');
 // 詳細で承認する理由
@@ -823,6 +825,11 @@ async function openOther(card) {
 // 主画面の Yes / No。スワイプ、ボタン、矢印キーで共通
 async function act(card, decision, method) {
   if (acting || state.pending.has(card.id)) return;
+  if (!canAnswer(card)) {
+    notify(t(deniedKey(card)));
+    openSheet(card.id, 'other');
+    return;
+  }
   // 承認できない人には、承認を選べないシートを開く
   if (decision === 'approve' && !canApprove(card)) {
     notify(t(deniedKey(card)));
@@ -1418,7 +1425,7 @@ function cardFace(card, page) {
     right: stamp(locked ? 'right locked' : 'right', isCompare && allowed ? 'zoom' : 'check',
       locked ? lockedLabel : yesLabel(card),
       t(locked ? 'stamp.lockedHint' : 'stamp.commitHint')),
-    left: stamp('left', 'cross', card.no_label, t(card.kind === 'choice' || isCompare ? 'stamp.lockedHint' : 'stamp.commitHint')),
+    left: stamp('left', 'cross', card.no_label, t(card.kind === 'choice' || isCompare || !canAnswer(card) ? 'stamp.lockedHint' : 'stamp.commitHint')),
     up: stamp('up', 'up', t('stamp.details'), t('stamp.openHint')),
   };
   const body = attachment
@@ -1508,7 +1515,7 @@ function deckView() {
         })())),
     h('div', { class: 'actions deck-actions' },
       roundButton('undo', 'undo', t('undo'), () => undo(), { 'data-undo': true, disabled: !latestUndo() }),
-      roundButton('reject', 'cross', card?.no_label ?? t('decision.reject'), () => act(card, 'reject', 'button'), { disabled: !card }),
+      roundButton('reject', 'cross', card?.no_label ?? t('decision.reject'), () => act(card, 'reject', 'button'), { disabled: !card || !canAnswer(card) }),
       roundButton('other', 'up', t('decision.other'), () => openOther(card), { disabled: !card }),
       approveButton(card),
       // 左の「元に戻す」と同じ幅を右にも確保して、否認・その他・承認を画面の中央にそろえる
@@ -2823,7 +2830,7 @@ function openSheet(cardId, decision, draft = '', forceEdit = false) {
     decision: decision === 'approve' && !canApprove(card) ? 'other' : decision,
     reason: null,
     note: draft,
-    editing: card.status === 'open' || Boolean(forceEdit),
+    editing: canAnswer(card) && (card.status === 'open' || Boolean(forceEdit)),
     selected: card.kind === 'compare'
       ? (card.status === 'open' ? [] : [...(card.verdict?.selected ?? [])])
       : VALUE_KINDS.includes(card.kind) && card.verdict?.approved
@@ -2880,7 +2887,7 @@ function openSheet(cardId, decision, draft = '', forceEdit = false) {
   const extraAttachments = usedAttachments ? card.attachments.filter((a) => !usedAttachments.has(a.id)) : card.attachments;
   const past = card.history.filter((r) => (r.rev !== card.rev || card.status !== 'open') && r.id !== card.verdict?.response_id);
   let footEl = null;
-  if (card.status !== 'closed') {
+  if (card.status !== 'closed' && canAnswer(card)) {
     if (sheet.editing) {
       footEl = answerPanel(card, sheet);
     } else {

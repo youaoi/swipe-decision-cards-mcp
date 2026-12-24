@@ -154,7 +154,8 @@ export function createSlackAuth({ store, slack, clientId, clientSecret, webUrl, 
 
   // 重要な承認（重要カードと、危険の印が付くコマンド）は、重要承認者と管理者だけ。毎回 Slack に問い合わせる
   async function checkAnswer(current, card, decision) {
-    const high = decision === 'approve' && needsHighRole(card);
+    // 重要カードはどの回答も、危険な command は承認に、重要承認者か管理者が要る
+    const high = card.risk === 'high' || (decision === 'approve' && needsHighRole(card));
     const allowed = high ? await permitsHigh(current.userId, card.project) : await permits(current.userId, card.project, false);
     if (!allowed) fail(high ? 'slack.notAllowedHigh' : 'slack.notAllowed', {}, 403);
     return { id: current.userId, name: current.name };

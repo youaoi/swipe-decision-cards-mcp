@@ -79,8 +79,9 @@ const HELP = `Usage: swipe-decision-cards-mcp --api-key-file <path> [options]
   --allow-high-risk-swipe  Risky: allow approving high-risk cards by swiping (CARDS_ALLOW_HIGH_RISK_SWIPE=1)
   --slack-config <path>    Post cards to Slack and let listed users answer (CARDS_SLACK_CONFIG). Also needs
                            CARDS_SLACK_BOT_TOKEN and CARDS_SLACK_APP_TOKEN. See docs/slack.md
-  --allow-high-risk-slack  Risky: allow approving high-risk cards from Slack, without a passkey
-                           (CARDS_ALLOW_HIGH_RISK_SLACK=1)
+  --allow-high-risk-slack  Risky: put Approve and Reject buttons on high-risk cards in Slack
+                           (CARDS_ALLOW_HIGH_RISK_SLACK=1). Without it they can still be approved in the
+                           Slack form, without a passkey (not with --auth strict)
   --answer-webhook-url <url>
                            POST a signed event when an answer is final, https or http on this computer; prefer the
                            variable (CARDS_ANSWER_WEBHOOK_URL). Also needs CARDS_ANSWER_WEBHOOK_SECRET

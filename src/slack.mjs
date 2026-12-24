@@ -6,6 +6,7 @@ import { UserError, fail } from './errors.mjs';
 import { slackText } from './notify.mjs';
 import { clip, compareChunks, messageFor, modalFor, parseValue, shownValues, supplementChunks } from './slack-view.mjs';
 import { translator } from './web/i18n.js';
+import { slackApprovable } from './web/kinds.js';
 
 const ID = {
   user: /^[UW][A-Z0-9]{2,}$/,
@@ -87,13 +88,13 @@ export function readSlackConfig({ botToken, appToken, configPath }) {
 }
 
 export function createSlack({
-  store, config: settings, webUrl, allowHighRisk = false,
+  store, config: settings, webUrl, allowHighRisk = false, strict = false,
   fetchImpl = fetch, WebSocketImpl = WebSocket, now = () => Date.now(), pace = 1100, drain = DRAIN, log = console.error,
 }) {
   const { botToken, appToken, admins, projects } = settings;
   const t = (key, params) => translator(store.language())(key, params);
   const report = (what, error) => log(`[swipe-decision-cards] Slack ${what}: ${error.message}`);
-  const view = () => ({ lang: store.language(), webUrl, allowHighRisk });
+  const view = () => ({ lang: store.language(), webUrl, allowHighRisk, strict });
   const stopping = new AbortController();
 
   // ---- Web API ----
@@ -285,7 +286,7 @@ export function createSlack({
     }
   }
 
-  // 重要カードの承認は、管理者と重要承認者だけ。それ以外の回答は、通常承認者もできる
+  // 重要カードの回答（否認・差し戻しも）は、管理者と重要承認者だけ。通常カードは通常承認者もできる
   async function authorize(payload, target, highApproval) {
     const userId = payload.user?.id;
     const key = `${userId}:${target.channel}:${highApproval}`;
@@ -395,9 +396,11 @@ export function createSlack({
       const { card, found, post, project } = target(cardId);
       if (payload.channel?.id !== post.channel) fail('error.noCard', { id: cardId }, 404);
       current(card, rev, responseId);
+      // 更新前のメッセージに残ったボタンでも、中身を判断できないカードには回答させない
+      if (!slackApprovable(card)) fail('slack.webOnlyContent', {}, 403);
       if (action.action_id === 'details' || action.action_id === 'change') {
         // trigger_id は3秒で切れるので、ここでは通信しない範囲だけ確認し、グループ権限は送信時に確かめる
-        quickAuthorize(payload, found, false);
+        quickAuthorize(payload, found, card.risk === 'high');
         const initialDecision = action.action_id === 'details' && card.kind === 'compare' && (card.risk !== 'high' || allowHighRisk)
           ? 'approve'
           : undefined;
@@ -408,7 +411,7 @@ export function createSlack({
         return;
       }
       const decision = action.action_id;
-      const actor = await authorize(payload, found, decision === 'approve' && card.risk === 'high');
+      const actor = await authorize(payload, found, card.risk === 'high');
       store.answer(cardId, { rev, decision, method: 'button' }, 'slack', { actor, expected: responseId });
     } catch (error) {
       await api('chat.postEphemeral', {
@@ -432,13 +435,13 @@ export function createSlack({
     let foundTarget;
     try {
       foundTarget = target(meta.card);
-      quickAuthorize(payload, foundTarget.found, false);
+      quickAuthorize(payload, foundTarget.found, foundTarget.card.risk === 'high');
     } catch {
       return;
     }
     const { card, project } = foundTarget;
     if (card.rev !== meta.rev) return;
-    if (decision === 'approve' && card.risk === 'high' && !allowHighRisk) return;
+    if (decision === 'approve' && card.risk === 'high' && strict) return;
     await api('views.update', {
       view_id: payload.view.id,
       view: modalFor(card, project, { ...view(), decision, meta }),
@@ -466,10 +469,11 @@ export function createSlack({
       const meta = JSON.parse(payload.view.private_metadata);
       const { card, found } = target(meta.card);
       current(card, meta.rev, meta.response);
+      if (!slackApprovable(card)) fail('slack.webOnlyContent', {}, 403);
       const values = payload.view?.state?.values ?? {};
       const decision = values.decision?.decision?.selected_option?.value;
       if (!['approve', 'reject', 'other'].includes(decision)) fail('slack.pickDecision');
-      const actor = await authorize(payload, found, decision === 'approve' && card.risk === 'high');
+      const actor = await authorize(payload, found, card.risk === 'high');
       // 承認の入力欄が出る前に送ると、見せていない値で承認してしまう。入力欄のない rank は、本文に出した順を使う
       if (decision === 'approve' && !values.selected && card.kind !== 'rank' && card.verdict?.approved
         && card.verdict.selected?.length) fail('notice.choose');

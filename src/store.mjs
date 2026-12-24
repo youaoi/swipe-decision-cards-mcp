@@ -1164,9 +1164,9 @@ export function createStore({
       if (!data.multi && selected.length > 1) fail('error.chooseOne');
     }
     if (data.risk === 'high' && decision === 'approve') {
-      // Slack にはパスキーの確認がないので、起動オプションがなければ（strict では常に）承認できない
+      // Slack にはパスキーの確認がないので、strict では承認できない。直接のボタンでの承認は起動オプションが必要
       if (via === 'slack') {
-        if (!allowHighRiskSlack || strict) fail('error.highRiskSlack', {}, 403);
+        if (strict || (!allowHighRiskSlack && method !== 'sheet')) fail('error.highRiskSlack', {}, 403);
       } else if (method !== 'sheet' && !project.allow_swipe_high_risk) {
         fail('error.highRisk', {}, 403);
       }
