@@ -1,0 +1,184 @@
+// 画像の拡大と移動。表示の状態（倍率と位置）は1つで、渡された複数の画像に同じ変形をかける。
+// 位置は、枠の中心を原点にした画面のピクセル
+
+const MIN = 1;
+const MIN_MAX = 8; // 小さい画像でも、ここまでは拡大できる
+const PIXEL = 4; // 画像の1画素が、この大きさになるまで拡大できる
+const LIMIT = 64;
+const DOUBLE_TAP = 2.5;
+
+// 枠に全体を収めたときの、画像の1画素の大きさ
+export const fitRatio = (pane, natural) => (natural.w && natural.h ? Math.min(pane.w / natural.w, pane.h / natural.h) : 1);
+
+export const maxScale = (ratio) => Math.min(LIMIT, Math.max(MIN_MAX, PIXEL / (ratio || 1)));
+
+// 画像が枠より大きい分だけ動かせる
+export function clampView(view, pane, content, max) {
+  const scale = Math.min(max, Math.max(MIN, view.scale));
+  const limit = (side) => Math.max(0, (content[side] * scale - pane[side]) / 2);
+  const clamp = (value, edge) => Math.min(edge, Math.max(-edge, value)) || 0;
+  return { scale, x: clamp(view.x, limit('w')), y: clamp(view.y, limit('h')) };
+}
+
+// anchor の下にある点を動かさずに、倍率を変える
+export function zoomAt(view, scale, anchor) {
+  const k = scale / view.scale;
+  return { scale, x: anchor.x - (anchor.x - view.x) * k, y: anchor.y - (anchor.y - view.y) * k };
+}
+
+export function createZoom({ onChange } = {}) {
+  let view = { scale: MIN, x: 0, y: 0 };
+  let panes = []; // { el, img }
+
+  const measure = () => {
+    const pane = { w: 0, h: 0 };
+    const content = { w: 0, h: 0 };
+    let ratio = Infinity;
+    for (const { el, img } of panes) {
+      const size = { w: el.clientWidth, h: el.clientHeight };
+      const natural = { w: img.naturalWidth, h: img.naturalHeight };
+      const fit = fitRatio(size, natural);
+      pane.w = size.w;
+      pane.h = size.h;
+      content.w = Math.max(content.w, natural.w ? natural.w * fit : size.w);
+      content.h = Math.max(content.h, natural.h ? natural.h * fit : size.h);
+      if (natural.w) ratio = Math.min(ratio, fit);
+    }
+    return { pane, content, ratio: Number.isFinite(ratio) ? ratio : 1 };
+  };
+
+  const apply = (next) => {
+    const { pane, content, ratio } = measure();
+    view = clampView(next, pane, content, maxScale(ratio));
+    for (const { el, img } of panes) {
+      img.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.scale})`;
+      const fit = fitRatio({ w: el.clientWidth, h: el.clientHeight }, { w: img.naturalWidth, h: img.naturalHeight });
+      // 画素を確かめる倍率では、ぼかさずに見せる
+      img.classList.toggle('pixelated', fit * view.scale >= PIXEL);
+    }
+    onChange?.(view);
+  };
+
+  // 画面の座標を、枠の中心を原点にした座標にする
+  const local = (el, x, y) => {
+    const rect = el.getBoundingClientRect();
+    return { x: x - rect.left - rect.width / 2, y: y - rect.top - rect.height / 2 };
+  };
+  const busy = (on) => { for (const { img } of panes) img.style.willChange = on ? 'transform' : ''; };
+
+  const pointers = new Map();
+  let moved = 0;
+  let downAt = 0;
+  let lastTap = null;
+
+  const toggle = (anchor) => apply(view.scale > MIN + 0.01 ? { scale: MIN, x: 0, y: 0 } : zoomAt(view, DOUBLE_TAP, anchor));
+
+  function attach(el, img) {
+    panes.push({ el, img });
+    img.addEventListener('load', () => apply(view));
+    el.addEventListener('pointerdown', (event) => {
+      if (event.button !== 0 || event.target.closest('select, button, [role="slider"]')) return;
+      el.setPointerCapture(event.pointerId);
+      if (!pointers.size) {
+        moved = 0;
+        downAt = event.timeStamp;
+      }
+      pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      busy(true);
+    });
+    el.addEventListener('pointermove', (event) => {
+      const last = pointers.get(event.pointerId);
+      if (!last) return;
+      const point = { x: event.clientX, y: event.clientY };
+      const other = [...pointers].find(([id]) => id !== event.pointerId)?.[1];
+      pointers.set(event.pointerId, point);
+      moved += Math.hypot(point.x - last.x, point.y - last.y);
+      if (!other) {
+        apply({ scale: view.scale, x: view.x + point.x - last.x, y: view.y + point.y - last.y });
+        return;
+      }
+      // 2本指：指の間隔で拡大し、指の中点の移動で動かす
+      const span = (a) => Math.hypot(a.x - other.x, a.y - other.y) || 1;
+      const mid = (a) => local(el, (a.x + other.x) / 2, (a.y + other.y) / 2);
+      const next = zoomAt(view, Math.max(MIN, view.scale * (span(point) / span(last))), mid(last));
+      const from = mid(last);
+      const to = mid(point);
+      apply({ scale: next.scale, x: next.x + to.x - from.x, y: next.y + to.y - from.y });
+      moved += 100; // 2本指の操作はタップにしない
+    });
+    const end = (event) => {
+      if (!pointers.delete(event.pointerId) || pointers.size) return;
+      busy(false);
+      if (event.type !== 'pointerup' || moved > 8 || event.timeStamp - downAt > 300) {
+        lastTap = null;
+        return;
+      }
+      const tap = { t: event.timeStamp, x: event.clientX, y: event.clientY };
+      if (lastTap && tap.t - lastTap.t < 320 && Math.hypot(tap.x - lastTap.x, tap.y - lastTap.y) < 30) {
+        lastTap = null;
+        toggle(local(el, tap.x, tap.y));
+      } else lastTap = tap;
+    };
+    el.addEventListener('pointerup', end);
+    el.addEventListener('pointercancel', end);
+    // マウスのホイールと、トラックパッドのピンチ（ctrlKey つきの wheel）
+    el.addEventListener('wheel', (event) => {
+      event.preventDefault();
+      const speed = event.ctrlKey ? 0.012 : 0.0025;
+      const delta = event.deltaMode === 1 ? event.deltaY * 16 : event.deltaY;
+      const scale = Math.max(MIN, view.scale * Math.exp(-delta * speed));
+      apply(zoomAt(view, scale, local(el, event.clientX, event.clientY)));
+    }, { passive: false });
+    // Mac の Safari は、トラックパッドのピンチを gesture イベントで送る（指で触れているときは、上の処理が受ける）
+    let gesture = 1;
+    el.addEventListener('gesturestart', (event) => { event.preventDefault(); gesture = 1; });
+    el.addEventListener('gesturechange', (event) => {
+      event.preventDefault();
+      if (pointers.size) return;
+      const scale = Math.max(MIN, view.scale * (event.scale / gesture));
+      gesture = event.scale;
+      apply(zoomAt(view, scale, local(el, event.clientX, event.clientY)));
+    });
+    apply(view);
+  }
+
+  return {
+    attach,
+    // 同じ枠に重ねた画像。変形だけを合わせる
+    follow: (el, img) => {
+      panes.push({ el, img });
+      img.addEventListener('load', () => apply(view));
+      apply(view);
+    },
+    // 画像を入れ替えるときは、枠を登録し直す（倍率と位置は残る）
+    clear: () => { panes = []; pointers.clear(); },
+    refresh: () => apply(view),
+    reset: () => apply({ scale: MIN, x: 0, y: 0 }),
+    zoomBy: (factor) => apply(zoomAt(view, Math.max(MIN, view.scale * factor), { x: 0, y: 0 })),
+    panBy: (x, y) => apply({ scale: view.scale, x: view.x + x, y: view.y + y }),
+  };
+}
+
+// 画面全体はピンチで拡大させない。拡大できる画像（data-zoom）の上でのピンチアウトは、拡大画面を開く
+export function guardPageZoom(doc) {
+  let pinch = null;
+  const span = (touches) => Math.hypot(touches[0].clientX - touches[1].clientX, touches[0].clientY - touches[1].clientY);
+  doc.addEventListener('touchstart', (event) => {
+    if (event.touches.length !== 2) return;
+    const target = event.target.closest?.('[data-zoom]');
+    pinch = target ? { target, start: span(event.touches) } : null;
+  }, { passive: true });
+  doc.addEventListener('touchmove', (event) => {
+    if (event.touches.length < 2) return;
+    event.preventDefault();
+    if (pinch && span(event.touches) > pinch.start * 1.2) {
+      const { target } = pinch;
+      pinch = null;
+      target.openZoom?.();
+    }
+  }, { passive: false });
+  for (const type of ['gesturestart', 'gesturechange']) {
+    doc.addEventListener(type, (event) => event.preventDefault(), { passive: false });
+  }
+  doc.addEventListener('wheel', (event) => { if (event.ctrlKey) event.preventDefault(); }, { passive: false });
+}

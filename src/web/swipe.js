@@ -71,10 +71,12 @@ export function attachSwipe(card, { stamps, onSwipe, onTap, onDragChange }) {
   };
 
   card.addEventListener('pointerdown', (event) => {
+    // 2本目の指（ピンチ）が触れたら、スワイプもタップもやめる
+    if (!event.isPrimary && start) reset();
     if (!event.isPrimary || event.button !== 0) return;
     if (event.target.closest('button, a, video')) return;
     if (event.clientX < EDGE || event.clientX > window.innerWidth - EDGE) return;
-    start = { x: event.clientX, y: event.clientY, moved: false, samples: [] };
+    start = { x: event.clientX, y: event.clientY, target: event.target, moved: false, samples: [] };
     card.setPointerCapture(event.pointerId);
   });
 
@@ -105,9 +107,10 @@ export function attachSwipe(card, { stamps, onSwipe, onTap, onDragChange }) {
     const { dx, dy, up, limitX, limitY } = measure(event);
     if (!start.moved) {
       const rect = card.getBoundingClientRect();
-      const side = event.clientX - rect.left > rect.width / 2 ? 'right' : 'left';
+      const at = (event.clientX - rect.left) / rect.width;
+      const { target } = start;
       reset();
-      onTap(side);
+      onTap(at > 0.5 ? 'right' : 'left', target, at);
       return;
     }
     const first = start.samples[0];

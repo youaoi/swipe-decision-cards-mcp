@@ -2,6 +2,8 @@
 import { LANGUAGES, matchLanguage, translator } from '/i18n.js';
 import { actionChallenge, createPasskey, getPasskey, supported } from '/passkey.js';
 import { attachSwipe, playSwipe, settle } from '/swipe.js';
+import { openViewer } from '/viewer.js';
+import { guardPageZoom } from '/zoom.js';
 import { detectDanger, markParts, visible } from '/danger.js';
 import { fileStates, parseDiff } from '/diff.js';
 import {
@@ -70,6 +72,8 @@ const state = {
 const TOKEN = 'cards.session';
 const THEME = 'cards.theme';
 const THEMES = ['auto', 'light', 'dark'];
+const TEXT_SIZE = 'cards.textSize';
+const TEXT_SIZES = ['normal', 'large', 'xlarge'];
 const strict = () => state.server.auth === 'strict';
 
 const darkMedia = matchMedia('(prefers-color-scheme: dark)');
@@ -119,6 +123,27 @@ function setTheme(mode) {
   syncAppearanceUi();
 }
 applyTheme();
+
+const loadTextSize = () => {
+  try {
+    const saved = localStorage.getItem(TEXT_SIZE);
+    return TEXT_SIZES.includes(saved) ? saved : 'normal';
+  } catch {
+    return 'normal';
+  }
+};
+function setTextSize(size) {
+  state.textSize = size;
+  try {
+    localStorage.setItem(TEXT_SIZE, size);
+  } catch {
+    // 保存できなくても、この画面では切り替える
+  }
+  document.documentElement.dataset.textSize = size;
+  for (const el of document.querySelectorAll('[data-size]')) el.setAttribute('aria-checked', String(el.dataset.size === size));
+}
+state.textSize = loadTextSize();
+document.documentElement.dataset.textSize = state.textSize;
 
 const DECISIONS = ['approve', 'reject', 'other'];
 const RANK = { urgent: 0, normal: 1, low: 2 };
@@ -1065,8 +1090,10 @@ async function uploadImage(cardId, file) {
 
 const sentImages = (card, list) => list?.length > 0 && h('div', { class: 'thumbs' }, list.map((image, i) => {
   const url = fileUrl(card, image);
-  return h('a', { class: 'thumb', href: url, target: '_blank', rel: 'noopener' },
-    h('img', { src: url, alt: t('sheet.imageAlt', { n: i + 1 }) }));
+  const items = list.map((sent, n) => ({ label: t('sheet.imageAlt', { n: n + 1 }), url: fileUrl(card, sent) }));
+  const open = () => openImages(items, url);
+  return zoomable(h('button', { class: 'thumb', type: 'button', onclick: open },
+    h('img', { src: url, alt: t('sheet.imageAlt', { n: i + 1 }) })), open);
 }));
 
 const draftComments = (card) => [...(state.comments.get(commentKey(card))?.values() ?? [])].filter((c) => c.text.trim());
@@ -1367,7 +1394,10 @@ function kindSheet(card, sheet, redraw) {
 
 function media(card, attachment) {
   const url = fileUrl(card, attachment);
-  if (attachment.kind === 'image') return h('img', { src: url, alt: attachment.caption || attachment.name, draggable: 'false' });
+  if (attachment.kind === 'image') {
+    return zoomable(h('img', { src: url, alt: attachment.caption || attachment.name, draggable: 'false' }),
+      () => openImages(imageItems(card), url));
+  }
   if (attachment.kind === 'video') return h('video', { src: url, controls: true, playsinline: true, preload: 'metadata' });
   return h('a', { class: 'file', href: url, download: attachment.name }, icon('file', 'inline'), attachment.name);
 }
@@ -1393,11 +1423,13 @@ function compareMiniPreview(card) {
     return [
       h('div', { class: `compare-mini-grid ${cols}` }, card.options.map((o) => {
         const url = attachmentUrl(card, o.attachment_id);
+        const thumb = h('div', { class: 'compare-mini-thumb' },
+          url ? h('img', { src: url, alt: o.label, draggable: 'false' }) : h('span', { class: 'compare-mini-empty' }, o.badge || '?'),
+          h('span', { class: 'compare-badge' }, o.badge || ''),
+          !blind && card.predicted.includes(o.value) && h('span', { class: 'compare-pred' }, t('compare.recommended')));
+        if (url) zoomable(thumb, () => openZoomModal(card, o, null));
         return h('div', { class: 'compare-mini-item' },
-          h('div', { class: 'compare-mini-thumb' },
-            url ? h('img', { src: url, alt: o.label, draggable: 'false' }) : h('span', { class: 'compare-mini-empty' }, o.badge || '?'),
-            h('span', { class: 'compare-badge' }, o.badge || ''),
-            !blind && card.predicted.includes(o.value) && h('span', { class: 'compare-pred' }, t('compare.recommended'))),
+          thumb,
           h('span', { class: 'compare-mini-label' }, o.label));
       })),
       h('button', { class: 'button primary wide compare-open-btn', onclick: openCompare }, icon('zoom', 'inline'), t('compare.open')),
@@ -1459,7 +1491,13 @@ function cardFace(card, page) {
   attachSwipe(el, {
     stamps,
     onDragChange: (dragging) => { state.dragging = dragging; },
-    onTap: (side) => {
+    onTap: (side, target, at) => {
+      // 添付画像は、中央のタップで拡大。左右の端は、これまでどおりページ送り
+      const image = target.closest('.media [data-zoom]');
+      if (image && at > 0.25 && at < 0.75) {
+        image.openZoom();
+        return;
+      }
       const next = Math.max(0, Math.min(pages - 1, page + (side === 'right' ? 1 : -1)));
       if (next !== page) {
         state.page = { id: card.id, rev: card.rev, n: next };
@@ -1989,7 +2027,17 @@ function appearanceSettings() {
         option('light'),
         option('dark')),
       h('div', { class: 'theme-auto' },
-        toggle('theme-auto', t('theme.auto'), state.theme === 'auto', () => setTheme(state.theme === 'auto' ? effectiveTheme() : 'auto')))));
+        toggle('theme-auto', t('theme.auto'), state.theme === 'auto', () => setTheme(state.theme === 'auto' ? effectiveTheme() : 'auto')))),
+    group(t('settings.textSize'),
+      h('div', { class: 'compare-tabs text-sizes', role: 'radiogroup', 'aria-label': t('settings.textSize') },
+        TEXT_SIZES.map((size) => h('button', {
+          role: 'radio',
+          type: 'button',
+          'data-key': `text-${size}`,
+          'data-size': size,
+          'aria-checked': String(state.textSize === size),
+          onclick: () => setTextSize(size),
+        }, t(`textSize.${size}`))))));
 }
 
 // Slack ログインの自分の欄
@@ -2205,213 +2253,43 @@ function focusCrop(url, box, label, badgeText, onclick) {
     h('span', { class: 'focus-crop-label' }, badgeText ? `${badgeText} ` : '', label));
 }
 
-function openZoomModal(card, opt, sheet, onSelect) {
+function showViewer(options) {
   closeZoomModal();
+  state.zoomClose = openViewer({ h, icon, t, ...options, onClose: () => { state.zoomClose = null; } });
+}
+
+function openZoomModal(card, opt, sheet, onSelect) {
   const isImage = (id) => attachmentOf(card, id)?.kind === 'image';
-  // 左右に出せる画像：画像のある候補と、画像の参照（基準）。左右とも、ラベルのドロップダウンで切り替える
-  const sources = [
+  // 左右に出せる画像：画像のある候補と、画像の参照（基準）。左右とも、ドロップダウンで切り替える
+  const items = [
     ...card.options.filter((o) => isImage(o.attachment_id))
       .map((o) => ({ label: `${o.badge} ${o.label}`.trim(), url: attachmentUrl(card, o.attachment_id), value: o.value, badge: o.badge })),
     ...(card.references ?? []).filter((r) => isImage(r.attachment_id))
       .map((r) => ({ label: r.label, url: attachmentUrl(card, r.attachment_id) })),
   ];
-  let leftIdx = sources.findIndex((src) => src.value === opt.value);
-  if (leftIdx < 0 || !sources[leftIdx].url) return;
+  const left = items.findIndex((item) => item.value === opt.value);
+  if (left < 0) return;
   // 右の初期値は、基準の参照があればその先頭、なければ別の候補
-  let rightIdx = sources.findIndex((src) => src.value === undefined);
-  if (rightIdx < 0) rightIdx = sources.findIndex((src, i) => i !== leftIdx);
-  const paired = rightIdx >= 0;
-  let mode = 'sync';
-  let zoom = 1.6;
-  let panX = 0;
-  let panY = 0;
-  let wipePos = 50;
-
-  const backdrop = h('div', { class: 'zoom-backdrop' });
-  const stage = h('div', { class: 'zoom-stage' });
-  const controls = h('div', { class: 'zoom-controls' });
-
-  const close = () => {
-    state.zoomClose = null;
-    backdrop.remove();
-    modal.remove();
-  };
-  state.zoomClose = close;
-  backdrop.addEventListener('click', close);
-
-  const syncTransforms = () => {
-    stage.querySelectorAll('.zoom-pane img').forEach((img) => {
-      img.style.transform = `translate(${panX}px, ${panY}px) scale(${zoom})`;
-    });
-    const label = controls.querySelector('.zoom-value');
-    if (label) label.textContent = `${zoom.toFixed(1)}×`;
-  };
-
-  const renderStage = () => {
-    const left = sources[leftIdx];
-    const right = paired ? sources[rightIdx] : null;
-    const items = [];
-    if (mode === 'wipe' && right) {
-      const wipeStage = h('div', { class: 'wipe-stage' });
-      wipeStage.style.setProperty('--pos', `${wipePos}%`);
-      const baseImg = h('img', { class: 'wipe-img base', src: right.url, alt: right.label, draggable: 'false' });
-      const targetImg = h('img', { class: 'wipe-img target', src: left.url, alt: left.label, draggable: 'false' });
-      const handle = h('div', { class: 'wipe-handle', 'aria-hidden': 'true' }, h('span', {}, '⇄'));
-      const range = h('input', {
-        type: 'range', class: 'wipe-range', min: '0', max: '100', value: String(wipePos),
-        'aria-label': t('compare.modeWipe'),
-        oninput: (e) => {
-          wipePos = Number(e.target.value);
-          wipeStage.style.setProperty('--pos', `${wipePos}%`);
-        },
-      });
-      const updateFromPointer = (clientX) => {
-        const rect = wipeStage.getBoundingClientRect();
-        if (!rect.width) return;
-        wipePos = Math.max(0, Math.min(100, ((clientX - rect.left) / rect.width) * 100));
-        wipeStage.style.setProperty('--pos', `${wipePos}%`);
-        range.value = String(Math.round(wipePos));
-      };
-      let dragging = false;
-      wipeStage.addEventListener('pointerdown', (e) => {
-        dragging = true;
-        wipeStage.setPointerCapture(e.pointerId);
-        updateFromPointer(e.clientX);
-      });
-      wipeStage.addEventListener('pointermove', (e) => { if (dragging) updateFromPointer(e.clientX); });
-      wipeStage.addEventListener('pointerup', () => { dragging = false; });
-      wipeStage.addEventListener('pointercancel', () => { dragging = false; });
-      wipeStage.append(
-        baseImg,
-        h('div', { class: 'wipe-overlay' }, targetImg),
-        handle,
-      );
-      stage.replaceChildren(wipeStage);
-      controls.replaceChildren(range);
-      return;
-    }
-
-    const makePane = (url, caption) => {
-      const pane = h('div', { class: 'zoom-pane' });
-      const img = h('img', { src: url, alt: caption, draggable: 'false' });
-      let dragging = false;
-      let startX = 0;
-      let startY = 0;
-      let originX = 0;
-      let originY = 0;
-      pane.addEventListener('pointerdown', (e) => {
-        dragging = true;
-        startX = e.clientX;
-        startY = e.clientY;
-        originX = panX;
-        originY = panY;
-        pane.setPointerCapture(e.pointerId);
-      });
-      pane.addEventListener('pointermove', (e) => {
-        if (!dragging) return;
-        const limitX = Math.max(40, pane.clientWidth * (zoom - 1) * 0.6);
-        const limitY = Math.max(40, pane.clientHeight * (zoom - 1) * 0.6);
-        panX = Math.max(-limitX, Math.min(limitX, originX + (e.clientX - startX)));
-        panY = Math.max(-limitY, Math.min(limitY, originY + (e.clientY - startY)));
-        syncTransforms();
-      });
-      pane.addEventListener('pointerup', () => { dragging = false; });
-      pane.addEventListener('pointercancel', () => { dragging = false; });
-      pane.append(img);
-      return pane;
-    };
-    items.push(makePane(left.url, left.label));
-    if (right) items.push(makePane(right.url, right.label));
-    stage.replaceChildren(h('div', { class: `zoom-grid${right ? '' : ' single'}` }, items));
-    const zoomInput = h('input', {
-      type: 'range', class: 'zoom-slider', min: '1', max: '3', step: '0.1', value: String(zoom),
-      'aria-label': t('compare.zoomLevel'),
-      oninput: (e) => {
-        zoom = Number(e.target.value);
-        if (zoom === 1) { panX = 0; panY = 0; }
-        syncTransforms();
-      },
-    });
-    controls.replaceChildren(
-      h('div', { class: 'zoom-slider-row' },
-        h('span', {}, t('compare.zoomLevel')),
-        zoomInput,
-        h('strong', { class: 'zoom-value' }, `${zoom.toFixed(1)}×`)),
-      h('small', { class: 'zoom-hint' }, t('compare.panHint')),
-    );
-    syncTransforms();
-  };
-
-  const modeTabs = paired && h('div', { class: 'compare-tabs zoom-mode-tabs', role: 'tablist' },
-    [['sync', t('compare.modeSync')], ['wipe', t('compare.modeWipe')]].map(([key, label]) => {
-      const btn = h('button', {
-        role: 'tab',
-        'aria-selected': String(mode === key),
-        onclick: () => {
-          mode = key;
-          for (const el of modeTabs.children) el.setAttribute('aria-selected', String(el === btn));
-          renderStage();
-        },
-      }, label);
-      return btn;
-    }));
-
-  // 左右のラベル。どちらのモードでも同じ位置に置き、ドロップダウンで画像を切り替える
-  const slot = (side) => {
-    const el = h('select', {
-      class: `zoom-select ${side}`, 'data-key': `zoom-${side}`, 'aria-label': t(`compare.${side}`),
-      onchange: (e) => {
-        if (side === 'left') leftIdx = Number(e.target.value);
-        else rightIdx = Number(e.target.value);
-        renderStage();
-        updatePick();
-      },
-    }, sources.map((src, i) => h('option', { value: String(i) }, src.label)));
-    el.value = String(side === 'left' ? leftIdx : rightIdx);
-    return el;
-  };
-  const slots = paired && h('div', { class: 'zoom-slots' }, slot('left'), slot('right'));
-
-  // 選ぶボタンは、左右それぞれの画像の側に置く。参照（基準）は選べない
-  const canPick = card.status !== 'closed' && sheet.editing;
-  const pickButton = (side) => h('button', {
-    class: `button primary pick ${side}`, 'data-key': `pick-${side}`,
-    onclick: () => {
-      const src = sources[side === 'left' ? leftIdx : rightIdx];
-      if (src?.value === undefined) return;
-      onSelect(src.value);
-      close();
-    },
-  });
-  const pickLeft = canPick && pickButton('left');
-  const pickRight = canPick && paired && pickButton('right');
-  function updatePick() {
-    for (const [btn, idx] of [[pickLeft, leftIdx], [pickRight, rightIdx]]) {
-      if (!btn) continue;
-      const src = sources[idx];
-      btn.hidden = src?.value === undefined;
-      btn.textContent = t('compare.pickOption', { label: src?.badge || src?.label || '' });
-    }
-  }
-
-  const modal = h('div', { class: 'zoom-modal', role: 'dialog', 'aria-modal': 'true', tabindex: '-1', 'aria-label': t('compare.zoom') },
-    h('div', { class: 'zoom-head' },
-      h('strong', {}, t('compare.zoom')),
-      h('button', { class: 'close', 'aria-label': t('close'), onclick: close }, icon('cross'))),
-    modeTabs,
-    slots,
-    stage,
-    controls,
-    h('div', { class: 'zoom-foot' },
-      h('div', { class: 'zoom-foot-side left' }, pickLeft),
-      h('button', { class: 'button', onclick: close }, t('close')),
-      h('div', { class: 'zoom-foot-side right' }, pickRight)));
-
-  renderStage();
-  updatePick();
-  $('sheet').append(backdrop, modal);
-  modal.focus();
+  let right = items.findIndex((item) => item.value === undefined);
+  if (right < 0) right = items.findIndex((item, i) => i !== left);
+  const canPick = card.status !== 'closed' && sheet?.editing;
+  showViewer({ items, left, right, onPick: canPick ? onSelect : undefined });
 }
+
+// 添付や送った画像の拡大。同じカードの画像どうしは、ドロップダウンで切り替える
+function openImages(items, url) {
+  showViewer({ items, left: Math.max(0, items.findIndex((item) => item.url === url)) });
+}
+
+// タップやピンチアウトで拡大できるようにする
+function zoomable(el, open) {
+  el.dataset.zoom = '';
+  el.openZoom = open;
+  return el;
+}
+
+const imageItems = (card) => card.attachments.filter((a) => a.kind === 'image')
+  .map((a) => ({ label: a.caption || a.name, url: fileUrl(card, a) }));
 
 function compareView(card, sheet, onChange) {
   const blind = isBlindHidden(card);
@@ -2473,7 +2351,7 @@ function compareView(card, sheet, onChange) {
               onclick: () => toggleValue(o.value),
             },
             h('div', { class: 'compare-thumb' },
-              url ? h('img', { src: url, alt: o.label, draggable: 'false' }) : h('span', { class: 'compare-mini-empty' }, o.badge || '?'),
+              url ? zoomable(h('img', { src: url, alt: o.label, draggable: 'false' }), () => openZoomModal(card, o, sheet, pickValue)) : h('span', { class: 'compare-mini-empty' }, o.badge || '?'),
               h('span', { class: 'compare-badge' }, o.badge || ''),
               !blind && card.predicted.includes(o.value) && h('span', { class: 'compare-pred' }, t('compare.recommended'))),
             h('strong', { class: 'compare-opt-label' }, o.label),
@@ -2642,7 +2520,7 @@ function answerPanel(card, sheet) {
       image.thumb?.setAttribute('aria-label', t('sheet.imageAlt', { n: i + 1 }));
     });
     thumbs.replaceChildren(...list.map((image, i) => h('div', { class: 'thumb' },
-      image.thumb ?? h('img', { src: image.url, alt: t('sheet.imageAlt', { n: i + 1 }) }),
+      image.thumb ?? zoomable(h('img', { src: image.url, alt: t('sheet.imageAlt', { n: i + 1 }) }), () => openImages([{ label: t('sheet.imageAlt', { n: i + 1 }), url: image.url }], image.url)),
       h('button', {
         class: 'remove',
         type: 'button',
@@ -2931,7 +2809,7 @@ function openSheet(cardId, decision, draft = '', forceEdit = false) {
     card.supplement && h('p', { class: 'supplement' }, card.supplement),
     extraAttachments.length > 0 && h('div', { class: 'grid' }, extraAttachments.map((a) => h('figure', { class: a.kind },
       a.kind === 'image'
-        ? h('a', { href: fileUrl(card, a), target: '_blank', rel: 'noopener' }, media(card, a))
+        ? h('button', { class: 'media-zoom', type: 'button', onclick: () => openImages(imageItems(card), fileUrl(card, a)) }, media(card, a))
         : media(card, a),
       h('figcaption', {}, a.caption || a.name)))),
     card.kind !== 'compare' && h('p', { class: 'reason' }, `${t('yesArrow', { label: card.yes_label })} ／ ${t('yesReason', { reason: card.yes_reason })}`),
@@ -2983,7 +2861,7 @@ window.addEventListener('hashchange', async () => {
 });
 
 document.addEventListener('keydown', (event) => {
-  if (event.key === 'Escape' && state.zoomClose) return closeZoomModal();
+  if (state.zoomClose) return event.key === 'Escape' ? closeZoomModal() : undefined;
   if (event.key === 'Escape' && state.sheet) return closeSheet();
   if (state.login || state.sheet || state.view !== 'deck' || event.repeat) return undefined;
   if ((event.metaKey || event.ctrlKey) && event.key === 'z') {
@@ -3028,7 +2906,7 @@ if ('serviceWorker' in navigator) {
     return [...drafts.values()].some((d) => d.text.trim()
       && !sent.some((s) => s.file === d.file && s.line === d.line && s.side === d.side && s.text === d.text));
   });
-  const busy = () => state.sheet || state.dragging || state.pressing || state.login
+  const busy = () => state.zoomClose || state.sheet || state.dragging || state.pressing || state.login
     || state.drafts.size || state.uploading.size || unsentComments() || [...state.images.values()].some((draft) => draft.list.some((i) => !i.sent)) || state.undo.length || codeActive() || editing();
   const applyUpdate = () => {
     if (updated && !busy()) location.reload();
@@ -3059,6 +2937,7 @@ if ('serviceWorker' in navigator) {
   });
   navigator.serviceWorker.register('/sw.js').then(syncPushState).catch(() => {});
 }
+guardPageZoom(document);
 takeLinkedCode();
 render();
 void exchangeTicket().then(refresh);

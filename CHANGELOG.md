@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Images open in a new full-screen viewer: pinch, double-tap, mouse wheel and drag to zoom and move, far beyond the old 3x (at least 8x, more for large images). The Before-After slider can be zoomed too.
+- Attached images and sent images open in the viewer when tapped; pinching out on any image opens it. On a card, the left and right edges of an attached image still change the page.
+- **Changed:** pinching no longer zooms the page itself. A new **Text size** setting (standard, large, larger; saved per device) enlarges the text instead.
+
 ## 0.15.1
 
 - With `--auth slack`, only those who can answer a card can upload an image to it. Before, a normal approver could upload one to a high-risk card (it could not be attached to an answer).
