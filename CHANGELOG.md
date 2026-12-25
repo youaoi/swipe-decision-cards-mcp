@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.16.0
 
 - New start-up option `--allow-embeds` (`CARDS_ALLOW_EMBEDS=1`, off by default): cards can show Figma and Canva designs, as `embeds` or as `embed_url` of compare options and references. `canva.link` short links are accepted as Open in app links only. Nothing is loaded until the user taps Show. Only then does the web screen frame figma.com and canva.com.
 - Compare cards can hold audio (wav, mp3, m4a, ogg): listen on a waveform screen, switch candidates without losing the position, loop a section, with loudness matched by default (a card can turn it off with `match_loudness: false`), and pick from there. Audio attachments of other cards get a player. Audio used to be a download link.
