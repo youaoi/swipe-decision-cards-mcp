@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Fixed: on iOS, double-tapping or tapping repeatedly (for example on the notify button right after sending) no longer zooms the whole page. If the page does get zoomed, pinching or double-tapping brings it back.
+
 ## 0.17.0
 
 - Read receipts: an answer is unread until an agent gets it with `get_card`, and a changed answer is unread again. The web screen shows it, `list_cards` marks unread cards and takes `unread: true`, and answers given before this version are not counted as unread.

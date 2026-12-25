@@ -175,8 +175,12 @@ export function createZoom({ onChange } = {}) {
 }
 
 // 画面全体はピンチで拡大させない。拡大できる画像（data-zoom）の上でのピンチアウトは、拡大画面を開く
+// 画面全体が拡大されてしまったときは、指で戻せるように止めるのをやめる
 export function guardPageZoom(doc) {
   let pinch = null;
+  const viewport = doc.defaultView?.visualViewport;
+  const zoomed = () => (viewport?.scale ?? 1) > 1.01;
+  viewport?.addEventListener('resize', () => doc.documentElement.classList.toggle('page-zoomed', zoomed()));
   const span = (touches) => Math.hypot(touches[0].clientX - touches[1].clientX, touches[0].clientY - touches[1].clientY);
   doc.addEventListener('touchstart', (event) => {
     if (event.touches.length !== 2) { pinch = null; return; }
@@ -184,7 +188,7 @@ export function guardPageZoom(doc) {
     pinch = target ? { target, start: span(event.touches) } : null;
   }, { passive: true });
   doc.addEventListener('touchmove', (event) => {
-    if (event.touches.length < 2) return;
+    if (event.touches.length < 2 || zoomed()) return;
     event.preventDefault();
     if (pinch && span(event.touches) > pinch.start * 1.2) {
       const { target } = pinch;
@@ -196,7 +200,31 @@ export function guardPageZoom(doc) {
     doc.addEventListener(type, (event) => { if (event.touches.length < 2) pinch = null; }, { passive: true });
   }
   for (const type of ['gesturestart', 'gesturechange']) {
-    doc.addEventListener(type, (event) => event.preventDefault(), { passive: false });
+    doc.addEventListener(type, (event) => { if (!zoomed()) event.preventDefault(); }, { passive: false });
   }
   doc.addEventListener('wheel', (event) => { if (event.ctrlKey) event.preventDefault(); }, { passive: false });
+  guardDoubleTap(doc, zoomed);
+}
+
+// iOS は touch-action を指定していても、ダブルタップで画面を拡大することがある。
+// 短い間隔の 2 回目のタップは既定の動作を止め、止めると消える click は代わりに起こす
+function guardDoubleTap(doc, zoomed) {
+  let start = null;
+  let last = -Infinity;
+  doc.addEventListener('touchstart', (event) => {
+    start = event.touches.length === 1 ? { x: event.touches[0].clientX, y: event.touches[0].clientY } : null;
+  }, { passive: true });
+  doc.addEventListener('touchend', (event) => {
+    const end = event.changedTouches?.[0];
+    const tap = start && end && !event.touches.length && Math.hypot(end.clientX - start.x, end.clientY - start.y) < 10;
+    start = null;
+    if (!tap) { last = -Infinity; return; }
+    const quick = event.timeStamp - last < 500;
+    last = event.timeStamp;
+    if (!quick || zoomed() || !event.cancelable) return;
+    // 入力欄はキーボードや選択の操作があるので、そのままにする
+    if (event.target.closest?.('input, textarea, select')) return;
+    event.preventDefault();
+    (event.target.closest?.('button, a, label, summary') ?? event.target).click?.();
+  }, { passive: false });
 }
