@@ -18,21 +18,23 @@ const TEXT = {
   en: {
     stuck: ['Is your AI stuck', 'waiting for you?'],
     waiting: 'Waiting for your answer…',
-    notify: 'Out and about? You get a ping.',
+    notify: ['Async communication', 'for you and your AI,', 'done right.'],
+    app: 'Decision Cards',
     now: 'now',
-    scenes: [['Swipe to decide', 'Right to approve. Left to reject.'], ['Compare videos', 'Move the divider. Pick one.'], ['Compare sounds', 'Switch without losing your place.']],
-    resume: 'And the agent keeps going.',
+    scenes: [[['Quick questions?', 'Flick them away.'], 'Right to approve. Left to reject.'], [['Compare images', 'and videos, too'], 'Move the divider. Pick one.'], [['Sound effects', 'and music, too'], 'Switch without losing your place.']],
+    resume: ['While questions wait,', 'your AI keeps building.'],
     log: ['✓ approved  Offline maps switch', '✓ selected  B · Light rings', '✓ selected  B · Soft chord', '▶ building…'],
     end: "Don't stop the AI.",
     sub: 'Decide in spare moments.',
   },
   ja: {
-    stuck: ['AI が返事待ちで', '止まっていませんか？'],
+    stuck: ['あなたのAI、返事待ちで', '止まっていませんか？'],
     waiting: '回答を待っています…',
-    notify: '外出先でも、通知が届く。',
+    notify: ['AIとあなたとの理想の', '非同期コミュニケーション', '作りました'],
+    app: '判断カード',
     now: '今',
-    scenes: [['親指で、さばく', '右で承認、左で否認。'], ['動画を見比べる', '境目を動かして、選ぶ。'], ['音を聴き比べる', '位置はそのままで切り替え。']],
-    resume: 'AI は、作業を再開する。',
+    scenes: [[['簡単な質問は、', '親指で｢ちょちょい｣と'], '右で承認、左で否認。'], [['画像や動画の', '見比べも'], '境目を動かして、選ぶ。'], [['効果音や音楽の', '聴き比べも'], '位置はそのままで切り替え。']],
+    resume: ['質問待ちの間も', 'AIはできる開発を続けます'],
     log: ['✓ 承認  オフライン地図を追加', '✓ 選択  B · 光の輪', '✓ 選択  B · やわらかい和音', '▶ 実装中…'],
     end: 'AIを止めないで',
     sub: '判断は親指で、スキマ時間に。',
@@ -50,6 +52,7 @@ body { width: 1280px; height: 720px; overflow: hidden; background: ${COLORS.ink}
 .scene { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: center; align-items: center; opacity: 0; }
 h1 { font-size: 76px; line-height: 1.22; font-weight: 800; text-align: center; }
 h2 { font-size: 58px; font-weight: 800; line-height: 1.2; }
+.scene > h2 { text-align: center; }
 p { font-size: 30px; color: #c6c2d3; margin-top: 18px; }
 .green { color: #5fd3a2; }
 .mono { font-family: ui-monospace, 'SF Mono', Menlo, monospace; }
@@ -69,9 +72,9 @@ p { font-size: 30px; color: #c6c2d3; margin-top: 18px; }
 .url { font-size: 22px; color: #b3a5f5; margin-top: 20px; }
 </style></head><body>
 <section class="scene" id="s0"><h1>${t.stuck[0]}<br><span class="green">${t.stuck[1]}</span></h1><div class="term mono"><div>$ agent run</div><div id="wait">${t.waiting}</div></div></section>
-<section class="scene" id="s1"><h2>${t.notify}</h2><div class="push" id="push"><img src="${icon}"><small>ntfy · ${t.now}</small><b>${project.emoji} ${project.name}: ${card.title}</b><span>${card.question.split('\n').at(-1)}</span></div></section>
-${['swipe', 'video', 'audio'].map((name, i) => `<section class="scene split" id="s${i + 2}"><div><h2>${t.scenes[i][0]}</h2><p>${t.scenes[i][1]}</p></div><div class="phone"><img id="${name}" src="${frames[name][0]}"></div></section>`).join('')}
-<section class="scene" id="s5"><h2>${t.resume}</h2><div class="term mono">${t.log.map((line) => `<div class="line">${line}</div>`).join('')}</div></section>
+<section class="scene" id="s1"><h2>${t.notify.join('<br>')}</h2><div class="push" id="push"><img src="${icon}"><small>${t.app} · ${t.now}</small><b>${project.emoji} ${project.name}: ${card.title}</b><span>${card.question.split('\n').at(-1)}</span></div></section>
+${['swipe', 'video', 'audio'].map((name, i) => `<section class="scene split" id="s${i + 2}"><div><h2>${t.scenes[i][0].join('<br>')}</h2><p>${t.scenes[i][1]}</p></div><div class="phone"><img id="${name}" src="${frames[name][0]}"></div></section>`).join('')}
+<section class="scene" id="s5"><h2>${t.resume.join('<br>')}</h2><div class="term mono">${t.log.map((line) => `<div class="line">${line}</div>`).join('')}</div></section>
 <section class="scene end" id="s6"><img class="logo" src="${icon}"><h1>${t.end}</h1><p>${t.sub}</p><div class="cmd mono">npx -y swipe-decision-cards-mcp --api-key-file ./api.key</div><div class="url mono">github.com/youaoi/swipe-decision-cards-mcp</div></section>
 <script>
 const frames = ${JSON.stringify(frames)};
@@ -90,7 +93,13 @@ window.render = async (time) => {
     el.style.transform = 'translateY(' + (on ? 26 * (1 - out(local / 0.5)) : 0) + 'px)';
     if (!on) continue;
     if (i === 0) document.getElementById('wait').style.opacity = local % 1 < 0.6 ? 1 : 0.35;
-    if (i === 1) document.getElementById('push').style.transform = 'translateY(' + (-260 * (1 - out((local - 0.5) / 0.6))) + 'px) scale(' + (0.9 + 0.1 * out((local - 0.5) / 0.6)) + ')';
+    if (i === 1) {
+      // 見出しに重ならないように、余白のぶんだけ上から降ろしながら現す
+      const k = out((local - 0.5) / 0.6);
+      const push = document.getElementById('push');
+      push.style.opacity = k;
+      push.style.transform = 'translateY(' + (-40 * (1 - k)) + 'px) scale(' + (0.96 + 0.04 * k) + ')';
+    }
     if (i >= 2 && i <= 4) {
       const name = ['swipe', 'video', 'audio'][i - 2];
       const img = document.getElementById(name);
