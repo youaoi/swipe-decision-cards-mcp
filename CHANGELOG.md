@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.17.2
+
+- README: the cover is now a short animation that shows swiping, the video slider and the audio comparison. The screenshots, the flow chart and the demo show the current version, and the Japanese README has a Japanese demo. The app itself is unchanged.
+
 ## 0.17.1
 
 - Fixed: on iOS, double-tapping or tapping repeatedly (for example on the notify button right after sending) no longer zooms the whole page. If the page does get zoomed, pinching or double-tapping brings it back.
