@@ -17,7 +17,7 @@ const FPS = 12; // 2.5 秒で1周
 const SECONDS = FRAMES / FPS;
 const STILL = 18; // 静止画に使うコマ
 
-const TEXT = {
+export const TEXT = {
   en: {
     win: 'Win!',
     video: { tag: 'Effects', title: 'Win animation', question: 'Pick the animation for a win.', labels: ['Confetti', 'Light rings'] },
@@ -77,7 +77,7 @@ function drawWin([variant, p, label, width, height]) {
   c.fillText(label, width / 2, height * 0.84);
 }
 
-async function makeSamples(browser, dir, lang) {
+export async function makeSamples(browser, dir, lang) {
   const art = await browser.newPage({ viewport: ART });
   await art.setContent(`<body style="margin:0"><canvas width="${ART.width}" height="${ART.height}"></canvas></body>`);
   const files = {};
@@ -99,7 +99,7 @@ async function makeSamples(browser, dir, lang) {
 }
 
 // 本物のアプリを操作して、3台ぶんのコマを撮る
-async function capture(browser, lang, dir) {
+export async function capture(browser, lang, dir) {
   const samples = await makeSamples(browser, dir, lang);
   const demo = await startDemo(lang);
   const agent = await connectAgent(demo);

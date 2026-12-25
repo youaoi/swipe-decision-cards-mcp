@@ -1,26 +1,44 @@
-// デモ動画（英語）を撮って demo.mp4 と demo.gif を書き出す。build.mjs から呼ぶ。
+// デモ動画（英語・日本語）を撮って demo(.ja).mp4 と demo(.ja).gif を書き出す。build.mjs から呼ぶ。
 //
 // 右の電話の中は本物のアプリ（iframe）。左の記録は、本物の MCP の口を呼んだ結果をそのまま出している。
 // 通知は手元の受け口で受け取り、届いた題と本文を表示する。
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { renderMatSamples } from './compare-samples.mjs';
+import { TEXT, makeSamples } from './cover.mjs';
 import { ANSWERED, CARDS, assetsDir, connectAgent, drag, startDemo, startNtfyCatcher } from './lib.mjs';
 import { COLORS } from './pages.mjs';
 
 const STAGE = { width: 800, height: 680 };
 const PHONE = { width: 340, height: 640 };
 
-const STEPS = [
-  ['Agents queue their questions', 'They create cards over MCP and keep working.'],
-  ['You get a notification', 'Urgent cards notify at once. The rest arrive as a digest.'],
-  ['You swipe & compare', 'Right to approve.'],
-  ['Agents read the answers', 'An answer is final after 5 seconds, so you can undo.'],
-];
+const STEPS = {
+  en: [
+    ['Agents queue their questions', 'They create cards over MCP and keep working.'],
+    ['You get a notification', 'Urgent cards notify at once.'],
+    ['You swipe to decide', 'Right to approve, left to reject.'],
+    ['Agents read the answers', 'And your screen shows them as read.'],
+  ],
+  ja: [
+    ['AI が質問を積む', 'MCP でカードを作り、作業を続けます。'],
+    ['通知が届く', '緊急のカードはすぐに届きます。'],
+    ['スワイプで判断', '右で承認、左で否認。'],
+    ['AI が回答を読む', '読まれた回答には既読がつきます。'],
+  ],
+};
 
-const stageHtml = () => `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><style>
+const SUBS = {
+  en: { command: 'Check the exact command before it runs.', video: 'Compare videos with a slider.', audio: 'Compare sounds on waveforms.' },
+  ja: { command: 'コマンドは、中身を確かめて承認します。', video: '動画は、境目を動かして比べます。', audio: '音声は、波形を見て聴き比べます。' },
+};
+
+const COMMAND = {
+  en: { title: 'Publish a new build', question: 'I will run this command. OK?', command: 'rm -rf dist && npm run build && npm publish', cwd: '~/work/trail-app', yes_label: 'Run it', no_label: 'Wait', yes_reason: 'All tests passed' },
+  ja: { title: '新しいビルドを公開', question: 'このコマンドを実行します。よいですか？', command: 'rm -rf dist && npm run build && npm publish', cwd: '~/work/trail-app', yes_label: '実行する', no_label: '待つ', yes_reason: 'テストがすべて成功したため' },
+};
+
+const stageHtml = (lang) => `<!doctype html>
+<html lang="${lang}"><head><meta charset="utf-8"><style>
 * { box-sizing: border-box; margin: 0; padding: 0; }
 html, body { width: ${STAGE.width}px; height: ${STAGE.height}px; overflow: hidden; }
 body { background: ${COLORS.paper}; color: ${COLORS.text}; font-family: -apple-system, 'Hiragino Sans', sans-serif; -webkit-font-smoothing: antialiased; cursor: none; }
@@ -62,7 +80,7 @@ iframe { display: block; width: 100%; height: 100%; border: 0; }
 <div class="phone"><div class="screen">
   <iframe id="app" src="/"></iframe>
   <div id="push"><span class="app"><svg viewBox="0 0 24 24"><path d="M6 9a6 6 0 0 1 12 0c0 6 2.5 7 2.5 7h-17S6 15 6 9M10 20a2.2 2.2 0 0 0 4 0"/></svg></span>
-    <small><span>ntfy</span><span>now</span></small><strong></strong><span class="body"></span></div>
+    <small><span>ntfy</span><span>${lang === 'ja' ? '今' : 'now'}</span></small><strong></strong><span class="body"></span></div>
 </div></div>
 <div id="dot"></div>
 <script>
@@ -100,37 +118,43 @@ window.stage = {
 
 const esc = (s) => String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
 
-function encode(frames, dir) {
+function encode(frames, dir, suffix) {
   const list = frames.map((f, i) => {
     const next = frames[i + 1] ?? { t: f.t + 0.1 };
     return `file '${f.file}'\nduration ${Math.max(next.t - f.t, 0.001).toFixed(4)}`;
   }).join('\n');
-  const listFile = path.join(dir, 'frames.txt');
+  const listFile = path.join(dir, `frames${suffix}.txt`);
   fs.writeFileSync(listFile, `${list}\nfile '${frames.at(-1).file}'\n`);
   const ffmpeg = (...args) => execFileSync('ffmpeg', ['-loglevel', 'error', '-y', ...args], { stdio: 'inherit' });
-  const mp4 = path.join(assetsDir, 'demo.mp4');
-  const gif = path.join(assetsDir, 'demo.gif');
+  const mp4 = path.join(assetsDir, `demo${suffix}.mp4`);
+  const gif = path.join(assetsDir, `demo${suffix}.gif`);
   ffmpeg('-f', 'concat', '-safe', '0', '-i', listFile, '-vf', 'fps=30,scale=1600:-2:flags=lanczos,format=yuv420p',
     '-c:v', 'libx264', '-crf', '20', '-preset', 'slow', '-movflags', '+faststart', mp4);
   ffmpeg('-i', mp4, '-vf',
-    `fps=12,scale=${STAGE.width}:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=128:stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=4:diff_mode=rectangle`,
+    `fps=9,scale=720:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=96:stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=4:diff_mode=rectangle`,
     gif);
   for (const file of [mp4, gif]) console.log(`書き出し: ${path.relative(process.cwd(), file)} (${(fs.statSync(file).size / 1e6).toFixed(2)} MB)`);
 }
 
 export async function buildDemo(browser, dir) {
+  for (const lang of ['en', 'ja']) await record(browser, dir, lang);
+}
+
+async function record(browser, dir, lang) {
+  const samples = await makeSamples(browser, dir, lang);
+  const suffix = lang === 'en' ? '' : `.${lang}`;
   const catcher = await startNtfyCatcher();
-  const demo = await startDemo('en', { seed: false, ntfyUrl: catcher.url });
+  const demo = await startDemo(lang, { seed: false, ntfyUrl: catcher.url });
   // 以前に答えたカードを入れておく。回答の番号はプロジェクトごとに振られ、続けて答えた2枚の番号が同じだと
   // 「〜と回答しました」の表示が前のカードのまま残るため、番号がそろわないようにしている
-  const old = demo.create(ANSWERED.en[2][0]);
+  const old = demo.create(ANSWERED[lang][2][0]);
   demo.store.answer(old.id, { rev: old.rev, decision: 'reject', method: 'swipe' });
   demo.store.answer(old.id, { rev: old.rev, decision: 'approve', method: 'swipe' });
   demo.store.answer(old.id, { rev: old.rev, decision: 'reject', method: 'swipe' });
   const agent = await connectAgent(demo);
-  const context = await browser.newContext({ viewport: STAGE, deviceScaleFactor: 2, locale: 'en', colorScheme: 'light' });
+  const context = await browser.newContext({ viewport: STAGE, deviceScaleFactor: 2, locale: lang, colorScheme: 'light' });
   // 撮影用の枠は、サーバーに置かずにここで返す。アプリは枠の中に入れられるようにする（frame-ancestors だけ変える）
-  await context.route(`${demo.url}/__stage`, (route) => route.fulfill({ contentType: 'text/html; charset=utf-8', body: stageHtml() }));
+  await context.route(`${demo.url}/__stage`, (route) => route.fulfill({ contentType: 'text/html; charset=utf-8', body: stageHtml(lang) }));
   await context.route(`${demo.url}/`, async (route) => {
     const response = await route.fetch();
     const headers = { ...response.headers() };
@@ -148,7 +172,7 @@ export async function buildDemo(browser, dir) {
   // 画面の変化を1コマずつ受け取る
   const frames = [];
   let startedAt;
-  const framesDir = path.join(dir, 'frames');
+  const framesDir = path.join(dir, `demo-frames-${lang}`);
   fs.mkdirSync(framesDir, { recursive: true });
   const cdp = await context.newCDPSession(page);
   cdp.on('Page.screencastFrame', ({ data, metadata, sessionId }) => {
@@ -158,62 +182,45 @@ export async function buildDemo(browser, dir) {
     frames.push({ file, t: metadata.timestamp });
     cdp.send('Page.screencastFrameAck', { sessionId }).catch(() => {});
   });
-  await stage('step', 1, ...STEPS[0]);
+  await stage('step', 1, ...STEPS[lang][0]);
   await cdp.send('Page.startScreencast', { format: 'jpeg', quality: 95, maxWidth: STAGE.width * 2, maxHeight: STAGE.height * 2, everyNthFrame: 1 });
   await wait(600);
 
-  // 1. AI がカードを作る（通常 1 枚、比較 1 枚、重要 1 枚、緊急 1 枚）
+  // 1. AI がカードを作る（通常 1 枚、コマンド 1 枚、動画と音声の比較、緊急 1 枚）
   const made = {};
-  const sampleFiles = await renderMatSamples(browser, dir);
-  const uploadSample = async (project, filename, filePath) => {
-    const up = await agent.call('create_upload', { project, filename });
-    const bytes = fs.readFileSync(filePath);
-    const res = await fetch(up.upload_url, { method: 'PUT', body: bytes });
-    if (!res.ok) throw new Error(`upload failed: ${filename} (${res.status})`);
-    return up.upload_id;
+  const cards = {
+    theme: CARDS[lang].theme,
+    command: { project: 'trail-app', asker: 'app-agent', kind: 'command', ...COMMAND[lang] },
   };
-  const { guidelines_rev: rev } = (await agent.call('get_project', { project: 'trail-app' })).project;
-  const logCard = async (key, payload, extra = '') => {
+  for (const kind of ['video', 'audio']) {
+    const { tag, title, question, labels } = TEXT[lang][kind];
+    const options = [];
+    for (const [i, label] of labels.entries()) {
+      const value = 'abc'[i];
+      const file = samples[`${kind}-${value}`];
+      const up = await agent.call('create_upload', { project: 'dice-game', filename: path.basename(file) });
+      const res = await fetch(up.upload_url, { method: 'PUT', body: fs.readFileSync(file) });
+      if (!res.ok) throw new Error(`upload failed: ${file} (${res.status})`);
+      options.push({ value, badge: value.toUpperCase(), label, upload_id: up.upload_id });
+    }
+    cards[kind] = { project: 'dice-game', asker: 'game-agent', kind: 'compare', tag, title, question, options, predicted: ['b'] };
+  }
+  cards.maps = CARDS[lang].maps;
+  for (const [key, payload] of Object.entries(cards)) {
     await stage('log', `<span class="a">${payload.asker}</span>  create_card`, 'call');
+    const extra = payload.kind ? (key === 'command' ? 'command' : `compare · ${key}`) : payload.urgency ?? '';
     await stage('log', `  <span class="s">"${esc(payload.title)}"</span>${extra ? `  <span class="v">${extra}</span>` : ''}`);
-    await wait(220);
-    made[key] = await agent.call('create_card', { guidelines_rev: rev, ...payload });
-    await stage('log', `  <span class="c">→</span> ${made[key].card_id}  ${made[key].status}`);
-    await wait(320);
-  };
-  await logCard('theme', CARDS.en.theme);
-  const matUploads = {
-    current: await uploadSample('dice-game', 'mat-current.png', sampleFiles.current),
-    a: await uploadSample('dice-game', 'mat-a.png', sampleFiles.a),
-    b: await uploadSample('dice-game', 'mat-b.png', sampleFiles.b),
-    c: await uploadSample('dice-game', 'mat-c.png', sampleFiles.c),
-  };
-  const matCard = {
-    project: 'dice-game',
-    asker: 'game-agent',
-    tag: 'Visual',
-    kind: 'compare',
-    complexity: 2,
-    title: 'Revolution mat style',
-    question: 'Pick the table mat color for Revolution state.',
-    references: [{ label: 'Current', upload_id: matUploads.current }],
-    options: [
-      { value: 'a', badge: 'A', label: 'Wine Red', desc: 'Warm and bright', detail: 'Blends well with red cards, softer contrast.', upload_id: matUploads.a },
-      { value: 'b', badge: 'B', label: 'Deep Velvet', desc: 'Crisp cards', detail: 'White cards and brass trim pop clearly.', upload_id: matUploads.b },
-      { value: 'c', badge: 'C', label: 'High Contrast', desc: 'Bold gold trim', detail: 'Maximum visibility, brighter border.', upload_id: matUploads.c },
-    ],
-    predicted: ['b'],
-    focus_box: { x: 0.48, y: 0.58, w: 0.48, h: 0.38, label: 'Corner card & trim' },
-  };
-  await logCard('mat', matCard, 'compare · 4 imgs');
-  await logCard('release', CARDS.en.release, 'risk: high');
-  await logCard('maps', CARDS.en.maps, 'urgent');
+    await wait(100);
+    const { guidelines_rev } = (await agent.call('get_project', { project: payload.project })).project;
+    made[key] = await agent.call('create_card', { guidelines_rev, ...payload });
+    await wait(150);
+  }
 
   // 2. 緊急のカードの通知が届く。押すとカードが開く
   for (let i = 0; i < 50 && !catcher.received.length; i += 1) await wait(100);
   const [push] = catcher.received;
   if (!push) throw new Error('通知が届きませんでした');
-  await stage('step', 2, ...STEPS[1]);
+  await stage('step', 2, ...STEPS[lang][1]);
   await stage('push', push.title, push.message.replace(/\n+/g, ' '), `#card=${made.maps.card_id}`);
   await wait(1100);
   const banner = await page.locator('#push').boundingBox();
@@ -237,62 +244,82 @@ export async function buildDemo(browser, dir) {
     await wait(100);
     await page.mouse.up();
   };
-  await stage('step', 3, ...STEPS[2]);
-  await wait(400);
-  await drag(page, { frame: app, dx: 130, steps: 30, pause: 500 });
-  await wait(700);
-  await stage('sub', 'Left to reject.');
-  await wait(250);
-  await drag(page, { frame: app, dx: -130, steps: 30, pause: 500 });
-  await wait(700);
+  await stage('step', 3, ...STEPS[lang][2]);
+  await wait(300);
+  const swipe = async (dx) => {
+    await drag(page, { frame: app, dx, steps: 24, pause: 450 });
+    await wait(700);
+  };
+  const send = async () => {
+    await tap(app.locator('.panel .send'));
+    await wait(700);
+  };
+  await swipe(130);
+  await swipe(-130);
 
-  // 比較判断カード: 比較シート → 拡大比較 → ワイプ比較 → B を選択 → 承認
-  await stage('sub', 'Compare options side by side.');
-  await app.locator('.compare-open-btn').waitFor();
-  await wait(550);
-  await tap(app.locator('.compare-open-btn'));
-  await app.locator('.compare-grid').waitFor();
+  // コマンド：右へ引くと詳細が開く。中身を見てから承認する
+  await stage('sub', SUBS[lang].command);
   await wait(900);
-  await tap(app.locator('.compare-opt').nth(1).locator('.compare-zoom-btn'));
-  await app.locator('.zoom-modal').waitFor();
+  await drag(page, { frame: app, dx: 130, steps: 24, pause: 450 });
+  await app.locator('.panel .action.approve button').waitFor();
   await wait(700);
-  await tap(app.locator('.zoom-mode-tabs button').nth(1));
-  await app.locator('.wipe-stage').waitFor();
-  await wait(350);
-  const wipeBox = await app.locator('.wipe-stage').boundingBox();
-  const wipeY = wipeBox.y + wipeBox.height / 2;
-  await page.mouse.move(wipeBox.x + wipeBox.width * 0.5, wipeY, { steps: 8 });
+  await tap(app.locator('.panel .action.approve button'));
+  await wait(450);
+  // 危ないコマンドは、詳細を最後まで読むまで承認できない
+  await app.locator('.dialog-body').evaluate((body) => body.scrollTo({ top: body.scrollHeight, behavior: 'smooth' }));
+  await wait(900);
+  await send();
+
+  // 動画：ワイプ比較で再生しながら境目を動かし、B を選ぶ
+  await stage('sub', SUBS[lang].video);
+  await app.locator('.compare-open-btn').waitFor();
+  await tap(app.locator('.compare-open-btn'));
+  await app.locator('.compare-zoom-btn').first().waitFor();
+  await wait(400);
+  await tap(app.locator('.compare-zoom-btn').first());
+  await app.locator('.viewer .compare-tabs').waitFor();
+  await wait(400);
+  await tap(app.locator('.viewer .compare-tabs button').nth(1));
+  await app.locator('.wipe-handle').waitFor();
+  await wait(300);
+  await tap(app.locator('.viewer .audio-play'));
+  await wait(400);
+  const pane = await app.locator('.viewer-pane.wipe').boundingBox();
+  const handle = await app.locator('.wipe-handle span').boundingBox();
+  const handleY = handle.y + handle.height / 2;
+  await page.mouse.move(handle.x + handle.width / 2, handleY, { steps: 8 });
   await page.mouse.down();
-  for (const frac of [0.22, 0.78, 0.4]) {
-    await page.mouse.move(wipeBox.x + wipeBox.width * frac, wipeY, { steps: 16 });
-    await wait(160);
+  for (const frac of [0.15, 0.85, 0.35]) {
+    await page.mouse.move(pane.x + pane.width * frac, handleY, { steps: 22 });
+    await wait(250);
   }
   await page.mouse.up();
-  await wait(350);
-  await tap(app.locator('.zoom-foot .button.primary'));
+  await wait(300);
+  await tap(app.locator('.viewer .pick.right'));
   await wait(450);
-  await tap(app.locator('.panel .send'));
-  await wait(650);
+  await send();
 
-  await stage('sub', 'High-risk cards are approved from the details.');
-  await wait(350);
-  await drag(page, { frame: app, dx: 130, steps: 30, pause: 650 });
-  await app.locator('.panel .option').first().waitFor();
-  await wait(600);
-  await tap(app.locator('.panel .option').first());
-  await wait(550);
-  await tap(app.locator('.panel .send'));
-  await wait(600);
+  // 音声：波形を見ながら再生し、B に切り替えて選ぶ
+  await stage('sub', SUBS[lang].audio);
+  await app.locator('.compare-open-btn').waitFor();
+  await tap(app.locator('.compare-open-btn'));
+  await app.locator('.compare-view button.primary.wide').first().waitFor();
+  await wait(400);
+  await tap(app.locator('.compare-view button.primary.wide').first());
+  await app.locator('.audio-track').first().waitFor();
+  await wait(500);
+  await tap(app.locator('.viewer.audio .audio-play'));
+  await wait(1100);
+  await tap(app.locator('.audio-name').nth(1));
+  await wait(1100);
+  await tap(app.locator('.audio-track').nth(1).locator('button.button'));
+  await wait(450);
+  await send();
   await stage('dot', false);
 
   // 4. AI が回答を読む。確定（5秒）するまでは AI から見えないので、見えるまで読み直す
-  await stage('step', 4, ...STEPS[3]);
-  const summaryCards = [
-    ['maps', CARDS.en.maps],
-    ['theme', CARDS.en.theme],
-    ['mat', matCard],
-    ['release', CARDS.en.release],
-  ];
+  await stage('step', 4, ...STEPS[lang][3]);
+  const summaryCards = ['maps', 'theme', 'command', 'video', 'audio'].map((key) => [key, cards[key]]);
   for (const [key, card] of summaryCards) {
     await stage('log', `<span class="a">${card.asker}</span>  get_card ${made[key].card_id}`, 'call');
     let read;
@@ -309,9 +336,9 @@ export async function buildDemo(browser, dir) {
         ? `\n    has_conditions: <span class="v">true</span>\n    reasons: <span class="s">${esc(JSON.stringify(reasons))}</span>`
         : '';
     await stage('log', `  <span class="c">→</span> ${read.status}  approved: <span class="v">${approved}</span>${extra}`);
-    await wait(420);
+    await wait(320);
   }
-  await wait(1500);
+  await wait(1800);
 
   await cdp.send('Page.stopScreencast');
   // 変化があったときだけコマが届くので、最後の静止ぶんを足す
@@ -322,6 +349,6 @@ export async function buildDemo(browser, dir) {
   catcher.close();
 
   const start = frames[0].t;
-  encode(frames.map((f) => ({ file: f.file, t: f.t - start })), dir);
+  encode(frames.map((f) => ({ file: f.file, t: f.t - start })), dir, suffix);
   console.log(`デモの長さ: ${(frames.at(-1).t - start).toFixed(1)} 秒、${frames.length} コマ`);
 }
