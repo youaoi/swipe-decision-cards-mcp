@@ -47,6 +47,9 @@ CREATE TABLE IF NOT EXISTS slack_posts(
 CREATE TABLE IF NOT EXISTS notices(
   id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, params TEXT NOT NULL, at TEXT NOT NULL,
   due_at INTEGER NOT NULL, sent_at INTEGER, error TEXT, attempts INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS receipts(
+  card_id TEXT NOT NULL, response_id INTEGER NOT NULL, read_at TEXT, nudged_at INTEGER,
+  PRIMARY KEY(card_id, response_id));
 CREATE TABLE IF NOT EXISTS answer_events(
   id TEXT PRIMARY KEY, card_id TEXT NOT NULL, rev INTEGER NOT NULL, response_id INTEGER NOT NULL,
   due_at INTEGER NOT NULL, sent_at INTEGER, attempts INTEGER NOT NULL DEFAULT 0, error TEXT,
@@ -372,6 +375,13 @@ function cardData(input, current, t, changed) {
       return { url, label: text(item.label, 'embeds.label', limits.shortText) };
     });
   }
+  // 回答を読んでいないことを知らせる先。起動オプションがあるときだけ、MCP が受け付ける
+  const thread = text(input.t3_thread, 't3_thread', 300);
+  if (thread) {
+    // コマンドの引数にするので、オプションに見える値や記号は受けない
+    if (!/^[A-Za-z0-9][A-Za-z0-9._:%-]*$/.test(thread)) fail('error.t3Thread');
+    data.t3_thread = thread;
+  }
   if (data.due_at && Number.isNaN(Date.parse(data.due_at))) fail('error.date');
 
   if (kind === 'choice') {
@@ -514,6 +524,8 @@ export function createStore({
     fail('error.oldData');
   }
   const projectDbs = new Map();
+  // この時刻より前の回答は、読んだかどうかの記録がないので、未読にしない
+  const receiptsSince = readOnly ? '' : secret('receipts_since', () => new Date(now()).toISOString());
 
   function projectDb(slug) {
     let db = projectDbs.get(slug);
@@ -952,11 +964,13 @@ export function createStore({
     const normalizedReferences = data.kind === 'compare'
       ? (data.references ?? []).map((r) => ({ ...r, text: normalizeNewlines(r.text ?? '') }))
       : undefined;
+    const receipt = receiptOf(row, status, current, rows);
     return {
       id: row.id,
       project: slug,
       rev: row.rev,
       status,
+      ...(receipt ? { receipt } : {}),
       closed_reason: row.closed ?? undefined,
       ...data,
       options: normalizedOptions,
@@ -970,6 +984,44 @@ export function createStore({
       messages: db.prepare('SELECT author, text, created_at FROM messages WHERE card_id = ? ORDER BY id').all(row.id)
         .map((m) => ({ ...m, text: normalizeNewlines(m.text) })),
       attachments: db.prepare('SELECT id, name, mime, kind, size, caption FROM attachments WHERE card_id = ? ORDER BY position').all(row.id),
+    };
+  }
+
+  // 回答を AI が読んだかどうか。待ち受け用の読み取り専用では使わない
+  function receiptOf(row, status, current, rows) {
+    if (readOnly || !current || !['answered', 'hold', 'returned'].includes(status)) return null;
+    const saved = system.prepare('SELECT read_at, nudged_at FROM receipts WHERE card_id = ? AND response_id = ?').get(row.id, current.id);
+    const unread = !saved?.read_at && current.created_at >= receiptsSince;
+    const settles = rows.find((r) => r.id === current.id).effective_at;
+    // 差し戻しや内容の更新の前に読んだ回答は、「変更前の回答」に数えない
+    const readBefore = unread && rows.some((r) => r.card_rev === row.rev && r.id < current.id
+      && system.prepare('SELECT 1 FROM receipts WHERE card_id = ? AND response_id = ? AND read_at IS NOT NULL').get(row.id, r.id));
+    return {
+      unread,
+      ...(saved?.read_at ? { read_at: saved.read_at } : {}),
+      ...(saved?.nudged_at ? { nudged_at: saved.nudged_at } : {}),
+      // 取り消せる時間内は、AI にはまだ見えない
+      ...(unread && settles > now() ? { ready_at: settles } : {}),
+      ...(readBefore ? { read_previous: true } : {}),
+    };
+  }
+
+  function markRead(cardId, responseId) {
+    system.prepare(`INSERT INTO receipts(card_id, response_id, read_at) VALUES(?,?,?)
+      ON CONFLICT(card_id, response_id) DO UPDATE SET read_at = COALESCE(read_at, excluded.read_at)`)
+      .run(cardId, responseId, new Date(now()).toISOString());
+  }
+
+  // 知らせる権利を1回分だけ取る。cooldown の間は null。送れなかったら release で戻す
+  function reserveNudge(cardId, responseId, cooldown) {
+    const at = now();
+    const before = system.prepare('SELECT read_at, nudged_at FROM receipts WHERE card_id = ? AND response_id = ?').get(cardId, responseId);
+    if (before?.read_at || before?.nudged_at && at - before.nudged_at < cooldown) return null;
+    system.prepare(`INSERT INTO receipts(card_id, response_id, nudged_at) VALUES(?,?,?)
+      ON CONFLICT(card_id, response_id) DO UPDATE SET nudged_at = excluded.nudged_at`).run(cardId, responseId, at);
+    return {
+      release: () => system.prepare('UPDATE receipts SET nudged_at = ? WHERE card_id = ? AND response_id = ? AND nudged_at = ?')
+        .run(before?.nudged_at ?? null, cardId, responseId, at),
     };
   }
 
@@ -1439,7 +1491,7 @@ export function createStore({
     db: system, addNotice, dueNotices, markNotice, retryNotice, authNotices, lastNoticeId,
     language, listProjects, getProject, updateProject, getSettings, updateSettings, pendingNotifications, postpone,
     createUpload, claimUpload, finishUpload, attachmentFile, addAnswerImage,
-    getCard, listCards, createCard, createCards, updateCard, replyCard, answeredSince, now, repairCardIndex,
+    getCard, markRead, reserveNudge, listCards, createCard, createCards, updateCard, replyCard, answeredSince, now, repairCardIndex,
     answer, undo, subscribe,
     queueAnswerEvent, dueAnswerEvents, markAnswerEvent, postponeAnswerEvent, retryAnswerEvent, expireAnswerEvents,
     enqueue, dueNotifications, markNotified, retryNotification, sweepUploads, sweepHistory, close,

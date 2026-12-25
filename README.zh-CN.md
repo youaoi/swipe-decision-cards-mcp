@@ -214,6 +214,8 @@ npx -y swipe-decision-cards-mcp auth code    # 如果启动时指定了 --data-d
 - 音频（wav、mp3、m4a、ogg）候选可以试听对比：波形在同一时间轴上排列，切换候选时保持播放位置，拖选的区间可循环播放，默认统一音量（卡片可用 `match_loudness: false` 关闭，也可在画面上切换）。可在同一画面直接选择。其他卡片附带的音频可直接播放
 - 视频候选在同一全屏查看器中对比：并排或滑动对比时同步播放，支持定位、逐帧、0.25～2 倍速、缩放，并可选择播放哪一侧的声音
 - 指定 `--allow-embeds` 后，可以在卡片中查看 Figma 和 Canva 设计（`embeds`，对比卡片用 `embed_url`）。点按“显示”后全屏加载。非公开的 Figma 需要登录查看；Canva 只能显示已公开的设计（非公开的请用“在应用中打开”或附上图片）。短链接（`canva.link`）只能在应用中打开。批准之后设计仍可能变化
+- 回答页面会显示 AI 是否读过每条回答。AI 用 `get_card` 取得后即为已读（`list_cards` 和 `wait` 不计）。修改回答后会变回未读。给 `list_cards` 传 `unread: true` 只返回未读的卡片
+- 指定 `--t3-cli` 后，当没有待回答的卡片且还有未读回答时，卡片标签页会显示“**通知 AI 已回答**”。它会把未读卡片的 ID 发送到提问的 T3 Code 线程（卡片的 `t3_thread`）。正在等待回复或已归档的线程不会发送，同一回答 10 分钟内不会重复发送。仅当 T3 Code 与本服务器在同一台电脑上运行时可用
 - 附理由或备注的批准会标记 `has_conditions: true`
 - 用“发送”左侧的按钮，每次回答最多可附 4 张图片（PNG、JPEG、GIF、WebP）。浏览器会将长边缩小到 1024px（可用 `--answer-image-edge` 修改），位置信息等 EXIF 会被去除。`get_card` 以 MCP image 的形式把图片交给 AI（修改回答期间不提供）。附图片的批准视为有条件（`has_conditions`），`gate` 不会执行命令。只能在网页界面附图，不能从 Slack 附图
 - “其他”会把卡片退回给 AI（`returned`），或搁置（`hold`）
@@ -455,6 +457,7 @@ MCP 工具 `search_cards` 会从已确定批准或否决的卡片（包括之后
 | `--answer-image-edge` | `CARDS_ANSWER_IMAGE_EDGE` | `1024`（256–4096）。回答所附图片缩小后的长边像素数。数值越大细节越多，AI 消耗的 token 也越多；部分 AI 不接受超过 2000px 的图片 |
 | `--wait-command-format` | `CARDS_WAIT_COMMAND_FORMAT` | `path`。`wait_command` 的形式。指定后 `--wait-command` 也会生效。`path` 为当前电脑的绝对路径，`npx` 为 `npx -y swipe-decision-cards-mcp@<版本>`，`name` 为 `swipe-decision-cards-mcp`（执行方需要与服务器相同或更高的版本）。`npx` 和 `name` 不包含数据位置，因此若不是默认位置，需在智能体侧设置 `CARDS_DATA_DIR`，或设置 `CARDS_URL` 和 `CARDS_API_KEY_FILE` |
 | `--answer-webhook-url` | `CARDS_ANSWER_WEBHOOK_URL` | 无（不发送）。还需要 `CARDS_ANSWER_WEBHOOK_SECRET`（仅环境变量）（[回答时的 Webhook](#回答时的-webhook)） |
+| `--t3-cli` | `CARDS_T3_CLI` | 无（未启用）。T3 Code 的 `t3` 命令（[有风险的选项](#有风险的选项)） |
 | `--slack-config` | `CARDS_SLACK_CONFIG` | 无。还需要 `CARDS_SLACK_BOT_TOKEN` 和 `CARDS_SLACK_APP_TOKEN`（[在 Slack 中回答](#在-slack-中回答团队)） |
 | — | `CARDS_SLACK_CLIENT_ID`、`CARDS_SLACK_CLIENT_SECRET` | 无。`--auth slack` 时必填，只能用环境变量（[docs/slack.md（英文）](docs/slack.md#6-logging-in-to-the-web-ui-with-slack---auth-slack)） |
 
@@ -465,6 +468,7 @@ MCP 工具 `search_cards` 会从已确定批准或否决的卡片（包括之后
 | `--allow-high-risk-swipe` | `CARDS_ALLOW_HIGH_RISK_SWIPE=1` | 配合项目设置 `allow_swipe_high_risk`，重要卡片可以一次滑动批准（`command` 卡片除外） |
 | `--allow-high-risk-slack` | `CARDS_ALLOW_HIGH_RISK_SLACK=1` | 在 Slack 的重要卡片上显示批准和否决按钮。即使不指定，管理员和高风险审批人也可以在 Slack 的填写窗口中批准，且无需通行密钥确认（`diff` 卡片以及高风险或带标记的 `command` 卡片除外；`--auth strict` 下不可） |
 | `--allow-embeds` | `CARDS_ALLOW_EMBEDS=1` | 在卡片中显示 Figma 和 Canva 设计。回答页面会加载 figma.com 和 canva.com 的页面（仅在点按“显示”之后），相应服务会知道你打开过 |
+| `--t3-cli <path>` | `CARDS_T3_CLI` | 回答页面可以把未读卡片的 ID 发送到 T3 Code 线程。能看到卡片的人按下按钮时，服务器会执行该命令（`thread show` 和 `thread send`）。消息内容固定，只包含卡片 ID；目标线程由 AI 写在卡片上 |
 | `--undo-seconds`（短于 5 秒） | `CARDS_UNDO_SECONDS` | 发现误操作并撤销的时间。`0` 时回答会立即对 AI 可见 |
 | `--wait-command` | `CARDS_WAIT_COMMAND=1` | `create_card` 和 `create_cards` 还会返回 `wait_command`。代理在后台运行它，卡片被回答时即可被唤醒（代理需在同一台电脑上运行。默认的 `path` 形式只以只读方式打开数据目录，不需要密钥） |
 | `--auth off` | `CARDS_AUTH=off` | 任何能访问 Web 端口的人（包括本机上的 AI agent）都能阅读、回答卡片并修改设置 |

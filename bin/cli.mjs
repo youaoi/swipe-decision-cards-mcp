@@ -82,6 +82,8 @@ const HELP = `Usage: swipe-decision-cards-mcp --api-key-file <path> [options]
                            CARDS_SLACK_BOT_TOKEN and CARDS_SLACK_APP_TOKEN. See docs/slack.md
   --allow-embeds           Show Figma and Canva designs inside cards (CARDS_ALLOW_EMBEDS=1).
                            The web screen then loads pages from figma.com and canva.com.
+  --t3-cli <path>          Path of the t3 command of T3 Code (CARDS_T3_CLI). Adds a button that tells the agent's
+                           thread which answers it has not read. The server runs this command when you press it.
   --allow-high-risk-slack  Risky: put Approve and Reject buttons on high-risk cards in Slack
                            (CARDS_ALLOW_HIGH_RISK_SLACK=1). Without it they can still be approved in the
                            Slack form, without a passkey (not with --auth strict)
@@ -133,6 +135,7 @@ try {
       'allow-high-risk-swipe': { type: 'boolean' },
       'allow-high-risk-slack': { type: 'boolean' },
       'allow-embeds': { type: 'boolean' },
+      't3-cli': { type: 'string' },
       'slack-config': { type: 'string' },
       'wait-command': { type: 'boolean' },
       out: { type: 'string' },
@@ -410,6 +413,7 @@ const app = await startApp({
   },
   allowHighRiskSlack: values['allow-high-risk-slack'] ?? env.CARDS_ALLOW_HIGH_RISK_SLACK === '1',
   allowEmbeds: values['allow-embeds'] ?? env.CARDS_ALLOW_EMBEDS === '1',
+  t3Cli: values['t3-cli'] ?? env.CARDS_T3_CLI,
   // 秘密は、プロセス一覧に出ないように、環境変数だけで受け取る
   answerWebhook: {
     url: values['answer-webhook-url'] ?? env.CARDS_ANSWER_WEBHOOK_URL,

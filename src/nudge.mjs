@@ -1,0 +1,97 @@
+// 回答したのに AI がまだ読んでいないカードを、T3 Code のスレッドに知らせる。
+// 起動オプションで t3 コマンドを指定したときだけ有効。シェルは通さず、本文は固定で、カード ID しか入れない
+import { execFile } from 'node:child_process';
+import { translator } from './web/i18n.js';
+
+export const NUDGE_COOLDOWN_MS = 10 * 60_000;
+export const MAX_NUDGE_CARDS = 100;
+
+export const runFile = (command, args) => new Promise((resolve, reject) => {
+  execFile(command, args, { timeout: 30_000, maxBuffer: 4 * 1024 * 1024 }, (error, stdout) => {
+    if (error) reject(error);
+    else resolve(stdout);
+  });
+});
+
+// 同時に動かす t3 の数
+const PARALLEL = 4;
+
+export function createNudger({ store, command, run = runFile, log = console.error }) {
+  let busy = false;
+
+  // スレッドが質問や承認を待っていると、送った文がその答えになるので、送らない。
+  // 状態が読み取れないときも送らない
+  async function blocked(thread) {
+    const shown = JSON.parse(await run(command, ['thread', 'show', '--json', '--messages', '0', thread]))?.thread;
+    if (typeof shown?.archived !== 'boolean' || typeof shown.pendingRequestCount !== 'number') {
+      throw new Error('unexpected output of "t3 thread show"');
+    }
+    if (shown.archived) return 'archived';
+    return shown.pendingRequestCount > 0 ? 'waiting' : null;
+  }
+
+  async function sendAll(cards) {
+    const sent = [];
+    const skipped = [];
+    const threads = new Map();
+    // 送る前に、待たずにまとめて予約する。権限の確認の間に読まれたり変わったりするので、ここで読み直す
+    for (const { id } of cards) {
+      const card = store.getCard(id, 'human');
+      if (!card.t3_thread || !card.receipt?.unread || card.receipt.ready_at) {
+        skipped.push({ card_id: id, reason: 'not_target' });
+        continue;
+      }
+      const reservation = store.reserveNudge(id, card.verdict.response_id, NUDGE_COOLDOWN_MS);
+      if (!reservation) {
+        skipped.push({ card_id: id, reason: 'cooldown' });
+        continue;
+      }
+      if (!threads.has(card.t3_thread)) threads.set(card.t3_thread, []);
+      threads.get(card.t3_thread).push({ id, reservation });
+    }
+
+    async function send([thread, list]) {
+      let reason = null;
+      try {
+        reason = await blocked(thread);
+        if (!reason) {
+          const message = translator(store.language())('nudge.message', { ids: list.map((c) => c.id).join(', ') });
+          await run(command, ['thread', 'send', thread, message]);
+        }
+      } catch (error) {
+        log(`[swipe-decision-cards] cannot notify a T3 thread: ${error.message}`);
+        reason = 'failed';
+      }
+      for (const { id, reservation } of list) {
+        if (!reason) sent.push(id);
+        else {
+          skipped.push({ card_id: id, reason });
+          try {
+            reservation.release();
+          } catch (error) {
+            log(`[swipe-decision-cards] cannot release a notification: ${error.message}`);
+          }
+        }
+      }
+    }
+
+    const queue = [...threads];
+    await Promise.all(Array.from({ length: Math.min(PARALLEL, queue.length) }, async () => {
+      while (queue.length) await send(queue.shift());
+    }));
+    return { sent, skipped };
+  }
+
+  // cards は、呼び出し側で閲覧できることを確かめたもの。送っている間の次の依頼は受けない（連打で t3 を増やさない）
+  async function notify(cards) {
+    if (busy) return { sent: [], skipped: cards.map((card) => ({ card_id: card.id, reason: 'busy' })) };
+    busy = true;
+    try {
+      return await sendAll(cards);
+    } finally {
+      busy = false;
+    }
+  }
+
+  return { notify };
+}

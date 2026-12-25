@@ -214,6 +214,8 @@ npx -y swipe-decision-cards-mcp auth code    # --data-dir을 지정해 시작했
 - 오디오(wav, mp3, m4a, ogg) 후보는 들어보고 비교할 수 있습니다. 파형을 같은 시간축에 나란히 표시하고, 재생 위치를 유지한 채 후보를 전환하며, 드래그한 구간을 반복합니다. 음량은 기본으로 맞춥니다(카드의 `match_loudness: false` 로 끌 수 있고, 화면에서도 전환할 수 있습니다). 같은 화면에서 바로 선택할 수 있습니다. 다른 카드에 첨부한 오디오는 그 자리에서 재생됩니다
 - 동영상 후보는 같은 전체 화면 뷰어에서 비교합니다. 나란히 또는 슬라이더로 동기 재생하며, 위치 이동, 프레임 이동, 0.25~2배속, 확대, 소리를 낼 쪽 선택이 가능합니다
 - `--allow-embeds` 를 지정하면 Figma와 Canva 디자인을 카드에서 볼 수 있습니다(`embeds`, 비교 카드는 `embed_url`). “표시”를 누르면 전체 화면으로 불러옵니다. 비공개 Figma는 로그인해서 봅니다. Canva는 이미 공개된 디자인만 표시합니다(비공개는 “앱에서 열기”나 이미지 첨부로). 단축 링크(`canva.link`)는 “앱에서 열기”만 됩니다. 승인한 뒤에도 디자인은 바뀔 수 있습니다
+- 응답 화면에는 AI가 각 답변을 읽었는지 표시됩니다. AI가 `get_card` 로 가져가면 읽음이 됩니다(`list_cards` 와 `wait` 는 세지 않습니다). 답변을 바꾸면 다시 읽지 않음이 됩니다. `list_cards` 에 `unread: true` 를 지정하면 읽지 않은 것만 돌려줍니다
+- `--t3-cli` 를 지정하면, 답변 대기 카드가 없고 읽지 않은 답변이 있을 때 카드 탭에 “**AI에 답변 알리기**” 버튼이 나옵니다. 질문한 T3 Code 스레드(카드의 `t3_thread`)에 읽지 않은 카드 ID를 보냅니다. 답장을 기다리는 스레드와 보관된 스레드에는 보내지 않으며, 같은 답변은 10분 동안 다시 보내지 않습니다. 이 서버와 같은 컴퓨터에서 T3 Code가 실행 중일 때만 동작합니다
 - 이유나 메모를 붙인 승인은 `has_conditions: true`가 됩니다
 - “보내기” 왼쪽 버튼으로 답에 이미지(PNG, JPEG, GIF, WebP)를 4장까지 붙일 수 있습니다. 브라우저가 긴 변을 1024px(`--answer-image-edge`로 변경 가능)로 줄이므로 위치 정보 같은 EXIF는 남지 않습니다. `get_card`는 이미지를 MCP image 콘텐츠로 AI에게 전달합니다(답을 바꾸는 동안에는 전달하지 않습니다). 이미지를 붙인 승인은 조건부(`has_conditions`)가 되어 `gate`는 명령을 실행하지 않습니다. 첨부는 웹 화면에서만 할 수 있고 Slack에서는 할 수 없습니다
 - “기타”는 카드를 AI에게 되돌리거나(`returned`) 보류합니다(`hold`)
@@ -455,6 +457,7 @@ MCP 도구 `search_cards`는 승인・반려가 확정된 카드(대응 후에 �
 | `--answer-image-edge` | `CARDS_ANSWER_IMAGE_EDGE` | `1024`(256~4096). 답에 붙이는 이미지를 줄이는 긴 변의 픽셀 수입니다. 크게 하면 세부가 더 남지만 AI가 쓰는 토큰이 늘어납니다. 2000px를 넘는 이미지를 받지 않는 AI도 있습니다 |
 | `--wait-command-format` | `CARDS_WAIT_COMMAND_FORMAT` | `path`. `wait_command`의 형식입니다. 지정하면 `--wait-command`도 유효해집니다. `path`는 이 컴퓨터의 절대 경로, `npx`는 `npx -y swipe-decision-cards-mcp@<버전>`, `name`은 `swipe-decision-cards-mcp`입니다(실행하는 쪽에 서버와 같거나 더 새 버전이 필요합니다). `npx`와 `name`에는 데이터 위치가 들어가지 않으므로, 기본값이 아니라면 에이전트 쪽에 `CARDS_DATA_DIR`, 또는 `CARDS_URL`과 `CARDS_API_KEY_FILE`을 설정하세요 |
 | `--answer-webhook-url` | `CARDS_ANSWER_WEBHOOK_URL` | 없음(보내지 않음). `CARDS_ANSWER_WEBHOOK_SECRET`(환경 변수로만)도 필요합니다([답변 시 Webhook](#답변-시-webhook)) |
+| `--t3-cli` | `CARDS_T3_CLI` | 없음(꺼짐). T3 Code의 `t3` 명령([위험한 옵션](#위험한-옵션)) |
 | `--slack-config` | `CARDS_SLACK_CONFIG` | 없음. `CARDS_SLACK_BOT_TOKEN`과 `CARDS_SLACK_APP_TOKEN`도 필요([Slack에서 답하기](#slack에서-답하기-팀)) |
 | — | `CARDS_SLACK_CLIENT_ID`, `CARDS_SLACK_CLIENT_SECRET` | 없음. `--auth slack` 에 필요하며 환경 변수로만 지정합니다([docs/slack.md(영어)](docs/slack.md#6-logging-in-to-the-web-ui-with-slack---auth-slack)) |
 
@@ -465,6 +468,7 @@ MCP 도구 `search_cards`는 승인・반려가 확정된 카드(대응 후에 �
 | `--allow-high-risk-swipe` | `CARDS_ALLOW_HIGH_RISK_SWIPE=1` | 프로젝트 설정 `allow_swipe_high_risk`와 함께, 중요 카드를 한 번의 스와이프로 승인할 수 있게 됩니다(`command` 카드는 제외) |
 | `--allow-high-risk-slack` | `CARDS_ALLOW_HIGH_RISK_SLACK=1` | Slack의 고위험 카드에 승인·거부 버튼을 표시합니다. 지정하지 않아도 관리자와 고위험 승인자는 Slack 입력 화면에서 패스키 확인 없이 승인할 수 있습니다(`diff` 카드와 고위험이거나 표시가 있는 `command` 카드는 제외, `--auth strict`에서는 불가) |
 | `--allow-embeds` | `CARDS_ALLOW_EMBEDS=1` | 카드 안에서 Figma와 Canva 디자인을 표시합니다. 응답 화면이 figma.com과 canva.com의 페이지를 불러오며(“표시”를 누른 뒤에만), 열었다는 사실이 해당 서비스에 전달됩니다 |
+| `--t3-cli <path>` | `CARDS_T3_CLI` | 응답 화면에서 읽지 않은 카드 ID를 T3 Code 스레드로 보낼 수 있게 됩니다. 카드를 볼 수 있는 사람이 버튼을 누르면 서버가 이 명령(`thread show` 와 `thread send`)을 실행합니다. 문구는 고정이며 카드 ID만 담고, 보낼 스레드는 AI가 카드에 지정한 것입니다 |
 | `--undo-seconds`(5보다 짧게) | `CARDS_UNDO_SECONDS` | 잘못 누른 답변을 되돌리는 시간이 짧아집니다. `0`이면 답변이 바로 AI에게 보입니다 |
 | `--wait-command` | `CARDS_WAIT_COMMAND=1` | `create_card`와 `create_cards`가 `wait_command`도 반환합니다. 에이전트가 백그라운드에서 실행하면 카드에 답이 달릴 때 다시 시작됩니다(에이전트가 같은 컴퓨터에서 실행되어야 합니다. 기본 `path` 형식은 데이터 폴더를 읽기 전용으로 여는 것뿐이며 키는 필요 없습니다) |
 | `--auth off` | `CARDS_AUTH=off` | 이 컴퓨터의 AI 에이전트를 포함해 웹 포트에 접속할 수 있는 누구나 카드를 읽고 답하며 설정을 바꿀 수 있습니다 |

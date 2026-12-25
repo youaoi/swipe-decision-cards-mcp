@@ -7,6 +7,7 @@ import { AUTH_MODES, createAuth } from './auth.mjs';
 import { createChanges } from './changes.mjs';
 import { createMcpHttpServer, readKeys } from './mcp.mjs';
 import { createNotifier } from './notify.mjs';
+import { createNudger } from './nudge.mjs';
 import { createPush } from './push.mjs';
 import { interruptedRestore } from './restore-marker.mjs';
 import { createSlackAuth } from './slack-auth.mjs';
@@ -116,6 +117,8 @@ export async function startApp(options) {
   const strict = config.auth === 'strict';
   // Figma・Canva の埋め込みは、外部の画面を読み込むので、指定したときだけ
   const embeds = Boolean(config.allowEmbeds);
+  // 未読の回答を T3 のスレッドに知らせる機能は、外部のコマンドを実行するので、指定したときだけ
+  const t3Cli = config.t3Cli?.trim() || null;
   // strict では、重要カードは毎回パスキーで承認するので、スワイプ承認は使えない
   const allowHighRiskSwipe = Boolean(config.allowHighRiskSwipe) && !strict;
   const slackConfig = readSlackConfig(config.slack ?? {});
@@ -163,6 +166,7 @@ export async function startApp(options) {
     get push_public_key() { return push.publicKey; },
     ...(waitFormat ? { wait_command_available: true } : {}),
     ...(embeds ? { embeds_available: true } : {}),
+    ...(t3Cli ? { t3_notify_available: true } : {}),
     ...(webhook ? { answer_webhook_configured: true } : {}),
     ...(slack ? { slack_configured: true, high_risk_slack_available: allowHighRiskSlack } : {}),
   };
@@ -173,8 +177,10 @@ export async function startApp(options) {
     needsDevice: () => Boolean(auth) && !sso && auth.count() === 0,
     sharedToSlack: (project) => Boolean(slack?.shares(project)),
     embeds,
+    t3: Boolean(t3Cli),
   });
-  const web = createWebHttpServer({ store, notifier, push, auth, sso, changes, strict, webUrl, serverInfo });
+  const nudger = t3Cli ? createNudger({ store, command: t3Cli, ...config.nudgeIo }) : null; // nudgeIo はテスト用
+  const web = createWebHttpServer({ store, notifier, push, auth, sso, changes, strict, webUrl, serverInfo, nudger });
   let mcpPort;
   let webPort;
   let web6;

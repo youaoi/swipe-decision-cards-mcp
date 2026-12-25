@@ -14,6 +14,7 @@ import { ANSWER_IMAGE_MAX_BYTES } from './rules.mjs';
 import { registerUrl } from './setup-qr.mjs';
 import { needsDetail } from './web/kinds.js';
 import { LANGUAGES, translator } from './web/i18n.js';
+import { MAX_NUDGE_CARDS } from './nudge.mjs';
 import { FRAME_SOURCES } from './web/embeds.js';
 
 const webDir = path.join(path.dirname(fileURLToPath(import.meta.url)), 'web');
@@ -142,7 +143,7 @@ function serveAttachment(req, res, file) {
 }
 
 // sso があれば（--auth slack）、ログインはパスキーでなく Slack。見えるものと操作を役割で絞る
-export function createWebHttpServer({ store, notifier, push, auth, sso = null, changes, strict, webUrl, serverInfo, log = console.error }) {
+export function createWebHttpServer({ store, notifier, push, auth, sso = null, changes, strict, webUrl, serverInfo, nudger = null, log = console.error }) {
   const publicHost = webUrl ? new URL(webUrl).host : null;
 
   // 別のサイトや DNS rebinding から回答されないようにする
@@ -224,6 +225,7 @@ export function createWebHttpServer({ store, notifier, push, auth, sso = null, c
       devices: [],
       notices: [],
       me: { name: current.name, admin: current.admin, roles },
+      now: store.now(),
     };
   }
 
@@ -231,6 +233,8 @@ export function createWebHttpServer({ store, notifier, push, auth, sso = null, c
     if (sso) return slackState(current);
     const cards = store.listCards({}, 'human');
     const base = {
+      // 端末の時計がずれていても、待ち時間を同じに数える
+      now: store.now(),
       projects: store.listProjects(),
       cards,
       settings: store.getSettings(),
@@ -256,6 +260,17 @@ export function createWebHttpServer({ store, notifier, push, auth, sso = null, c
     const settings = store.getSettings();
     return ['quiet_start', 'quiet_end'].some((key) => body[key] !== undefined && body[key] !== settings[key]);
   };
+
+  // 未読の回答を知らせる。知らせるのはカード ID だけで、状態は変えない
+  async function notifyUnread(req, res, cardOf) {
+    const { card_ids: ids } = await readJson(req);
+    if (!nudger) fail('error.t3Disabled', {}, 404);
+    if (!Array.isArray(ids) || !ids.length || ids.length > MAX_NUDGE_CARDS || !ids.every((id) => typeof id === 'string')) {
+      fail('error.list', { name: 'card_ids', max: MAX_NUDGE_CARDS });
+    }
+    const cards = await Promise.all([...new Set(ids)].map(cardOf));
+    return sendJson(res, 200, await nudger.notify(cards));
+  }
 
   // ログイン前に使える入口（パスキーの登録とログイン）
   async function publicAuth(req, res, pathname, server) {
@@ -335,6 +350,7 @@ export function createWebHttpServer({ store, notifier, push, auth, sso = null, c
       const actor = await sso.checkAnswer(current, card, body.decision);
       return sendJson(res, 200, answered(store.answer(card.id, body, 'web', { actor, expected: body.expected ?? null })));
     }
+    if (pathname === '/api/notify-unread') return notifyUnread(req, res, cardOf);
     const undo = pathname.match(/^\/api\/cards\/(c_[a-f0-9]+)\/undo$/);
     if (undo) {
       const { response_id: responseId } = await readJson(req);
@@ -406,6 +422,7 @@ export function createWebHttpServer({ store, notifier, push, auth, sso = null, c
       });
       return sendJson(res, 200, answered(store.answer(answer[1], body, 'web')));
     }
+    if (pathname === '/api/notify-unread') return notifyUnread(req, res, (id) => store.getCard(id, 'human'));
     const undo = pathname.match(/^\/api\/cards\/(c_[a-f0-9]+)\/undo$/);
     if (undo) return sendJson(res, 200, answered(store.undo(undo[1], (await readJson(req)).response_id)));
     const image = pathname.match(/^\/api\/cards\/(c_[a-f0-9]+)\/uploads$/);

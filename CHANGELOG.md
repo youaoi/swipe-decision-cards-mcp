@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Read receipts: an answer is unread until an agent gets it with `get_card`, and a changed answer is unread again. The web screen shows it, `list_cards` marks unread cards and takes `unread: true`, and answers given before this version are not counted as unread.
+- New start-up option `--t3-cli <path>` (`CARDS_T3_CLI`, off by default): agents can put their T3 Code thread id on a card (`t3_thread`). When nothing is waiting and some answers are unread, the card tab shows a button that sends the unread card ids to those threads. Threads waiting for a reply and archived threads are skipped, and an answer is not sent again for 10 minutes.
+
 ## 0.16.0
 
 - New start-up option `--allow-embeds` (`CARDS_ALLOW_EMBEDS=1`, off by default): cards can show Figma and Canva designs, as `embeds` or as `embed_url` of compare options and references. `canva.link` short links are accepted as Open in app links only. Nothing is loaded until the user taps Show. Only then does the web screen frame figma.com and canva.com.

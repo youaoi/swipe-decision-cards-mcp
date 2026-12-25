@@ -192,7 +192,7 @@ const PASSKEY_ROUTES = [
 const KNOWN_ROUTES = [
   '/api/cards/c_0a/answer', '/api/cards/c_0a/undo', '/api/cards/c_0a/uploads', '/api/projects/game', '/api/settings',
   '/api/notifications/test', '/api/requests/r_0a', '/api/push/subscribe', '/api/push/settings', '/api/push/unsubscribe',
-  '/api/push/test', '/api/push/act', '/api/auth/slack/session', '/api/auth/logout', ...PASSKEY_ROUTES,
+  '/api/push/test', '/api/push/act', '/api/notify-unread', '/api/auth/slack/session', '/api/auth/logout', ...PASSKEY_ROUTES,
 ];
 
 test('web.mjs の POST ルートは、すべてこのテストの対象に入っている', () => {
@@ -257,6 +257,8 @@ test('全 POST ルート × 役割：許可された役割だけが通る', asyn
   for (const url of PASSKEY_ROUTES) {
     await check(url, [404, 404, 404, 404, 401], (role) => as(role, url, {}));
   }
+  // t3 コマンドを指定していないので、役割があっても使えない
+  await check('未読の連絡（無効）', [404, 404, 404, 404, 401], (role) => as(role, '/api/notify-unread', { card_ids: ['c_0a'] }));
   await check('知らないルート', [404, 404, 404, 404, 401], (role) => as(role, '/api/cards/c_0a/delete', {}));
   await check('通知のボタン（偽のトークン）', [403, 403, 403, 403, 403], (role) =>
     as(role, '/api/push/act', { token: 'a.1.2.b.c', decision: 'approve' }));
@@ -276,6 +278,26 @@ test('役割のない人には、カードがあるかどうかも版の違い�
     assert.deepEqual([real.status, missing.status], [404, 404], action);
     assert.equal(real.body.error.replace(hidden.id, '#'), missing.body.error.replace('c_00ff', '#'), action);
   }
+});
+
+test('未読の連絡：役割のないプロジェクトのカードが混ざると、1件も送らない', async (t) => {
+  const calls = [];
+  const run = async (command, args) => {
+    calls.push(args);
+    return args[1] === 'show' ? JSON.stringify({ thread: { archived: false, pendingRequestCount: 0 } }) : '';
+  };
+  const { app, post, login, make } = await ssoApp(t, { t3Cli: 't3', nudgeIo: { run }, undoSeconds: 0 });
+  const answered = (extra) => {
+    const target = make({ t3_thread: 'one', ...extra });
+    app.store.answer(target.id, { rev: 1, decision: 'approve', method: 'button' }, 'web');
+    return target.id;
+  };
+  const mine = answered();
+  const hidden = answered({ project: 'secretproj' });
+  const token = await login('UNORMAL');
+  assert.equal((await post('/api/notify-unread', { card_ids: [mine, hidden] }, { token })).status, 404);
+  assert.equal(calls.length, 0);
+  assert.deepEqual((await post('/api/notify-unread', { card_ids: [mine] }, { token })).body.sent, [mine]);
 });
 
 test('POST は、独自ヘッダーと同一オリジンがなければ通らない（ログイン中でも）', async (t) => {

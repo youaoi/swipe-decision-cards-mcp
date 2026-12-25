@@ -34,7 +34,7 @@ const englishRules = (lang) => [
 // 文字数の上限は言語で変わるので、接続のたびに組み立てる
 const EMBED_HELP = 'Up to 3 Figma or Canva designs the user can open inside the card. A private Figma file asks the user to log in. Canva can show only designs that are already shared publicly; never change sharing yourself, ask the user. A canva.link short link is accepted but only opens in the app (it cannot be shown inside the card); pass the /view URL to show it. The design can change after approval, so also attach an image of the version to be approved. In blind comparisons the link itself can reveal the source.';
 
-function toolsFor(lang, guarded, waitCommand = false, embeds = false) {
+function toolsFor(lang, guarded, waitCommand = false, embeds = false, t3 = false) {
   const limits = limitsFor(lang);
   const cardProperties = {
     asker: str('Fixed name of the asking agent (spell it the same every time)'),
@@ -64,6 +64,7 @@ function toolsFor(lang, guarded, waitCommand = false, embeds = false) {
     complexity: { type: 'integer', enum: [1, 2, 3], description: '1 = quick 2 = read the supplement 3 = take time' },
     risk: str('high for anything irreversible such as delete, release or charge', { enum: ['normal', 'high'] }),
     blocking: { type: 'boolean', description: 'Whether your work is blocked until this is answered' },
+    ...(t3 ? { t3_thread: str('Your T3 Code thread id (the value of the T3CODE_THREAD_ID environment variable). If set, the user can tell that thread about answers you have not read yet') } : {}),
     due_at: str('Deadline (ISO 8601)'),
     options: {
       type: 'array',
@@ -205,6 +206,7 @@ function toolsFor(lang, guarded, waitCommand = false, embeds = false) {
         project: str('Project'),
         asker: str('Asker'),
         status: str('Status', { enum: ['open', 'hold', 'returned', 'answered', 'closed'] }),
+        unread: { type: 'boolean', description: 'true = only cards whose answer you have not read with get_card' },
       }),
     },
     {
@@ -252,7 +254,7 @@ function answerImages(store, card) {
 }
 
 // 知らない項目や、その種類では表示しない項目を黙って捨てると、人が中身を見ないまま承認できてしまう
-const SCHEMAS = Object.fromEntries(toolsFor('en', false, false, true).map((tool) => [tool.name, tool.inputSchema]));
+const SCHEMAS = Object.fromEntries(toolsFor('en', false, false, true, true).map((tool) => [tool.name, tool.inputSchema]));
 const CARD_SCHEMA = SCHEMAS.update_card.properties.patch;
 const VALUE_PREDICTION = ['choice', 'compare', 'rank', 'number', 'datetime'];
 const KIND_FIELDS = {
@@ -280,6 +282,10 @@ const given = (value) => value !== undefined && value !== null && value !== '' &
   && !(typeof value === 'object' && !Object.keys(value).length);
 // 既定値が true の項目は、false が指定にあたる
 const DEFAULT_TRUE = new Set(['match_loudness']);
+
+// 知らせる先の指定があるか（起動オプションがないときは、受け付けない）
+const usesT3 = (args) => [args, args?.patch, ...(Array.isArray(args?.cards) ? args.cards : [])]
+  .some((item) => isObject(item) && item.t3_thread !== undefined && item.t3_thread !== null && item.t3_thread !== '');
 
 // additionalProperties: false の入れ子を、スキーマに沿って調べる
 function checkUnknown(schema, value, prefix = '') {
@@ -311,11 +317,11 @@ function checkKind(input, kind) {
 
 const summary = (c) => ({
   card_id: c.id, project: c.project, asker: c.asker, title: c.title, status: c.status, rev: c.rev,
-  urgency: c.urgency, verdict: c.verdict && { approved: c.verdict.approved, decision: c.verdict.decision, has_conditions: c.verdict.has_conditions, modified: c.verdict.modified, changing: c.verdict.changing },
+  urgency: c.urgency, ...(c.receipt?.unread ? { unread: true } : {}), verdict: c.verdict && { approved: c.verdict.approved, decision: c.verdict.decision, has_conditions: c.verdict.has_conditions, modified: c.verdict.modified, changing: c.verdict.changing },
 });
 
 // changes があれば（認証が有効なら）、安全に関わる設定の変更は承認待ちにする
-export function createToolHandler({ store, notifier, changes, webUrl, serverInfo, dataId, needsDevice = () => false, sharedToSlack = () => false, waitCommand = null, embeds = false }) {
+export function createToolHandler({ store, notifier, changes, webUrl, serverInfo, dataId, needsDevice = () => false, sharedToSlack = () => false, waitCommand = null, embeds = false, t3 = false }) {
   const cardUrl = (id) => (webUrl ? `${webUrl}/#card=${id}` : undefined);
   const t = (key, params) => translator(store.language())(key, params);
   // カードを書く言語、その言語の固定ルールと文字数の上限
@@ -324,7 +330,7 @@ export function createToolHandler({ store, notifier, changes, webUrl, serverInfo
     const limits = limitsFor(code);
     return {
       language: { code, name: LANGUAGES[code] },
-      fixed_rules: [t('rules.writeIn'), ...t('rules.fixed', limits), ...(embeds ? [t('rules.embeds')] : []), ...(waitCommand ? [t('rules.waitCommand')] : [])],
+      fixed_rules: [t('rules.writeIn'), ...t('rules.fixed', limits), ...(embeds ? [t('rules.embeds')] : []), ...(t3 ? [t('rules.t3Thread')] : []), ...(waitCommand ? [t('rules.waitCommand')] : [])],
       limits: { title: limits.title, question: limits.question, label: limits.label, yes_reason: limits.yesReason },
     };
   };
@@ -377,6 +383,7 @@ export function createToolHandler({ store, notifier, changes, webUrl, serverInfo
       return { ...upload, upload_url: url, curl: `curl -fsS -T <FILE> '${url}'`, expires_in_seconds: 600 };
     },
     create_card: (args) => {
+      if (!t3 && usesT3(args)) fail('error.t3Disabled');
       if (!embeds && usesEmbeds(args)) fail('error.embedsDisabled');
       checkUnknown(SCHEMAS.create_card, args);
       checkKind(args, args.kind || 'yesno');
@@ -384,6 +391,7 @@ export function createToolHandler({ store, notifier, changes, webUrl, serverInfo
       return { ...announce([card])[0], ...afterCreate([card]) };
     },
     create_cards: (args) => {
+      if (!t3 && usesT3(args)) fail('error.t3Disabled');
       if (!embeds && usesEmbeds(args)) fail('error.embedsDisabled');
       checkUnknown(SCHEMAS.create_cards, args);
       const { project, guidelines_rev, asker, tag, cards } = args;
@@ -407,12 +415,22 @@ export function createToolHandler({ store, notifier, changes, webUrl, serverInfo
         { ...card, asker: card.asker ?? asker, tag: card.tag ?? tag, project, guidelines_rev })));
       return { cards: announce(created), ...afterCreate(created) };
     },
-    get_card: ({ card_id }) => (changes && String(card_id).startsWith('r_') ? changes.get(card_id) : store.getCard(card_id)),
-    list_cards: (args) => ({ cards: store.listCards(args).map(summary) }),
+    get_card: ({ card_id }) => {
+      if (changes && String(card_id).startsWith('r_')) return changes.get(card_id);
+      const { receipt, ...card } = store.getCard(card_id);
+      // AI が回答の中身を受け取ったことを残す。答え直し中のものは、まだ受け取っていない
+      if (card.verdict && !card.verdict.changing) store.markRead(card.id, card.verdict.response_id);
+      return card;
+    },
+    list_cards: (args) => ({
+      cards: store.listCards(args).filter((c) => args.unread !== true || c.receipt?.unread).map(summary),
+    }),
     search_cards: (args) => searchCards(store, args),
     update_card: (args) => {
       checkUnknown(SCHEMAS.update_card, args);
       const { patch, close_reason: closing } = args;
+      // 保存してある値をそのまま送り返すのは、変更ではない
+      if (!t3 && closing === undefined && usesT3(args) && patch?.t3_thread !== store.getCard(args.card_id).t3_thread) fail('error.t3Disabled');
       if (!embeds && closing === undefined && usesEmbeds(args, store.getCard(args.card_id))) fail('error.embedsDisabled');
       if (closing === undefined && isObject(patch)) checkKind(patch, patch.kind || store.getCard(args.card_id).kind);
       const card = store.updateCard(args);
@@ -527,9 +545,9 @@ export function baseUrlFrom(headers, publicUrl) {
   return `${local ? 'http' : 'https'}://${host}`;
 }
 
-export function createMcpHttpServer({ store, notifier, changes, serverInfo, apiKeyFile, webUrl, publicMcpUrl, needsDevice, sharedToSlack, waitCommand, version, dataId, embeds = false, log = console.error }) {
+export function createMcpHttpServer({ store, notifier, changes, serverInfo, apiKeyFile, webUrl, publicMcpUrl, needsDevice, sharedToSlack, waitCommand, version, dataId, embeds = false, t3 = false, log = console.error }) {
   const verify = createKeyVerifier(apiKeyFile);
-  const handle = createToolHandler({ store, notifier, changes, webUrl, serverInfo, dataId, needsDevice, sharedToSlack, waitCommand, embeds });
+  const handle = createToolHandler({ store, notifier, changes, webUrl, serverInfo, dataId, needsDevice, sharedToSlack, waitCommand, embeds, t3 });
 
   function createServer() {
     const server = new Server(
@@ -539,7 +557,7 @@ export function createMcpHttpServer({ store, notifier, changes, serverInfo, apiK
         instructions: `When you need a decision from the user, make a decision card instead of waiting in chat. Read the guidelines with get_project first. Keep working on other things while you wait. Before asking, you can look up similar past answers with search_cards (they are not approval of the current action). Choose kind by decision shape: "yesno" (default) to approve/reject one proposal, "choice" for 2-6 short options, or "compare" (one question per card; give related cards the same tag to group them) when the user needs to compare images, videos, audio, text diffs, or multiple detailed proposals side by side.\n${englishRules(store.language())}`,
       },
     );
-    server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: toolsFor(store.language(), Boolean(changes), Boolean(waitCommand), embeds) }));
+    server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: toolsFor(store.language(), Boolean(changes), Boolean(waitCommand), embeds, t3) }));
     server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
       try {
         const result = handle(request.params.name, request.params.arguments, {

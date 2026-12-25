@@ -210,6 +210,9 @@ nav svg { width: 20px; height: 20px; stroke-width: 2; }
 }
 .empty .refresh svg.inline { flex: none; margin-right: 0; vertical-align: 0; }
 .empty .refresh.spinning svg { animation: spin .85s linear infinite; }
+.nudge { display: flex; flex-direction: column; align-items: center; gap: 4px; margin: 0 0 12px; }
+.nudge .button.primary { align-self: center; min-height: 48px; padding: 8px 24px; font-size: calc(15px * var(--text-scale)); }
+.nudge .note { margin: 0; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .stack .empty { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: center; }
 .settings { gap: 12px; padding: 0 16px 16px; }
