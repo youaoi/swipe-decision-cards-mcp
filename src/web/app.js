@@ -1461,7 +1461,6 @@ function compareMiniPreview(card) {
     const cols = card.options.length === 2 || card.options.length === 4 ? 'cols-2' : 'cols-3';
     return [
       h('div', { class: `compare-mini-grid ${cols}` }, card.options.map((o) => {
-        const url = attachmentUrl(card, o.attachment_id);
         const thumb = h('div', { class: 'compare-mini-thumb' },
           isVisual(attachmentOf(card, o.attachment_id)) ? thumbOf(card, o.attachment_id, o.label) : h('span', { class: 'compare-mini-empty' }, parseEmbed(o.embed_url ?? '')?.service ?? (o.badge || '?')),
           h('span', { class: 'compare-badge' }, o.badge || ''),

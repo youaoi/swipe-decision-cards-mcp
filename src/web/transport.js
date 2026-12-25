@@ -143,6 +143,7 @@ export function createTransport({ h, icon, t }) {
 
   function toggle() {
     if (playing) return pause();
+    if (!videos.length) return undefined;
     playing = true;
     if (position >= duration() - 0.01) position = 0;
     seekTo(position);

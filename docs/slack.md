@@ -93,11 +93,12 @@ On startup, the waiting cards of the listed projects are posted. If they do not 
 ## 5. Using it
 
 - **Approve** and **Reject** answer right away. **Add reason or conditions** opens a form for approving or rejecting with reasons, conditions or comments, sending a card back, and picking other options. A card never shows **Reject** without **Approve**.
-- Comparison cards (`kind: "compare"`) show the options and criteria in the message, and post long details or baseline texts in the thread. In blind mode, origin/model metadata and predicted picks stay hidden until answered. Press **Select** to choose candidate(s) in the form. Open attached images in the web UI.
+- Comparison cards (`kind: "compare"`) show the options and criteria in the message, and post long details or baseline texts in the thread. In blind mode, origin/model metadata and predicted picks stay hidden until answered. Press **Select** to choose candidate(s) in the form. Open attached images, videos and audio in the web UI; they are compared there.
 - An answered card shrinks to a line or two in small text (the answer, the title, who answered, and an **Open in web** link), whether it was answered in Slack or in the web UI. To change an answer, use the web UI (except with `--auth slack` the web UI is for administrators, so ask one). The links need an https `--web-url`. Slack has no undo countdown like the web UI.
 - Answers from Slack record who answered in `verdict.by` (`{ id, name }`) returned by `get_card`, and show it in the web UI history.
 - Answers, updates and closing done in the web UI or through MCP are reflected in the same message.
 - Long extra context is posted in full in the thread. Attachments are only counted; open them in the web UI.
+- Figma and Canva embeds (with `--allow-embeds`) are posted as links, so the link URLs are sent to Slack. Compare options are marked with their letter.
 - Quiet hours, digests and urgency do not apply to Slack; use Slack's own notification settings. A paused project posts no new cards.
 
 ### High-risk cards

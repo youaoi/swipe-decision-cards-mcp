@@ -573,6 +573,7 @@ a.button.link { display: flex; align-items: center; justify-content: center; gap
 
 /* ---- 動画の再生の操作 ---- */
 .transport { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px 8px; }
+.transport[hidden] { display: none; }
 .transport input[type='range'] { flex: 1 1 100%; accent-color: var(--other); }
 .transport .audio-play { width: 40px; height: 40px; }
 .transport .chip-btn { min-height: 36px; min-width: 44px; }
