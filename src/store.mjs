@@ -339,6 +339,7 @@ function cardData(input, current, t, changed) {
     multi: false,
     predicted: [],
     blind: false,
+    match_loudness: true,
     criteria: [],
     references: [],
     focus_box: null,
@@ -396,6 +397,8 @@ function cardData(input, current, t, changed) {
     if (data.predicted.some((v) => !values.includes(v))) fail('error.predictedUnknown');
     if (!data.multi && data.predicted.length > 1) fail('error.predictedSingle');
     data.blind = bool(input.blind, 'blind');
+    // 音の聴き比べで音量をそろえて始めるか。指定がなければそろえる
+    data.match_loudness = bool(input.match_loudness ?? true, 'match_loudness');
     if (input.references !== undefined && input.references !== null) {
       if (!Array.isArray(input.references) || input.references.length > 2) fail('error.list', { name: 'references', max: 2 });
       data.references = input.references.map((r) => ({

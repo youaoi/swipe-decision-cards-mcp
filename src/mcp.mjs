@@ -80,6 +80,7 @@ function toolsFor(lang, guarded, waitCommand = false) {
     multi: { type: 'boolean', description: 'Whether several options can be picked (choice or compare)' },
     predicted: { type: 'array', items: { type: 'string' }, description: 'What you expect the user to pick. choice (required) and compare (optional): option values. rank (required): every option value in order. number (required): one value as a string, e.g. ["5000"]. datetime (required): one ISO 8601 value with Z or an offset. A swipe approves this prediction' },
     blind: { type: 'boolean', description: 'Hide meta and predicted until answered (compare)' },
+    match_loudness: { type: 'boolean', description: 'Audio comparison: start with the loudness of the candidates matched (default true). Set false when the difference in volume is what the user should judge (compare)' },
     criteria: { type: 'array', items: { type: 'string' }, description: 'Comparison criteria labels, up to 5 (compare)' },
     references: {
       type: 'array',
@@ -246,7 +247,7 @@ const VALUE_PREDICTION = ['choice', 'compare', 'rank', 'number', 'datetime'];
 const KIND_FIELDS = {
   command: ['command'], cwd: ['command'], diff: ['diff'], number: ['number'], datetime: ['datetime'],
   options: ['choice', 'compare', 'rank'], predicted: VALUE_PREDICTION, multi: ['choice', 'compare'],
-  blind: ['compare'], criteria: ['compare'], references: ['compare'], focus_box: ['compare'],
+  blind: ['compare'], match_loudness: ['compare'], criteria: ['compare'], references: ['compare'], focus_box: ['compare'],
 };
 const COMPARE_OPTION_FIELDS = ['detail', 'badge', 'upload_id', 'attachment_id', 'meta', 'metrics'];
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);

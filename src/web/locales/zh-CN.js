@@ -167,7 +167,7 @@ export default {
   'rules.fixed': ({ label }) => [
     '一张卡片只写一个问题。有多个问题时请分成多张卡片（相关卡片使用相同的 tag，会按 tag X/Y 连续显示）。',
     '根据决策形式选择 kind：单个方案的批准/否决用 "yesno"（默认），简短的 2–6 项选择用 "choice"，图片、视频、音频、文本差异或多个方案并排比较用 "compare"（图片、视频、音频传入 options[].upload_id / references[].upload_id，可按需使用 focus_box、blind、criteria/metrics）。',
-    '用 compare 对比视频或音频时，让各候选的起点和时长保持一致。音频对比默认会统一响度后播放，如需判断音量差异，请在问题中说明。视频请使用 H.264 MP4（yuv420p），音频请使用 m4a、mp3 或 wav（较旧的 iPhone 无法播放 ogg）。同一张卡片不要混用图片/视频候选和音频候选。focus_box 仅对图片有效。',
+    '用 compare 对比视频或音频时，让各候选的起点和时长保持一致。音频对比默认会统一响度后播放。如需判断音量差异本身，请将 match_loudness 设为 false。视频请使用 H.264 MP4（yuv420p），音频请使用 m4a、mp3 或 wav（较旧的 iPhone 无法播放 ogg）。同一张卡片不要混用图片/视频候选和音频候选。focus_box 仅对图片有效。',
     'yesno 卡片中，先预测用户会怎么回答，并让“Yes”对应该预测（方便用户连续点 Yes）。',
     '如果预测是“不做”，请写成“本次先不做。可以吗？”（Yes＝不做）。',
     '不要使用“不做……可以吗”之类的否定疑问句。',

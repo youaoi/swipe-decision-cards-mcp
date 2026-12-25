@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Compare cards can hold audio (wav, mp3, m4a, ogg): listen on a waveform screen, switch candidates without losing the position, loop a section, with loudness matched by default, and pick from there. Audio attachments of other cards get a player. Audio used to be a download link.
+- Compare cards can hold audio (wav, mp3, m4a, ogg): listen on a waveform screen, switch candidates without losing the position, loop a section, with loudness matched by default (a card can turn it off with `match_loudness: false`), and pick from there. Audio attachments of other cards get a player. Audio used to be a download link.
 - Video options and reference videos of compare cards open in the same viewer and play in sync, side by side or with the slider, with seek, frame stepping, speed, zoom and sound from either side.
 - Images open in a new full-screen viewer: pinch, double-tap, mouse wheel and drag to zoom and move, far beyond the old 3x (at least 8x, more for large images). The Before-After slider can be zoomed too.
 - Attached images and sent images open in the viewer when tapped; pinching out on any image opens it. On a card, the left and right edges of an attached image still change the page.

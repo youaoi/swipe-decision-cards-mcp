@@ -56,7 +56,7 @@ const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStar
 const FADE = 0.015;
 
 // tracks: [{ label, url, value?, badge? }]。onPick があれば、候補ごとに「選ぶ」ボタンを出す
-export function openCompareAudio({ h, icon, t, tracks, active = 0, onPick, onClose }) {
+export function openCompareAudio({ h, icon, t, tracks, active = 0, matched: startMatched = true, onPick, onClose }) {
   const Context = window.AudioContext ?? window.webkitAudioContext;
   const context = new Context();
   // iPhone の消音スイッチでも鳴るようにする（対応する版のみ）。閉じたら元に戻す
@@ -69,7 +69,7 @@ export function openCompareAudio({ h, icon, t, tracks, active = 0, onPick, onClo
   let position = 0;
   let loop = null;
   let draft = null; // なぞっている途中の区間。指を離すまで、再生には使わない
-  let matched = true;
+  let matched = startMatched;
   let frame = 0;
   let closed = false;
   const abort = new AbortController();

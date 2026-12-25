@@ -187,6 +187,13 @@ test('ブラインド文章比較・metrics・selected_meta・改行正規化・
 
   const gotBefore = await call('get_card', { card_id: created.card_id });
   assert.equal(gotBefore.blind, true);
+  assert.equal(gotBefore.match_loudness, true);
+  const raw = await call('create_card', {
+    project: 'infra', guidelines_rev: 1, asker: 'arch-agent', kind: 'compare', match_loudness: false,
+    title: 'Volume', question: 'Which is louder enough?',
+    options: [{ value: 'a', label: 'A' }, { value: 'b', label: 'B' }],
+  });
+  assert.equal((await call('get_card', { card_id: raw.card_id })).match_loudness, false);
   assert.equal(gotBefore.references[0].text, 'line1\nline2');
   assert.equal(gotBefore.options[0].detail, 'line1\nline2-a');
 

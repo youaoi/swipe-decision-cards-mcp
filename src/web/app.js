@@ -2313,7 +2313,7 @@ function openAudio(card, sheet, onSelect) {
   const active = tracks.findIndex((track) => sheet.selected.includes(track.value));
   const canPick = card.status !== 'closed' && sheet.editing;
   state.zoomClose = openCompareAudio({
-    h, icon, t, tracks, active, onPick: canPick ? onSelect : undefined, onClose: () => { state.zoomClose = null; },
+    h, icon, t, tracks, active, matched: card.match_loudness !== false, onPick: canPick ? onSelect : undefined, onClose: () => { state.zoomClose = null; },
   });
 }
 

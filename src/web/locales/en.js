@@ -167,7 +167,7 @@ export default {
   'rules.fixed': ({ label }) => [
     'Put exactly one question on a card. Split multiple questions into multiple cards (give related cards the same tag so they appear together as tag X/Y).',
     'Choose kind by decision shape: "yesno" (default) to approve/reject one proposal, "choice" for 2-6 short options, or "compare" to compare images, videos, audio, text diffs, or detailed proposals side by side (pass upload_id in options[].upload_id / references[].upload_id; optional focus_box, blind, criteria/metrics).',
-    'When you compare videos or audio, give the candidates the same starting point and length. Audio comparison matches loudness by default, so say so in the question if the difference in volume is what should be judged. Use H.264 MP4 (yuv420p) for video and m4a, mp3 or wav for audio (older iPhones cannot play ogg). Do not mix image or video candidates with audio candidates on one card. focus_box works on images only.',
+    'When you compare videos or audio, give the candidates the same starting point and length. Audio comparison matches loudness by default; set match_loudness to false when the difference in volume is what should be judged. Use H.264 MP4 (yuv420p) for video and m4a, mp3 or wav for audio (older iPhones cannot play ogg). Do not mix image or video candidates with audio candidates on one card. focus_box works on images only.',
     'For yesno cards, predict the user’s answer first, and word the question so that “Yes” is that prediction (so the person can keep pressing Yes).',
     'If you expect “don’t do it”, write it like “I will skip this for now. OK?” (Yes = skip).',
     'Do not use negative questions such as “Is it fine not to …?”.',
