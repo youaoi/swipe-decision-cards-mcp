@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.17.0
 
 - Read receipts: an answer is unread until an agent gets it with `get_card`, and a changed answer is unread again. The web screen shows it, `list_cards` marks unread cards and takes `unread: true`, and answers given before this version are not counted as unread.
 - New start-up option `--t3-cli <path>` (`CARDS_T3_CLI`, off by default): agents can put their T3 Code thread id on a card (`t3_thread`). When nothing is waiting and some answers are unread, the card tab shows a button that sends the unread card ids to those threads. Threads waiting for a reply and archived threads are skipped, and an answer is not sent again for 10 minutes.
