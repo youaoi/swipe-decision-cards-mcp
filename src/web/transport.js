@@ -65,7 +65,7 @@ export function createTransport({ h, icon, t }) {
 
   function seekTo(at) {
     position = Math.max(0, Math.min(duration(), at));
-    for (const v of videos) if (v.el.duration) v.el.currentTime = followAt(position, v.el.duration);
+    for (const v of videos) if (length(v)) v.el.currentTime = followAt(position, length(v));
     if (playing) start();
     paint();
   }
@@ -74,7 +74,7 @@ export function createTransport({ h, icon, t }) {
   function start() {
     startedAt = performance.now();
     for (const v of videos) {
-      if (v.el.duration && position >= v.el.duration - 0.01) continue;
+      if (length(v) && position >= length(v) - 0.01) continue;
       v.el.playbackRate = SPEEDS[speed];
       v.el.play()?.catch(() => {});
     }
@@ -105,7 +105,9 @@ export function createTransport({ h, icon, t }) {
       if (!playing) return;
       const main = leader();
       const now = performance.now();
-      if (main?.ended || position >= duration() - 0.01) {
+      // 長さが分かるまでは、終端とみなさない（毎フレーム最初へ戻さないように）
+      const total = duration();
+      if (main?.ended || (total && position >= total - 0.01)) {
         // 最後まで来たら、初めから繰り返す
         seekTo(0);
       } else if (main && !main.paused) {
@@ -144,6 +146,8 @@ export function createTransport({ h, icon, t }) {
     el,
     // 表示する動画を入れ替える。位置と再生の状態は引き継ぐ
     use(next) {
+      // 表示する動画がなくなったら止める
+      if (!next.length && playing) pause();
       for (const v of videos) if (!next.some((n) => n.el === v.el)) v.el.pause();
       videos = next;
       if (sound >= videos.length) sound = -1;

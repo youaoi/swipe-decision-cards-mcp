@@ -35,7 +35,7 @@ The language is chosen in this order: the setting on the Settings screen → `--
 
 1. **"Yes" is always the expected answer.** Agents predict what you will say and phrase the question so that *Yes* is that prediction, so most cards take one swipe.
 2. **One card, one decision, readable at a glance.** Title 30 characters, question 160, reason 60 in Japanese and Chinese (1.5× in Korean, 2× in English). Longer context goes into the details sheet.
-3. **Anything that is not a simple yes or no has a place.** Approve with conditions, reject with a reason, send it back ("the premise is wrong"), put it on hold, or compare images, text diffs, and multiple proposals side by side (`kind: "compare"`).
+3. **Anything that is not a simple yes or no has a place.** Approve with conditions, reject with a reason, send it back ("the premise is wrong"), put it on hold, or compare images, videos, audio, text diffs, and multiple proposals side by side (`kind: "compare"`).
 4. **Projects are told apart by color.** Each project has its own color, writing guidelines and reason choices.
 5. **Risky features are off by default.**
 
@@ -87,7 +87,7 @@ The server already tells agents how to write cards. *When* to use them is up to 
 When you need my decision, make a card in the project `my-app` instead of stopping to wait in chat.
 
 - Make a card for: choosing an approach, confirming the spec, before publishing, deleting or spending money
-- Use `kind: "compare"` (one question per card; reuse the same `tag` across related cards) when comparing images, text diffs, or multiple detailed proposals side by side
+- Use `kind: "compare"` (one question per card; reuse the same `tag` across related cards) when comparing images, videos, audio, text diffs, or multiple detailed proposals side by side
 - Do not make one for: things you can find out yourself, small decisions that are easy to undo
 - If we are talking and I will answer right away, just ask in chat
 - If these tools are not available, ask in chat. Never skip the approval
@@ -122,7 +122,7 @@ When you need my decision, make a decision card instead of stopping to wait in c
 Use the repository (or folder) name as the card project: lowercase letters, digits and hyphens, up to 40 characters. If it does not exist yet, create it with `update_project`. Act only on cards of that project.
 
 - Make a card for: choosing an approach, confirming the spec, before publishing, deleting or spending money
-- Use `kind: "compare"` (one question per card; reuse the same `tag` across related cards) when comparing images, text diffs, or multiple detailed proposals side by side
+- Use `kind: "compare"` (one question per card; reuse the same `tag` across related cards) when comparing images, videos, audio, text diffs, or multiple detailed proposals side by side
 - Do not make one for: things you can find out yourself, small decisions that are easy to undo
 - If we are talking and I will answer right away, just ask in chat
 - If these tools are not available, ask in chat. Never skip the approval
@@ -209,9 +209,9 @@ As soon as you start swiping, the card is covered by a color with the label of t
 
 - An answer is stored immediately and becomes final after 5 seconds (change it with `--undo-seconds`, from 0 to 60). Agents cannot see it before that. While an answer is being changed, `verdict.changing` is `true`; agents should not act on it and should read the card again.
 - Cards with `risk: high`, cards with `kind: "compare"`, and cards whose text does not fit on the screen, must be approved from the details/comparison sheet.
-- `kind: "compare"` cards put images or text proposals side by side (one question per card) with optional reference baselines, equal-scale `focus_box` crops, a full-screen viewer (side by side or Before-After slider), blind mode, criteria tables, and line diffs.
+- `kind: "compare"` cards put images, videos, audio or text proposals side by side (one question per card) with optional reference baselines, equal-scale `focus_box` crops, a full-screen viewer (side by side or Before-After slider), blind mode, criteria tables, and line diffs.
 - Images open in a full-screen viewer: tap an attached image, or pinch out on any image. Pinch, double-tap or use the wheel to zoom, and drag to move; both images of a comparison move together, also in the Before-After slider. The page itself cannot be zoomed by pinching, so choose the text size in Settings (saved per device).
-- Audio options (wav, mp3, m4a, ogg) can be compared by ear: waveforms on one time axis, switching between candidates without losing the playback position, looping a dragged section, and loudness matching (on by default). Pick the winner from the same screen.
+- Audio options (wav, mp3, m4a, ogg) can be compared by ear: waveforms on one time axis, switching between candidates without losing the playback position, looping a dragged section, and loudness matching (on by default). Pick the winner from the same screen. Audio attached to other cards plays in place.
 - Video options are compared in the same full-screen viewer: the videos play in sync (side by side or with the slider), with seek, frame stepping, 0.25× to 2× speed, zoom, and sound from the side you choose.
 - Approving with a reason or a note sets `has_conditions: true`.
 - Up to 4 images (PNG, JPEG, GIF, WebP) can be attached to an answer with the button next to "Send". The browser scales them to 1024px on the long side (`--answer-image-edge`), which drops EXIF data such as the location. `get_card` returns them to the agent as MCP image content, not while an answer is being changed. An approval with an image counts as conditional (`has_conditions`), so `gate` does not run the command. Images can be attached on the web screen only, not from Slack.

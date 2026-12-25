@@ -168,7 +168,8 @@ export default {
   'rules.waitCommand': 'create_card / create_cards の結果に wait_command があれば、バックグラウンドで実行する。待っているカードすべてに回答が付くと終了するので、そのあと get_card で回答を読む（終了コード 0 は回答待ちでなくなった、2 は待ち時間切れなのでもう一度実行する、1 はエラーなので get_card で確かめる）。',
   'rules.fixed': ({ label }) => [
     '1枚のカードには質問を1つだけ書く。質問が複数あるならカードを分ける（関連するカードに同じ tag を付けると「tag X/Y」として連続表示される）。',
-    '判断の形に合わせて kind を選ぶ：1案の承認・否認は "yesno"（既定）、短い2〜6択は "choice"、画像・文章差分・複数案の比較は "compare"（画像は options[].upload_id / references[].upload_id に渡し、必要に応じて focus_box・blind・criteria/metrics を使う）。',
+    '判断の形に合わせて kind を選ぶ：1案の承認・否認は "yesno"（既定）、短い2〜6択は "choice"、画像・動画・音声・文章差分・複数案の比較は "compare"（画像・動画・音声は options[].upload_id / references[].upload_id に渡し、必要に応じて focus_box・blind・criteria/metrics を使う）。',
+    '動画や音声を compare で比べるときは、候補の頭出し（始まりの位置）と長さをそろえる。音声の聴き比べは既定で音量を合わせて再生するので、音量の違いを判断してほしいときは質問に書く。動画は H.264 の MP4（yuv420p）、音声は m4a・mp3・wav にする（ogg は古い iPhone で再生できない）。1枚のカードでは、画像・動画の候補と音声の候補を混ぜない。focus_box が効くのは画像だけ。',
     'yesno カードでは、ユーザーがどう答えるかを先に予想し、「Yes」がその予想になる形で質問を書く（人間が Yes を続けて押せるようにするため）。',
     '予想が「やらない」なら「今回は見送ります。よいですか？」のように書く（Yes＝見送り）。',
     '「〜しなくてよいですか」のような否定疑問は使わない。',

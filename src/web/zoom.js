@@ -74,7 +74,11 @@ export function createZoom({ onChange } = {}) {
   let downAt = 0;
   let lastTap = null;
 
-  const toggle = (anchor) => apply(view.scale > MIN + 0.01 ? { scale: MIN, x: 0, y: 0 } : zoomAt(view, DOUBLE_TAP, anchor));
+  // 上限で止めてから固定点を計算する（後で止めると、画像が横へ流れる）
+  const zoomTo = (scale, anchor) => zoomAt(view, Math.min(maxScale(measure().ratio), Math.max(MIN, scale)), anchor);
+  let base = null; // 1本目の指が触れた枠。2本指が別の枠にまたがっても、同じ原点で計算する
+
+  const toggle = (anchor) => apply(view.scale > MIN + 0.01 ? { scale: MIN, x: 0, y: 0 } : zoomTo(DOUBLE_TAP, anchor));
 
   function attach(el, img) {
     panes.push({ el, img });
@@ -85,6 +89,7 @@ export function createZoom({ onChange } = {}) {
       if (!pointers.size) {
         moved = 0;
         downAt = event.timeStamp;
+        base = el;
       }
       pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
       busy(true);
@@ -102,8 +107,8 @@ export function createZoom({ onChange } = {}) {
       }
       // 2本指：指の間隔で拡大し、指の中点の移動で動かす
       const span = (a) => Math.hypot(a.x - other.x, a.y - other.y) || 1;
-      const mid = (a) => local(el, (a.x + other.x) / 2, (a.y + other.y) / 2);
-      const next = zoomAt(view, Math.max(MIN, view.scale * (span(point) / span(last))), mid(last));
+      const mid = (a) => local(base ?? el, (a.x + other.x) / 2, (a.y + other.y) / 2);
+      const next = zoomTo(view.scale * (span(point) / span(last)), mid(last));
       const from = mid(last);
       const to = mid(point);
       apply({ scale: next.scale, x: next.x + to.x - from.x, y: next.y + to.y - from.y });
@@ -129,8 +134,7 @@ export function createZoom({ onChange } = {}) {
       event.preventDefault();
       const speed = event.ctrlKey ? 0.012 : 0.0025;
       const delta = event.deltaMode === 1 ? event.deltaY * 16 : event.deltaY;
-      const scale = Math.max(MIN, view.scale * Math.exp(-delta * speed));
-      apply(zoomAt(view, scale, local(el, event.clientX, event.clientY)));
+      apply(zoomTo(view.scale * Math.exp(-delta * speed), local(el, event.clientX, event.clientY)));
     }, { passive: false });
     // Mac の Safari は、トラックパッドのピンチを gesture イベントで送る（指で触れているときは、上の処理が受ける）
     let gesture = 1;
@@ -138,9 +142,9 @@ export function createZoom({ onChange } = {}) {
     el.addEventListener('gesturechange', (event) => {
       event.preventDefault();
       if (pointers.size) return;
-      const scale = Math.max(MIN, view.scale * (event.scale / gesture));
+      const factor = event.scale / gesture;
       gesture = event.scale;
-      apply(zoomAt(view, scale, local(el, event.clientX, event.clientY)));
+      apply(zoomTo(view.scale * factor, local(el, event.clientX, event.clientY)));
     });
     apply(view);
   }
@@ -157,7 +161,7 @@ export function createZoom({ onChange } = {}) {
     clear: () => { panes = []; pointers.clear(); },
     refresh: () => apply(view),
     reset: () => apply({ scale: MIN, x: 0, y: 0 }),
-    zoomBy: (factor) => apply(zoomAt(view, Math.max(MIN, view.scale * factor), { x: 0, y: 0 })),
+    zoomBy: (factor) => apply(zoomTo(view.scale * factor, { x: 0, y: 0 })),
     panBy: (x, y) => apply({ scale: view.scale, x: view.x + x, y: view.y + y }),
   };
 }
@@ -167,7 +171,7 @@ export function guardPageZoom(doc) {
   let pinch = null;
   const span = (touches) => Math.hypot(touches[0].clientX - touches[1].clientX, touches[0].clientY - touches[1].clientY);
   doc.addEventListener('touchstart', (event) => {
-    if (event.touches.length !== 2) return;
+    if (event.touches.length !== 2) { pinch = null; return; }
     const target = event.target.closest?.('[data-zoom]');
     pinch = target ? { target, start: span(event.touches) } : null;
   }, { passive: true });
@@ -177,9 +181,12 @@ export function guardPageZoom(doc) {
     if (pinch && span(event.touches) > pinch.start * 1.2) {
       const { target } = pinch;
       pinch = null;
-      target.openZoom?.();
+      if (target.isConnected) target.openZoom?.();
     }
   }, { passive: false });
+  for (const type of ['touchend', 'touchcancel']) {
+    doc.addEventListener(type, (event) => { if (event.touches.length < 2) pinch = null; }, { passive: true });
+  }
   for (const type of ['gesturestart', 'gesturechange']) {
     doc.addEventListener(type, (event) => event.preventDefault(), { passive: false });
   }

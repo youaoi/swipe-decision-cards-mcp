@@ -2410,7 +2410,7 @@ function compareView(card, sheet, onChange) {
               h('span', { class: 'chip' }, t('compare.sameScale'))),
             h('div', { class: 'focus-strip' }, items.map((item) =>
               focusCrop(item.url, card.focus_box, item.label, item.badge, () => {
-                const target = item.opt ?? card.options.find((o) => attachmentUrl(card, o.attachment_id));
+                const target = item.opt ?? card.options.find((o) => isVisual(attachmentOf(card, o.attachment_id)));
                 if (target) openZoomModal(card, target, sheet, pickValue);
               })))));
         }
@@ -2438,6 +2438,20 @@ function compareView(card, sheet, onChange) {
           o.detail && h('p', { class: 'supplement' }, o.detail)))));
       }
     } else {
+      // 候補が画像でも動画でもないカードの、参照の画像と動画
+      if (imgRefs.length) {
+        const items = imgRefs.map((r) => ({
+          label: r.label, url: attachmentUrl(card, r.attachment_id), video: attachmentOf(card, r.attachment_id).kind === 'video',
+        }));
+        parts.push(h('div', { class: 'compare-refs' }, imgRefs.map((r, i) => h('button', {
+          class: 'compare-ref-btn',
+          type: 'button',
+          onclick: () => openImages(items, items[i].url),
+        },
+        thumbOf(card, r.attachment_id, r.label),
+        h('span', {}, r.label)))));
+      }
+
       if (hasDiff) {
         const tabs = h('div', { class: 'compare-tabs', role: 'tablist' },
           [['criteria', t('compare.tabCriteria')], ['diff', t('compare.tabDiff')]].map(([key, label]) =>
@@ -2795,7 +2809,8 @@ function openSheet(cardId, decision, draft = '', forceEdit = false) {
 
   const tone = verdictTone(card);
   const usedAttachments = card.kind === 'compare'
-    ? new Set([...card.options.map((o) => o.attachment_id), ...(card.references ?? []).map((r) => r.attachment_id)].filter(Boolean))
+    ? new Set([...card.options, ...(card.references ?? [])].map((o) => o.attachment_id)
+      .filter((id) => ['image', 'video', 'audio'].includes(attachmentOf(card, id)?.kind)))
     : null;
   const extraAttachments = usedAttachments ? card.attachments.filter((a) => !usedAttachments.has(a.id)) : card.attachments;
   const past = card.history.filter((r) => (r.rev !== card.rev || card.status !== 'open') && r.id !== card.verdict?.response_id);

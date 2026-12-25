@@ -275,7 +275,8 @@ svg.inline { width: 13px; height: 13px; margin-right: 4px; vertical-align: -2px;
 .history { font-size: calc(11px * var(--text-scale)); color: var(--muted); overflow-wrap: anywhere; }
 .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
 .grid figure { min-width: 0; }
-.grid figure.video, .grid figure.file { grid-column: 1 / -1; }
+.grid figure.video, .grid figure.audio, .grid figure.file { grid-column: 1 / -1; }
+.grid audio { width: 100%; }
 .grid img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 8px; background: var(--sunken); }
 .grid video { width: 100%; max-height: 240px; border-radius: 8px; background: #000; }
 .grid figure > .file { display: block; border-radius: 8px; background: var(--sunken); }

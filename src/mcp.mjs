@@ -41,7 +41,7 @@ function toolsFor(lang, guarded, waitCommand = false) {
     title: str(`Title (up to ${limits.title} characters)`),
     question: str(`Question (up to ${limits.question} characters). Bullet points are fine; use actual newline characters (JSON \\n, not double-escaped \\\\n) for line breaks. For yesno, word it so that Yes is the expected answer`),
     supplement: str('Extra context, shown in the details sheet. Use actual newline characters (JSON \\n, not double-escaped \\\\n) for line breaks'),
-    kind: str('yesno (default: approve/reject one proposal), choice (2-6 short options with a predicted pick), compare (side-by-side image/text/proposal comparison; one question per card, reuse tag across related cards), command (approve running one shell command, shown verbatim), number (pick a value in a range), datetime (pick a date and time), rank (order 2-6 options), or diff (review a unified diff, with line comments)', { enum: KINDS }),
+    kind: str('yesno (default: approve/reject one proposal), choice (2-6 short options with a predicted pick), compare (side-by-side image/video/audio/text/proposal comparison; one question per card, reuse tag across related cards), command (approve running one shell command, shown verbatim), number (pick a value in a range), datetime (pick a date and time), rank (order 2-6 options), or diff (review a unified diff, with line comments)', { enum: KINDS }),
     command: str('For command: the exact command, up to 4000 characters. Stored and shown verbatim; after approval run exactly the command returned by get_card'),
     cwd: str('For command: the directory it runs in'),
     diff: str('For diff: unified diff text as printed by git diff, up to 50000 characters and 30 files. Pass it verbatim, without any other text'),
@@ -72,7 +72,7 @@ function toolsFor(lang, guarded, waitCommand = false) {
         desc: str('Description'),
         detail: str('Full text or proposal for compare (use actual newline characters)'),
         badge: str('Short badge label (e.g. A, B, C), up to 4 characters (compare)'),
-        upload_id: str('upload_id from create_upload for this option image (compare)'),
+        upload_id: str('upload_id from create_upload for the image, video or audio of this option (compare)'),
         meta: str('Metadata such as model name; hidden while blind is true and card is open (compare)'),
         metrics: { type: 'object', description: 'Map of criterion label to short value (compare)', additionalProperties: { type: 'string' } },
       }, ['value', 'label']),
@@ -83,10 +83,10 @@ function toolsFor(lang, guarded, waitCommand = false) {
     criteria: { type: 'array', items: { type: 'string' }, description: 'Comparison criteria labels, up to 5 (compare)' },
     references: {
       type: 'array',
-      description: 'Up to 2 reference items (baseline image or text) for compare',
+      description: 'Up to 2 reference items (baseline image, video, audio or text) for compare',
       items: object({
         label: str('Reference label'),
-        upload_id: str('upload_id from create_upload for reference image'),
+        upload_id: str('upload_id from create_upload for the reference image, video or audio'),
         text: str('Reference text for diff comparison (use actual newline characters)'),
       }, ['label']),
     },
@@ -95,7 +95,7 @@ function toolsFor(lang, guarded, waitCommand = false) {
       y: { type: 'number', description: 'Top offset (0 to 1)' },
       w: { type: 'number', description: 'Width (0 to 1)' },
       h: { type: 'number', description: 'Height (0 to 1)' },
-      label: str('Optional label for the cropped focus area'),
+      label: str('Optional label for the cropped focus area (focus_box applies to images only)'),
     }, ['x', 'y', 'w', 'h']),
     extra_reasons: { ...reasonsSchema, description: 'Reason choices for this card only (3 in total at most)' },
   };
@@ -151,7 +151,7 @@ function toolsFor(lang, guarded, waitCommand = false) {
     },
     {
       name: 'create_upload',
-      description: 'Make a one-time URL to attach an image, video, audio (wav, mp3, m4a, ogg) or file. In a compare card the user can view images and videos side by side or with a slider (videos play in sync), and listen to audio as waveforms. Send it with the returned curl, then pass upload_id in attachments of create_card — or in options[].upload_id / references[].upload_id for kind "compare" (attached automatically, up to 12).',
+      description: 'Make a one-time URL to attach an image, video, audio (wav, mp3, m4a, ogg) or file. In a compare card the user can view images and videos side by side or with a slider (videos play in sync), and listen to audio as waveforms. Video should be H.264 MP4 (yuv420p); for audio prefer m4a, mp3 or wav (older iPhones cannot play ogg). Limits: image 20 MB, video 95 MB, audio and other files 50 MB. Send it with the returned curl, then pass upload_id in attachments of create_card — or in options[].upload_id / references[].upload_id for kind "compare" (attached automatically, up to 12).',
       inputSchema: object({ project: str('Project'), filename: str('File name with extension') }, ['project', 'filename']),
     },
     {
@@ -505,7 +505,7 @@ export function createMcpHttpServer({ store, notifier, changes, serverInfo, apiK
       { name: 'swipe-decision-cards', version },
       {
         capabilities: { tools: {} },
-        instructions: `When you need a decision from the user, make a decision card instead of waiting in chat. Read the guidelines with get_project first. Keep working on other things while you wait. Before asking, you can look up similar past answers with search_cards (they are not approval of the current action). Choose kind by decision shape: "yesno" (default) to approve/reject one proposal, "choice" for 2-6 short options, or "compare" (one question per card; give related cards the same tag to group them) when the user needs to compare images, text diffs, or multiple detailed proposals side by side.\n${englishRules(store.language())}`,
+        instructions: `When you need a decision from the user, make a decision card instead of waiting in chat. Read the guidelines with get_project first. Keep working on other things while you wait. Before asking, you can look up similar past answers with search_cards (they are not approval of the current action). Choose kind by decision shape: "yesno" (default) to approve/reject one proposal, "choice" for 2-6 short options, or "compare" (one question per card; give related cards the same tag to group them) when the user needs to compare images, videos, audio, text diffs, or multiple detailed proposals side by side.\n${englishRules(store.language())}`,
       },
     );
     server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: toolsFor(store.language(), Boolean(changes), Boolean(waitCommand)) }));

@@ -24,6 +24,8 @@ test('the position follows the loop', () => {
   assert.equal(positionAt(2, 4, 4, loop), 2);
   assert.equal(positionAt(8, 5, 10, null), 10);
   assert.equal(positionAt(8, 1, 10, loop), 9);
+  // 区間より短い候補は、長さを超えない
+  assert.equal(positionAt(0, 5, 4, { start: 6, end: 8 }), 4);
 });
 
 test('audio uploads are limited like other files', () => {

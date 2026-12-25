@@ -47,7 +47,7 @@ export function positionAt(from, elapsed, duration, loop) {
   if (loop && from < loop.end) {
     const end = Math.min(loop.end, duration);
     if (end > loop.start && at >= end) return loop.start + ((at - end) % (end - loop.start));
-    return at;
+    return Math.min(at, duration);
   }
   return Math.min(at, duration);
 }
@@ -59,7 +59,8 @@ const FADE = 0.015;
 export function openCompareAudio({ h, icon, t, tracks, active = 0, onPick, onClose }) {
   const Context = window.AudioContext ?? window.webkitAudioContext;
   const context = new Context();
-  // iPhone の消音スイッチでも鳴るようにする（対応する版のみ）
+  // iPhone の消音スイッチでも鳴るようにする（対応する版のみ）。閉じたら元に戻す
+  const sessionType = navigator.audioSession?.type;
   if (navigator.audioSession) navigator.audioSession.type = 'playback';
 
   const list = tracks.map((track) => ({ ...track, buffer: null, level: 0, gain: 1 }));
@@ -67,6 +68,7 @@ export function openCompareAudio({ h, icon, t, tracks, active = 0, onPick, onClo
   let playing = null; // { source, gain, from, startedAt }
   let position = 0;
   let loop = null;
+  let draft = null; // なぞっている途中の区間。指を離すまで、再生には使わない
   let matched = true;
   let frame = 0;
   let closed = false;
@@ -173,17 +175,22 @@ export function openCompareAudio({ h, icon, t, tracks, active = 0, onPick, onClo
       if (!press || (!press.moved && Math.abs(event.clientX - press.x) < 8)) return;
       press.moved = true;
       const [a, b] = [timeAt(press.x), timeAt(event.clientX)].sort((x, y) => x - y);
-      loop = { start: a, end: b };
+      draft = { start: a, end: b };
       paint();
     });
-    wave.addEventListener('pointercancel', () => { press = null; });
+    wave.addEventListener('pointercancel', () => {
+      press = null;
+      draft = null;
+      paint();
+    });
     wave.addEventListener('pointerup', (event) => {
       if (!press) return;
       const { moved } = press;
       press = null;
       silence();
       current = index;
-      if (moved && loop.end - loop.start < 0.1) loop = null;
+      if (moved) loop = draft && draft.end - draft.start >= 0.1 ? draft : null;
+      draft = null;
       const at = moved && loop ? loop.start : timeAt(event.clientX);
       // 区間の外を押したら、区間をやめる
       if (!moved && loop && (at < loop.start || at >= loop.end)) loop = null;
@@ -229,14 +236,15 @@ export function openCompareAudio({ h, icon, t, tracks, active = 0, onPick, onClo
   function paint() {
     const total = duration() || 1;
     const at = now();
+    const shown = draft ?? loop;
     rows.forEach((row, i) => {
       row.el.classList.toggle('active', i === current);
       row.name.setAttribute('aria-pressed', String(i === current));
       row.head.style.left = `${(at / total) * 100}%`;
-      row.region.hidden = !loop;
-      if (loop) {
-        row.region.style.left = `${(loop.start / total) * 100}%`;
-        row.region.style.width = `${((loop.end - loop.start) / total) * 100}%`;
+      row.region.hidden = !shown;
+      if (shown) {
+        row.region.style.left = `${(shown.start / total) * 100}%`;
+        row.region.style.width = `${((shown.end - shown.start) / total) * 100}%`;
       }
     });
     if (drawnMatched !== matched) {
@@ -290,6 +298,7 @@ export function openCompareAudio({ h, icon, t, tracks, active = 0, onPick, onClo
     silence();
     cancelAnimationFrame(frame);
     context.close();
+    if (navigator.audioSession) navigator.audioSession.type = sessionType;
     window.removeEventListener('resize', resize);
     view.remove();
     for (const [el, inert] of behind) el.inert = inert;

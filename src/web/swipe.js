@@ -58,17 +58,18 @@ export function attachSwipe(card, { stamps, onSwipe, onTap, onDragChange }) {
   let start = null;
 
   const reset = () => {
+    detach();
     start = null;
     settle(card);
     onDragChange(false);
   };
 
-  const unwatch = (event) => {
-    if (!event.isPrimary) return;
+  const detach = () => {
     document.removeEventListener('pointerdown', second, true);
     document.removeEventListener('pointerup', unwatch);
     document.removeEventListener('pointercancel', unwatch);
   };
+  const unwatch = (event) => { if (event.isPrimary) detach(); };
 
   const measure = (event) => {
     const dx = event.clientX - start.x;
@@ -81,16 +82,14 @@ export function attachSwipe(card, { stamps, onSwipe, onTap, onDragChange }) {
   const second = (event) => { if (!event.isPrimary && start) reset(); };
 
   card.addEventListener('pointerdown', (event) => {
-    // カードは描き直すので、監視は操作している間だけ
-    if (event.isPrimary) {
-      document.addEventListener('pointerdown', second, true);
-      document.addEventListener('pointerup', unwatch);
-      document.addEventListener('pointercancel', unwatch);
-    }
     if (!event.isPrimary || event.button !== 0) return;
     if (event.target.closest('button, a, video, audio')) return;
     if (event.clientX < EDGE || event.clientX > window.innerWidth - EDGE) return;
     start = { x: event.clientX, y: event.clientY, target: event.target, moved: false, samples: [] };
+    // カードは描き直すので、監視は操作している間だけ
+    document.addEventListener('pointerdown', second, true);
+    document.addEventListener('pointerup', unwatch);
+    document.addEventListener('pointercancel', unwatch);
     card.setPointerCapture(event.pointerId);
   });
 
