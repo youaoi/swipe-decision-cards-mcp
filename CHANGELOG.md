@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.17.1
 
 - Fixed: on iOS, double-tapping or tapping repeatedly (for example on the notify button right after sending) no longer zooms the whole page. If the page does get zoomed, pinching or double-tapping brings it back.
 
