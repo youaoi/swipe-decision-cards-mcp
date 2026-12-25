@@ -2289,8 +2289,10 @@ function openZoomModal(card, opt, sheet, onSelect) {
   // 右の初期値は、基準の参照があればその先頭、なければ別の候補
   let right = items.findIndex((item) => item.value === undefined);
   if (right < 0) right = items.findIndex((item, i) => i !== left);
+  // 候補どうしは、押したほうに関係なく、カードに並んでいる順に置く（A が左・上、B が右・下）
+  const [first, second] = right >= 0 && items[right].value !== undefined && right < left ? [right, left] : [left, right];
   const canPick = card.status !== 'closed' && sheet?.editing;
-  showViewer({ items, left, right, onPick: canPick ? onSelect : undefined });
+  showViewer({ items, left: first, right: second, onPick: canPick ? onSelect : undefined });
 }
 
 // 添付や送った画像の拡大。同じカードの画像どうしは、ドロップダウンで切り替える
