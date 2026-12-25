@@ -180,7 +180,9 @@ export function guardPageZoom(doc) {
   let pinch = null;
   const viewport = doc.defaultView?.visualViewport;
   const zoomed = () => (viewport?.scale ?? 1) > 1.01;
-  viewport?.addEventListener('resize', () => doc.documentElement.classList.toggle('page-zoomed', zoomed()));
+  const mark = () => doc.documentElement.classList.toggle('page-zoomed', zoomed());
+  mark(); // 拡大されたまま読み込み直すこともある
+  viewport?.addEventListener('resize', mark);
   const span = (touches) => Math.hypot(touches[0].clientX - touches[1].clientX, touches[0].clientY - touches[1].clientY);
   doc.addEventListener('touchstart', (event) => {
     if (event.touches.length !== 2) { pinch = null; return; }
@@ -202,29 +204,38 @@ export function guardPageZoom(doc) {
   for (const type of ['gesturestart', 'gesturechange']) {
     doc.addEventListener(type, (event) => { if (!zoomed()) event.preventDefault(); }, { passive: false });
   }
-  doc.addEventListener('wheel', (event) => { if (event.ctrlKey) event.preventDefault(); }, { passive: false });
+  doc.addEventListener('wheel', (event) => { if (event.ctrlKey && !zoomed()) event.preventDefault(); }, { passive: false });
   guardDoubleTap(doc, zoomed);
 }
 
 // iOS は touch-action を指定していても、ダブルタップで画面を拡大することがある。
-// 短い間隔の 2 回目のタップは既定の動作を止め、止めると消える click は代わりに起こす
+// 同じあたりを続けてタップしたら 2 回目の既定の動作を止め、止めると消える click は代わりに起こす
 function guardDoubleTap(doc, zoomed) {
+  // 代わりの click では働かない操作（入力欄、ラベル経由の選択、動画・音声の標準の操作）は、そのままにする
+  const NATIVE = 'input, textarea, select, label, video, audio';
   let start = null;
-  let last = -Infinity;
+  let last = null;
+  const moved = (from, to) => Math.hypot(to.clientX - from.clientX, to.clientY - from.clientY);
   doc.addEventListener('touchstart', (event) => {
-    start = event.touches.length === 1 ? { x: event.touches[0].clientX, y: event.touches[0].clientY } : null;
+    start = event.touches.length === 1 ? { clientX: event.touches[0].clientX, clientY: event.touches[0].clientY } : null;
   }, { passive: true });
+  // 途中で大きく動いたものは、元の位置に戻ってきてもタップにしない
+  doc.addEventListener('touchmove', (event) => {
+    if (start && moved(start, event.touches[0]) >= 10) start = null;
+  }, { passive: true });
+  doc.addEventListener('touchcancel', () => { start = null; last = null; }, { passive: true });
   doc.addEventListener('touchend', (event) => {
     const end = event.changedTouches?.[0];
-    const tap = start && end && !event.touches.length && Math.hypot(end.clientX - start.x, end.clientY - start.y) < 10;
+    const tap = start && end && !event.touches.length && moved(start, end) < 10;
     start = null;
-    if (!tap) { last = -Infinity; return; }
-    const quick = event.timeStamp - last < 500;
-    last = event.timeStamp;
+    if (!tap || event.target.closest?.(NATIVE)) { last = null; return; }
+    const quick = last && event.timeStamp - last.time < 500 && moved(last, end) < 80;
+    last = { time: event.timeStamp, clientX: end.clientX, clientY: end.clientY };
     if (!quick || zoomed() || !event.cancelable) return;
-    // 入力欄はキーボードや選択の操作があるので、そのままにする
-    if (event.target.closest?.('input, textarea, select')) return;
+    // 入力中に欄の外をタップしたときは、キーボードが閉じるようにする
+    if (doc.activeElement?.matches?.('input, textarea, select')) return;
     event.preventDefault();
-    (event.target.closest?.('button, a, label, summary') ?? event.target).click?.();
+    const el = event.target.closest?.('button, a, summary') ?? event.target;
+    if (el.isConnected !== false) el.click?.(); // 押している間に描き直された古いボタンは押さない
   }, { passive: false });
 }

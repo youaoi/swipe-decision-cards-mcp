@@ -38,7 +38,7 @@ test('画面全体の拡大は止め、拡大されてしまったら指で戻�
   const classes = new Set();
   const viewport = { scale: 1, addEventListener: (type, fn) => { on[`viewport.${type}`] = fn; } };
   guardPageZoom({
-    addEventListener: (type, fn) => { on[type] = fn; },
+    addEventListener: (type, fn) => { on[type] ??= fn; }, // 同じ種類は、先に登録される拡大の抑止を調べる
     defaultView: { visualViewport: viewport },
     documentElement: { classList: { toggle: (name, value) => { if (value) classes.add(name); else classes.delete(name); } } },
   });
@@ -65,34 +65,58 @@ test('画面全体の拡大は止め、拡大されてしまったら指で戻�
 test('続けてタップしても画面を拡大させず、ボタンの click は失わない', () => {
   const on = {};
   const viewport = { scale: 1, addEventListener: () => {} };
-  guardPageZoom({
+  const doc = {
     addEventListener: (type, fn) => { (on[type] ??= []).push(fn); },
     defaultView: { visualViewport: viewport },
     documentElement: { classList: { toggle: () => {} } },
-  });
+    activeElement: null,
+  };
+  guardPageZoom(doc);
   let clicks = 0;
-  const button = { click: () => { clicks += 1; } };
-  const target = (inside) => ({ closest: (selector) => (selector.startsWith(inside) ? button : null) });
-  const tap = (at, { el = target('button'), moved = 0 } = {}) => {
+  const button = { isConnected: true, click: () => { clicks += 1; } };
+  const target = (tag) => ({ closest: (selector) => (selector.split(', ').includes(tag) ? button : null) });
+  const point = (x) => ({ clientX: x, clientY: 0 });
+  const tap = (at, { el = target('button'), x = 0, path = [], cancel = false } = {}) => {
     let prevented = false;
-    for (const fn of on.touchstart) fn({ touches: [{ clientX: 0, clientY: 0 }], target: el });
+    for (const fn of on.touchstart) fn({ touches: [point(x)], target: el });
+    for (const to of path) for (const fn of on.touchmove) fn({ touches: [point(to)], preventDefault: () => {} });
+    if (cancel) { for (const fn of on.touchcancel) fn({ touches: [] }); return false; }
     for (const fn of on.touchend) {
-      fn({ touches: [], changedTouches: [{ clientX: moved, clientY: 0 }], timeStamp: at, cancelable: true, target: el, preventDefault: () => { prevented = true; } });
+      fn({ touches: [], changedTouches: [point(x)], timeStamp: at, cancelable: true, target: el, preventDefault: () => { prevented = true; } });
     }
     return prevented;
   };
   assert.equal(tap(1000), false);
   assert.equal(tap(1200), true);
   assert.equal(clicks, 1);
+  // 間があく、離れた場所、途中で動いた、中断された、のどれかなら数えない
   assert.equal(tap(2000), false);
-  // なぞった操作は数えない
-  assert.equal(tap(2100, { moved: 80 }), false);
-  assert.equal(tap(2200), false);
-  // 入力欄はそのまま
-  assert.equal(tap(2300, { el: target('input') }), false);
+  assert.equal(tap(2100, { x: 200 }), false);
+  tap(3000);
+  assert.equal(tap(3100, { path: [80, 0] }), false);
+  assert.equal(tap(3200), false);
+  tap(4000, { cancel: true });
+  assert.equal(tap(4100), false);
+  // 入力欄、ラベル、動画・音声はそのまま
+  for (const [i, tag] of ['input', 'label', 'video', 'audio'].entries()) {
+    const at = 5000 + i * 1000;
+    tap(at);
+    assert.equal(tap(at + 100, { el: target(tag) }), false, tag);
+    assert.equal(tap(at + 200), false, `${tag} の直後`);
+  }
+  // 入力中は、キーボードを閉じられるようにする
+  doc.activeElement = { matches: () => true };
+  tap(10000);
+  assert.equal(tap(10100), false);
+  doc.activeElement = null;
+  // 描き直しで切り離されたボタンは押さない
+  button.isConnected = false;
+  tap(11000);
+  assert.equal(tap(11100), true);
+  button.isConnected = true;
   // 拡大されているときは、ダブルタップで戻せるようにする
   viewport.scale = 1.6;
-  tap(3000);
-  assert.equal(tap(3100), false);
+  tap(12000);
+  assert.equal(tap(12100), false);
   assert.equal(clicks, 1);
 });
