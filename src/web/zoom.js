@@ -15,6 +15,9 @@ export const fitRatio = (pane, natural) => (natural.w && natural.h ? Math.min(pa
 
 export const maxScale = (ratio) => Math.min(LIMIT, Math.max(MIN_MAX, PIXEL / (ratio || 1)));
 
+// 倍率の表示を押すたびに進む段階。最大まで行ったら全体表示に戻る
+export const nextLevel = (scale, max) => [2, 4, 8, max].find((level) => level <= max && level > scale + 0.05) ?? MIN;
+
 // 画像が枠より大きい分だけ動かせる
 export function clampView(view, pane, content, max) {
   const scale = Math.min(max, Math.max(MIN, view.scale));
@@ -160,6 +163,11 @@ export function createZoom({ onChange } = {}) {
     // 画像を入れ替えるときは、枠を登録し直す（倍率と位置は残る）
     clear: () => { panes = []; pointers.clear(); },
     refresh: () => apply(view),
+    // 倍率を次の段階にする（画面の中央を中心に）
+    cycle: () => {
+      const scale = nextLevel(view.scale, maxScale(measure().ratio));
+      apply(scale === MIN ? { scale, x: 0, y: 0 } : zoomTo(scale, { x: 0, y: 0 }));
+    },
     reset: () => apply({ scale: MIN, x: 0, y: 0 }),
     zoomBy: (factor) => apply(zoomTo(view.scale * factor, { x: 0, y: 0 })),
     panBy: (x, y) => apply({ scale: view.scale, x: view.x + x, y: view.y + y }),

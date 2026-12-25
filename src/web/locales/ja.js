@@ -277,7 +277,7 @@ export default {
   'video.seek': '再生位置',
   'video.soundOff': '音声なし',
   'video.sound': ({ label }) => `音声: ${label}`,
-  'viewer.reset': '全体を表示',
+  'viewer.reset': '倍率を切り替え',
   'viewer.divider': '仕切り',
   'viewer.image': '画像',
   'settings.textSize': '文字サイズ',

@@ -275,7 +275,7 @@ export default {
   'video.seek': 'Seek',
   'video.soundOff': 'Sound off',
   'video.sound': ({ label }) => `Sound: ${label}`,
-  'viewer.reset': 'Show whole image',
+  'viewer.reset': 'Change zoom level',
   'viewer.divider': 'Divider',
   'viewer.image': 'Image',
   'settings.textSize': 'Text size',

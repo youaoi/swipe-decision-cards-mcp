@@ -130,7 +130,7 @@ export function openViewer({ h, icon, t, items, left, right = -1, onPick, onClos
       },
     }, label)));
 
-  level.addEventListener('click', () => zoom.reset());
+  level.addEventListener('click', () => zoom.cycle());
   const viewer = h('div', { class: 'viewer', role: 'dialog', 'aria-modal': 'true', tabindex: '-1', 'aria-label': t('compare.zoom') },
     h('div', { class: 'viewer-bar' },
       h('button', { class: 'close', type: 'button', 'aria-label': t('close'), onclick: () => close() }, icon('cross')),

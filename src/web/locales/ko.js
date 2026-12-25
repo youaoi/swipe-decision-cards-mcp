@@ -275,7 +275,7 @@ export default {
   'video.seek': '재생 위치',
   'video.soundOff': '소리 끔',
   'video.sound': ({ label }) => `소리: ${label}`,
-  'viewer.reset': '전체 보기',
+  'viewer.reset': '배율 전환',
   'viewer.divider': '구분선',
   'viewer.image': '이미지',
   'settings.textSize': '글자 크기',

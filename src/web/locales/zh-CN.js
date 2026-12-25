@@ -275,7 +275,7 @@ export default {
   'video.seek': '播放位置',
   'video.soundOff': '静音',
   'video.sound': ({ label }) => `声音: ${label}`,
-  'viewer.reset': '显示整张图片',
+  'viewer.reset': '切换缩放倍率',
   'viewer.divider': '分隔线',
   'viewer.image': '图片',
   'settings.textSize': '文字大小',
