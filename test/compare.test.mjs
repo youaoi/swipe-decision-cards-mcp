@@ -188,6 +188,11 @@ test('ブラインド文章比較・metrics・selected_meta・改行正規化・
   const gotBefore = await call('get_card', { card_id: created.card_id });
   assert.equal(gotBefore.blind, true);
   assert.equal(gotBefore.match_loudness, true);
+  const wrong = await call('create_card', {
+    project: 'infra', guidelines_rev: 1, asker: 'arch-agent', title: 'Not compare', question: 'q?', match_loudness: false,
+    yes_label: 'y', no_label: 'n', yes_reason: 'r',
+  });
+  assert.equal(wrong.card_id, undefined);
   const raw = await call('create_card', {
     project: 'infra', guidelines_rev: 1, asker: 'arch-agent', kind: 'compare', match_loudness: false,
     title: 'Volume', question: 'Which is louder enough?',

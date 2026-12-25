@@ -254,6 +254,8 @@ const isObject = (value) => value !== null && typeof value === 'object' && !Arra
 // 既定値を埋めて送る呼び出しは通す
 const given = (value) => value !== undefined && value !== null && value !== '' && value !== false
   && !(typeof value === 'object' && !Object.keys(value).length);
+// 既定値が true の項目は、false が指定にあたる
+const DEFAULT_TRUE = new Set(['match_loudness']);
 
 // additionalProperties: false の入れ子を、スキーマに沿って調べる
 function checkUnknown(schema, value, prefix = '') {
@@ -271,7 +273,8 @@ function checkUnknown(schema, value, prefix = '') {
 
 function checkKind(input, kind) {
   for (const [name, value] of Object.entries(input)) {
-    if (given(value) && Object.hasOwn(KIND_FIELDS, name) && !KIND_FIELDS[name].includes(kind)) {
+    const set = DEFAULT_TRUE.has(name) ? value !== undefined && value !== null && value !== true : given(value);
+    if (set && Object.hasOwn(KIND_FIELDS, name) && !KIND_FIELDS[name].includes(kind)) {
       fail('error.fieldKind', { name, kind: KIND_FIELDS[name].join(' / ') });
     }
   }

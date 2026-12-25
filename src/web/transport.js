@@ -82,7 +82,7 @@ export function createTransport({ h, icon, t }) {
 
   // 小さいずれは速さで寄せ、大きいずれだけ、間を空けてシークする（シークを繰り返さないように）
   function align(video, now) {
-    if (video.paused || video.seeking || video.readyState < 3 || !video.duration) return;
+    if (video.paused || video.seeking || video.readyState < 3 || !Number.isFinite(video.duration) || !video.duration) return;
     const drift = followAt(position, video.duration) - video.currentTime;
     if (Math.abs(drift) > 0.3 && now - soughtAt > 1000) {
       soughtAt = now;
@@ -95,7 +95,15 @@ export function createTransport({ h, icon, t }) {
   // 録画した webm などは長さが Infinity になる。一度終端へ飛ぶと確定する
   function resolveLength(video) {
     if (video.duration !== Infinity) return;
-    video.addEventListener('durationchange', () => { video.currentTime = followAt(position, video.duration); paint(); }, { once: true });
+    const settle = () => {
+      // 閉じた後（src を外すと NaN になる）や、まだ確定していないときは何もしない
+      if (!Number.isFinite(video.duration)) return;
+      video.removeEventListener('durationchange', settle);
+      video.currentTime = followAt(position, video.duration);
+      if (playing) start();
+      paint();
+    };
+    video.addEventListener('durationchange', settle);
     video.currentTime = 1e9;
   }
 

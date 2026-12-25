@@ -586,7 +586,7 @@ What it still cannot prevent:
 
 What it does do:
 
-- Card text and attachments are treated as untrusted input. The UI never renders them as HTML, and only images and videos are shown inline.
+- Card text and attachments are treated as untrusted input. The UI never renders them as HTML, and only images, videos and audio are shown inline.
 - Requests from other web pages (CSRF, DNS rebinding) are refused.
 - Upload URLs work once.
 - The only web API that works without login is `/api/push/act`, used by the notification buttons. It accepts a signed token for one card and revision (24 hours), only for normal-risk yes/no cards, and each card can be answered once. Push subscriptions are accepted only for the push services of Apple, Google, Mozilla and Microsoft. With `--auth slack` it is always refused; what works before login there is the Slack login (`/auth/slack/start`, `/auth/slack/callback`, `/api/auth/slack/session`).
