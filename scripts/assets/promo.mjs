@@ -1,6 +1,7 @@
 // プロモ動画（promo(.ja).mp4、約28秒）を書き出す。build.mjs から呼ぶ。
 // 電話の画面は表紙と同じコマ（本物のアプリを撮ったもの）。時刻 t から画面が決まるので、何度撮っても同じ動きになる。
-// BGM は bgm.m4a（Stable Audio 3 で作ったもの）。
+// BGM は bgm.m4a。この素材のために Stable Audio 3 で生成したもの
+// （モデルは Stability AI Community License。モデル自体は同梱していない）。
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';

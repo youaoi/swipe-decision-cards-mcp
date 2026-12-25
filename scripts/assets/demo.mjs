@@ -319,6 +319,14 @@ async function record(browser, dir, lang) {
 
   // 4. AI が回答を読む。確定（5秒）するまでは AI から見えないので、見えるまで読み直す
   await stage('step', 4, ...STEPS[lang][3]);
+  // 回答したカードを開いておく。AI が読むと、表示が「まだ読んでいません」から「確認済み」に変わる
+  const inApp = (fn, arg) => app.locator('body').evaluate(fn, arg);
+  await app.locator('nav button').nth(1).click();
+  await app.locator('.tabs [role=tab]').nth(2).click();
+  await wait(600);
+  const openRead = () => app.locator('.rows button').filter({ hasText: cards.maps.title }).click();
+  await openRead();
+  await wait(1400);
   const summaryCards = ['maps', 'theme', 'command', 'video', 'audio'].map((key) => [key, cards[key]]);
   for (const [key, card] of summaryCards) {
     await stage('log', `<span class="a">${card.asker}</span>  get_card ${made[key].card_id}`, 'call');
@@ -335,7 +343,15 @@ async function record(browser, dir, lang) {
       : conditions
         ? `\n    has_conditions: <span class="v">true</span>\n    reasons: <span class="s">${esc(JSON.stringify(reasons))}</span>`
         : '';
+    // 画面は 15 秒ごとの読み直しを待たずに、すぐ読み直させる
+    await inApp(() => document.dispatchEvent(new Event('visibilitychange')));
     await stage('log', `  <span class="c">→</span> ${read.status}  approved: <span class="v">${approved}</span>${extra}`);
+    // 詳細は開き直すと新しい内容になる。緊急のカードを読んだ直後に開き直して、「確認済み」を見せる
+    if (key === 'maps') {
+      await app.locator('.close').click();
+      await wait(250);
+      await openRead();
+    }
     await wait(320);
   }
   await wait(1800);

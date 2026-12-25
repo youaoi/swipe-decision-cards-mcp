@@ -103,8 +103,8 @@ async function capture(browser, lang, dir) {
   // 回答済みの一覧：AI がまだ読んでいない回答と、読んだ回答が混ざっているところ
   const answeredCards = (await agent.call('list_cards', { project: 'trail-app' })).cards.filter((card) => card.status === 'answered');
   for (const card of answeredCards) await agent.call('get_card', { card_id: card.card_id ?? card.id });
-  // 「AI 既読」の表示が切れないように、一覧だけ少し広い画面で撮る（縦横比は同じ）
-  await page.setViewportSize({ width: 440, height: 880 });
+  // 「AI 未読」（英語は Unread by AI）の表示が切れないように、一覧だけ広い画面で撮る（縦横比は同じ）
+  await page.setViewportSize({ width: 500, height: 1000 });
   await page.reload();
   await page.waitForSelector('nav button');
   await settle(page);
@@ -149,6 +149,15 @@ async function capture(browser, lang, dir) {
     video.onseeked = resolve;
     video.currentTime = 0.8;
   }))));
+  // 止めて撮るので、シークバーと時刻の表示もコマの位置に合わせる
+  await page.evaluate(() => {
+    for (const range of document.querySelectorAll('.viewer input[type=range]')) {
+      range.value = String(Number(range.min || 0) + (0.8 / 2.5) * (Number(range.max || 100) - Number(range.min || 0)));
+    }
+    for (const el of document.querySelectorAll('.viewer *')) {
+      if (!el.children.length && el.textContent.includes(' / 0:')) el.textContent = '0:00.8 / 0:02.5';
+    }
+  });
   await settle(page, 250);
   await shot('video');
   await compare(TEXT[lang].audio, 'audio');
