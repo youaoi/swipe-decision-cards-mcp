@@ -30,9 +30,15 @@ test('other links are refused', () => {
     'https://www.figma.com/community/file/123',
     'https://www.canva.com/design/DAFabcdefgh/TokenTokenToken1/edit',
     'https://canva.link/abc',
+    'https://canva.link/abcd/efgh',
+    'https://canva.link.example.com/abcdefgh',
     'javascript:alert(1)',
     '', null, 5,
   ]) assert.equal(parseEmbed(url), null, String(url));
+});
+
+test('Canva の短縮リンクは受け付けるが、埋め込まない', () => {
+  assert.deepEqual(parseEmbed('https://canva.link/abcdefgh12345?x=1#y'), { service: 'Canva', url: 'https://canva.link/abcdefgh12345', src: null });
 });
 
 async function setup(t, options = {}) {

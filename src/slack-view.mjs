@@ -23,8 +23,12 @@ const section = (text) => ({ type: 'section', text: plain(text) });
 const context = (text) => ({ type: 'context', elements: [plain(text)] });
 // 埋め込みのリンク。mrkdwn には、確かめて組み立て直した URL とサービス名だけを入れる
 const embedLinks = (card) => [...(card.embeds ?? []), ...(card.options ?? []), ...(card.references ?? [])]
-  .flatMap((item) => parseEmbed(item.url ?? item.embed_url) ?? [])
-  .map((found, i) => `<${found.url.replaceAll('&', '&amp;')}|${found.service} ${i + 1}>`)
+  .flatMap((item) => {
+    const found = parseEmbed(item.url ?? item.embed_url);
+    return found ? [{ ...found, badge: item.badge }] : [];
+  })
+  // 比較の候補は A・B の印で、どれのリンクか分かるようにする（印は mrkdwn の記号を含まない英数字だけ使う）
+  .map((found, i) => `<${found.url.replaceAll('&', '&amp;')}|${found.service} ${/^\w{1,4}$/.test(found.badge ?? '') ? found.badge : i + 1}>`)
   // Slack の上限を超えると投稿できなくなるので、収まる数だけ出す（残りは Web で）
   .reduce((text, link) => (text.length + link.length + 3 > LIMIT.section ? text : [text, link].filter(Boolean).join(' · ')), '');
 const button = (actionId, text, value, extra = {}) => ({

@@ -240,11 +240,11 @@ const embedItems = (card) => [
   const found = url && parseEmbed(url);
   return found ? [{ ...item, ...found }] : [];
 });
-// 埋め込みを表示するボタンと、アプリで開くリンク。サーバーで無効なら、リンクだけ
+// 埋め込みを表示するボタンと、アプリで開くリンク。サーバーで無効なときと短縮リンクは、リンクだけ
 const embedLinks = (items, open) => items.map((item, i) => h('div', { class: 'embed-row' },
   h('span', { class: 'chip' }, item.service),
   h('span', { class: 'embed-label' }, item.label),
-  state.server?.embeds_available && h('button', { class: 'chip-btn', type: 'button', onclick: () => open(i) }, t('embed.show')),
+  state.server?.embeds_available && item.src && h('button', { class: 'chip-btn', type: 'button', onclick: () => open(i) }, t('embed.show')),
   h('a', { class: 'embed-open', href: item.url, target: '_blank', rel: 'noopener noreferrer' }, t('embed.open'))));
 const projectOf = (slug) => state.projects.find((p) => p.slug === slug);
 const cardById = (id) => state.cards.find((c) => c.id === id);
@@ -2325,7 +2325,8 @@ function openImages(items, url) {
 
 function openEmbeds(items, active, onPick) {
   closeZoomModal();
-  state.zoomClose = openEmbedViewer({ h, icon, t, items, active, onPick, onClose: () => { state.zoomClose = null; } });
+  const shown = items.filter((item) => item.src);
+  state.zoomClose = openEmbedViewer({ h, icon, t, items: shown, active: shown.indexOf(items[active]), onPick, onClose: () => { state.zoomClose = null; } });
 }
 
 // タップやピンチアウトで拡大できるようにする

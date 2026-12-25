@@ -42,7 +42,7 @@ export function openEmbedViewer({ h, icon, t, items, active = 0, onPick, onClose
     pane.frame = h('iframe', {
       src: item.src, title: item.label, sandbox: item.service === 'Canva' ? VIEW_ONLY : SANDBOX, referrerpolicy: 'no-referrer', allow: 'fullscreen',
     });
-    pane.slot.append(pane.frame);
+    pane.slot.replaceChildren(pane.frame);
   }
 
   const title = h('strong', {}, t('embed.title'));
@@ -54,7 +54,11 @@ export function openEmbedViewer({ h, icon, t, items, active = 0, onPick, onClose
     panes.forEach((pane, i) => {
       const shown = both || i === current;
       pane.el.hidden = !shown;
-      if (shown) load(pane, items[i]);
+      // 並べて見せても、ボタンを押していない別のサービスには接続しない
+      if (i === current || (shown && items[i].service === items[current].service)) load(pane, items[i]);
+      else if (shown && !pane.frame && !pane.slot.firstChild) {
+        pane.slot.append(h('button', { class: 'chip-btn embed-load', type: 'button', onclick: () => load(pane, items[i]) }, t('embed.show')));
+      }
       tabs?.children[i]?.setAttribute('aria-selected', String(i === current));
     });
   }

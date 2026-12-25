@@ -32,7 +32,7 @@ const englishRules = (lang) => [
 ].map((rule) => `- ${rule}`).join('\n');
 
 // 文字数の上限は言語で変わるので、接続のたびに組み立てる
-const EMBED_HELP = 'Up to 3 Figma or Canva designs the user can open inside the card. A private Figma file asks the user to log in. Canva can show only designs that are already shared publicly; never change sharing yourself, ask the user. The design can change after approval, so also attach an image of the version to be approved. In blind comparisons the link itself can reveal the source.';
+const EMBED_HELP = 'Up to 3 Figma or Canva designs the user can open inside the card. A private Figma file asks the user to log in. Canva can show only designs that are already shared publicly; never change sharing yourself, ask the user. A canva.link short link is accepted but only opens in the app (it cannot be shown inside the card); pass the /view URL to show it. The design can change after approval, so also attach an image of the version to be approved. In blind comparisons the link itself can reveal the source.';
 
 function toolsFor(lang, guarded, waitCommand = false, embeds = false) {
   const limits = limitsFor(lang);
