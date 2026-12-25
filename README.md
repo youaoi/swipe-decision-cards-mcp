@@ -2,7 +2,7 @@
 
 [English](README.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [한국어](README.ko.md) | [Changelog](CHANGELOG.md)
 
-![swipe-decision-cards-mcp](./assets/cover.jpg)
+![swipe-decision-cards-mcp](./assets/cover.gif)
 
 **Your AI agents queue their questions. You swipe through them when you have a minute.**
 

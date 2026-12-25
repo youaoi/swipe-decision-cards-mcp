@@ -2,7 +2,7 @@
 
 [English](README.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [한국어](README.ko.md) | [Changelog](CHANGELOG.md)
 
-![swipe-decision-cards-mcp](./assets/cover.jpg)
+![swipe-decision-cards-mcp](./assets/cover.gif)
 
 **AI 把需要决策的事项存成卡片，人在有空时滑动回答。**
 

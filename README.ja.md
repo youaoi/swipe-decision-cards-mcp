@@ -2,7 +2,7 @@
 
 [English](README.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [한국어](README.ko.md) | [Changelog](CHANGELOG.md)
 
-![swipe-decision-cards-mcp](./assets/cover.ja.jpg)
+![swipe-decision-cards-mcp](./assets/cover.ja.gif)
 
 **AI は判断事項をカードに溜める。人は空き時間にスワイプして答える。**
 

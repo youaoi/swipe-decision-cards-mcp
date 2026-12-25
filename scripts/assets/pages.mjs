@@ -38,11 +38,12 @@ const COVER = {
     headline: ["Don't stop the AI.", 'Swipe to decide', 'in spare moments.'],
     sub: 'An MCP server with a small web app. Agents queue decisions as cards, and you answer from your phone when you have a minute.',
     gestures: ['Reject', 'Details', 'Approve', 'Compare'],
+    kinds: ['Yes / No', 'Choice', 'Media compare', 'Command', 'Diff', 'Number', 'Date', 'Ranking'],
     setup: 'Recommended setup',
     steps: [
       ['AI agent', 'Creates a card over MCP when it needs your call'],
       ['Card server', 'Runs on your computer and listens on 127.0.0.1 only'],
-      ['Push notification', 'ntfy, Slack, Discord or a JSON webhook pings you'],
+      ['Push notification', 'ntfy, Discord or webhook. Slack can answer, too'],
       ['Private access', 'Tailscale keeps the screen to your own devices'],
       ['Passkey and swipe', 'Log in with Face ID or Touch ID, then answer'],
     ],
@@ -51,11 +52,12 @@ const COVER = {
     headline: ['AIを止めないで', '〜判断は親指で スキマ時間に〜'],
     sub: 'MCP サーバーと小さな Web アプリ。AI は判断事項をカードに溜め、人は空いた時間にスマートフォンで答えます。',
     gestures: ['否認', '詳細', '承認', '比較'],
+    kinds: ['はい／いいえ', '選択', '画像・動画・音声の比較', 'コマンド', 'diff', '数値', '日時', '順位'],
     setup: 'おすすめの構成',
     steps: [
       ['AI エージェント', '判断が必要になったら MCP でカードを作る'],
       ['カードサーバー', '自分の PC で常駐。待ち受けは 127.0.0.1 だけ'],
-      ['プッシュ通知', 'ntfy・Slack・Discord などの Webhook に通知'],
+      ['プッシュ通知', 'ntfy・Discord などに通知。Slack は回答も'],
       ['安全な接続', '画面は Tailscale 内の自分の端末からだけ'],
       ['スワイプで回答', 'パスキー（Face ID / Touch ID）でログイン'],
     ],
@@ -105,12 +107,14 @@ body { word-break: auto-phrase; background: ${COLORS.ink}; color: #fff; display:
 .brand img { width: 32px; height: 32px; }
 .brand img.app { width: 46px; height: 46px; }
 .name { margin-left: 6px; font-size: 27px; color: #b3a5f5; letter-spacing: -.01em; }
-h1 { margin-top: 20px; font-size: ${lang === 'ja' ? 76 : 60}px; line-height: 1.17; font-weight: 800; letter-spacing: ${lang === 'ja' ? '-.01em' : '-.02em'}; }
+h1 { margin-top: 14px; font-size: ${lang === 'ja' ? 76 : 60}px; line-height: 1.17; font-weight: 800; letter-spacing: ${lang === 'ja' ? '-.01em' : '-.02em'}; }
 h1 span { display: block; white-space: nowrap; }
 h1 span:last-child { color: #5fd3a2; ${lang === 'ja' ? 'margin-top: 12px; font-size: 40px; line-height: 1.3; letter-spacing: -.01em;' : ''} }
-.sub { margin-top: 20px; max-width: 630px; font-size: ${lang === 'ja' ? 21 : 23}px; line-height: 1.55; color: #c6c2d3; }
-.gestures { margin-top: 24px; display: flex; gap: 24px; list-style: none; font-size: 22px; font-weight: 700; }
+.sub { margin-top: 14px; max-width: 630px; font-size: ${lang === 'ja' ? 21 : 23}px; line-height: 1.55; color: #c6c2d3; }
+.gestures { margin-top: 20px; display: flex; gap: 24px; list-style: none; font-size: 22px; font-weight: 700; }
 .gestures li { display: flex; align-items: center; gap: 10px; white-space: nowrap; }
+.kinds { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; max-width: 720px; list-style: none; }
+.kinds li { font-size: 14px; padding: 5px 10px; border: 1px solid #47415c; border-radius: 99px; color: #d8d5e4; white-space: nowrap; }
 .dot { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; color: #fff; }
 .phone { position: absolute; padding: 7px; border-radius: 32px; box-shadow: 0 30px 60px rgba(0, 0, 0, .5); }
 .phone img { border-radius: 25px; }
@@ -143,10 +147,11 @@ h1 span:last-child { color: #5fd3a2; ${lang === 'ja' ? 'margin-top: 12px; font-s
       ${gesture('right', COLORS.yes, text.gestures[2])}
       ${gesture('zoom', COLORS.accent, text.gestures[3])}
     </ul>
+    <ul class="kinds">${text.kinds.map((kind) => `<li>${esc(kind)}</li>`).join('')}</ul>
   </div>
-  <div class="phone back"><img src="${shots.deck}"></div>
-  <div class="phone mid"><img src="${shots.right}"></div>
-  <div class="phone front"><img src="${shots.compare}"></div>
+  <div class="phone back"><img src="${shots.swipe}"></div>
+  <div class="phone mid"><img src="${shots.video}"></div>
+  <div class="phone front"><img src="${shots.audio}"></div>
 </div>
 <div class="setup"><h2>${esc(text.setup)}</h2><ol>${text.steps.map(step).join('')}</ol></div>
 `, lang);
