@@ -17,6 +17,7 @@ import {
 } from './rules.mjs';
 import { LANGUAGES, LOCALES, translator } from './web/i18n.js';
 import { findLine, parseDiff } from './web/diff.js';
+import { parseEmbed } from './web/embeds.js';
 import { hasInvisible } from './web/danger.js';
 import { COMMAND_MAX, KINDS, VALUE_KINDS, commandWarnings, dateTimeProblem, needsDetail, parseDateTime, parseNumber, slackApprovable } from './web/kinds.js';
 
@@ -313,6 +314,23 @@ function lineComments(data, input) {
   });
 }
 
+const MAX_EMBEDS = 3;
+
+// Figma・Canva のリンク。指定がなければ空。受け付けないリンクは理由をつけて断る
+function embedLink(value, field) {
+  if (value === undefined || value === null || value === '') return '';
+  const found = parseEmbed(value);
+  if (!found) fail('error.embedUrl', { name: field });
+  return found.url;
+}
+
+// 比較の候補と参照は、ファイルか埋め込みのどちらか一方
+function embedOf(input, field) {
+  const url = embedLink(input?.embed_url, `${field}.embed_url`);
+  if (url && (input.upload_id ?? input.attachment_id)) fail('error.embedBoth', { name: field });
+  return url ? { embed_url: url } : {};
+}
+
 // カードの内容を検証して保存用の形にする
 // changed があれば、そこに含まれる項目だけを今の言語の上限で検査する
 function cardData(input, current, t, changed) {
@@ -343,8 +361,17 @@ function cardData(input, current, t, changed) {
     criteria: [],
     references: [],
     focus_box: null,
+    embeds: [],
     extra_reasons: { approve: [], reject: [], other: [] },
   };
+  if (input.embeds !== undefined && input.embeds !== null) {
+    if (!Array.isArray(input.embeds) || input.embeds.length > MAX_EMBEDS) fail('error.list', { name: 'embeds', max: MAX_EMBEDS });
+    data.embeds = input.embeds.map((item) => {
+      const url = embedLink(item?.url, 'embeds.url');
+      if (!url) fail('error.embedUrl', { name: 'embeds.url' });
+      return { url, label: text(item.label, 'embeds.label', limits.shortText) };
+    });
+  }
   if (data.due_at && Number.isNaN(Date.parse(data.due_at))) fail('error.date');
 
   if (kind === 'choice') {
@@ -388,6 +415,7 @@ function cardData(input, current, t, changed) {
         attachment_id: text(o?.upload_id ?? o?.attachment_id, 'options.upload_id', 40),
         meta: text(o?.meta, 'options.meta', limits.shortText),
         metrics,
+        ...embedOf(o, 'options'),
       };
     });
     const values = data.options.map((o) => o.value);
@@ -405,6 +433,7 @@ function cardData(input, current, t, changed) {
         label: text(r?.label, 'references.label', limits.shortText, { required: true }),
         attachment_id: text(r?.upload_id ?? r?.attachment_id, 'references.upload_id', 40),
         text: text(r?.text, 'references.text', limits.supplement, { multiline: true }),
+        ...embedOf(r, 'references'),
       }));
     }
     if (input.focus_box !== undefined && input.focus_box !== null) {

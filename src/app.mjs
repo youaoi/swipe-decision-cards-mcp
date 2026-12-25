@@ -114,6 +114,8 @@ export async function startApp(options) {
     throw new Error(`Unsupported wait command format: ${waitFormat} (use ${WAIT_COMMAND_FORMATS.join(', ')})`);
   }
   const strict = config.auth === 'strict';
+  // Figma・Canva の埋め込みは、外部の画面を読み込むので、指定したときだけ
+  const embeds = Boolean(config.allowEmbeds);
   // strict では、重要カードは毎回パスキーで承認するので、スワイプ承認は使えない
   const allowHighRiskSwipe = Boolean(config.allowHighRiskSwipe) && !strict;
   const slackConfig = readSlackConfig(config.slack ?? {});
@@ -160,6 +162,7 @@ export async function startApp(options) {
     auth: config.auth,
     get push_public_key() { return push.publicKey; },
     ...(waitFormat ? { wait_command_available: true } : {}),
+    ...(embeds ? { embeds_available: true } : {}),
     ...(webhook ? { answer_webhook_configured: true } : {}),
     ...(slack ? { slack_configured: true, high_risk_slack_available: allowHighRiskSlack } : {}),
   };
@@ -169,6 +172,7 @@ export async function startApp(options) {
     waitCommand: waitFormat ? (cardIds) => waitCommandFor({ cardIds, dataDir: config.dataDir, format: waitFormat, version }) : null,
     needsDevice: () => Boolean(auth) && !sso && auth.count() === 0,
     sharedToSlack: (project) => Boolean(slack?.shares(project)),
+    embeds,
   });
   const web = createWebHttpServer({ store, notifier, push, auth, sso, changes, strict, webUrl, serverInfo });
   let mcpPort;

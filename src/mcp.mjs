@@ -32,7 +32,9 @@ const englishRules = (lang) => [
 ].map((rule) => `- ${rule}`).join('\n');
 
 // 文字数の上限は言語で変わるので、接続のたびに組み立てる
-function toolsFor(lang, guarded, waitCommand = false) {
+const EMBED_HELP = 'Up to 3 Figma or Canva designs the user can open inside the card. A private Figma file asks the user to log in. Canva can show only designs that are already shared publicly; never change sharing yourself, ask the user. The design can change after approval, so also attach an image of the version to be approved. In blind comparisons the link itself can reveal the source.';
+
+function toolsFor(lang, guarded, waitCommand = false, embeds = false) {
   const limits = limitsFor(lang);
   const cardProperties = {
     asker: str('Fixed name of the asking agent (spell it the same every time)'),
@@ -73,6 +75,7 @@ function toolsFor(lang, guarded, waitCommand = false) {
         detail: str('Full text or proposal for compare (use actual newline characters)'),
         badge: str('Short badge label (e.g. A, B, C), up to 4 characters (compare)'),
         upload_id: str('upload_id from create_upload for the image, video or audio of this option (compare)'),
+        ...(embeds ? { embed_url: str('Figma or Canva link shown for this option instead of a file (compare)') } : {}),
         meta: str('Metadata such as model name; hidden while blind is true and card is open (compare)'),
         metrics: { type: 'object', description: 'Map of criterion label to short value (compare)', additionalProperties: { type: 'string' } },
       }, ['value', 'label']),
@@ -88,6 +91,7 @@ function toolsFor(lang, guarded, waitCommand = false) {
       items: object({
         label: str('Reference label'),
         upload_id: str('upload_id from create_upload for the reference image, video or audio'),
+        ...(embeds ? { embed_url: str('Figma or Canva link shown as this reference instead of a file') } : {}),
         text: str('Reference text for diff comparison (use actual newline characters)'),
       }, ['label']),
     },
@@ -99,6 +103,13 @@ function toolsFor(lang, guarded, waitCommand = false) {
       label: str('Optional label for the cropped focus area (focus_box applies to images only)'),
     }, ['x', 'y', 'w', 'h']),
     extra_reasons: { ...reasonsSchema, description: 'Reason choices for this card only (3 in total at most)' },
+    ...(embeds ? {
+      embeds: {
+        type: 'array',
+        description: EMBED_HELP,
+        items: object({ url: str('Figma (design, file, proto, board, slides, deck) or Canva (view or watch) https link'), label: str('Name shown to the user') }, ['url']),
+      },
+    } : {}),
   };
   const attachmentsSchema = {
     type: 'array',
@@ -241,7 +252,7 @@ function answerImages(store, card) {
 }
 
 // 知らない項目や、その種類では表示しない項目を黙って捨てると、人が中身を見ないまま承認できてしまう
-const SCHEMAS = Object.fromEntries(toolsFor('en').map((tool) => [tool.name, tool.inputSchema]));
+const SCHEMAS = Object.fromEntries(toolsFor('en', false, false, true).map((tool) => [tool.name, tool.inputSchema]));
 const CARD_SCHEMA = SCHEMAS.update_card.properties.patch;
 const VALUE_PREDICTION = ['choice', 'compare', 'rank', 'number', 'datetime'];
 const KIND_FIELDS = {
@@ -249,7 +260,20 @@ const KIND_FIELDS = {
   options: ['choice', 'compare', 'rank'], predicted: VALUE_PREDICTION, multi: ['choice', 'compare'],
   blind: ['compare'], match_loudness: ['compare'], criteria: ['compare'], references: ['compare'], focus_box: ['compare'],
 };
-const COMPARE_OPTION_FIELDS = ['detail', 'badge', 'upload_id', 'attachment_id', 'meta', 'metrics'];
+const COMPARE_OPTION_FIELDS = ['detail', 'badge', 'upload_id', 'attachment_id', 'meta', 'metrics', 'embed_url'];
+
+// カードに書かれた埋め込みのリンク
+const embedUrls = (card) => (isObject(card) ? [card.embeds, card.options, card.references]
+  .flatMap((list) => (Array.isArray(list) ? list : []))
+  .flatMap((item) => [item?.url, item?.embed_url].filter(given)) : []);
+
+// 埋め込みは、起動オプションがないと使えない。使おうとした呼び出しは、理由をつけて断る。
+// 有効だったときに保存したリンクは、そのまま送り返せる
+function usesEmbeds(args, stored) {
+  const kept = new Set(embedUrls(stored));
+  return isObject(args) && [args, args.patch, ...(Array.isArray(args.cards) ? args.cards : [])]
+    .some((card) => embedUrls(card).some((url) => !kept.has(url)));
+}
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 // 既定値を埋めて送る呼び出しは通す
 const given = (value) => value !== undefined && value !== null && value !== '' && value !== false
@@ -291,7 +315,7 @@ const summary = (c) => ({
 });
 
 // changes があれば（認証が有効なら）、安全に関わる設定の変更は承認待ちにする
-export function createToolHandler({ store, notifier, changes, webUrl, serverInfo, dataId, needsDevice = () => false, sharedToSlack = () => false, waitCommand = null }) {
+export function createToolHandler({ store, notifier, changes, webUrl, serverInfo, dataId, needsDevice = () => false, sharedToSlack = () => false, waitCommand = null, embeds = false }) {
   const cardUrl = (id) => (webUrl ? `${webUrl}/#card=${id}` : undefined);
   const t = (key, params) => translator(store.language())(key, params);
   // カードを書く言語、その言語の固定ルールと文字数の上限
@@ -300,7 +324,7 @@ export function createToolHandler({ store, notifier, changes, webUrl, serverInfo
     const limits = limitsFor(code);
     return {
       language: { code, name: LANGUAGES[code] },
-      fixed_rules: [t('rules.writeIn'), ...t('rules.fixed', limits), ...(waitCommand ? [t('rules.waitCommand')] : [])],
+      fixed_rules: [t('rules.writeIn'), ...t('rules.fixed', limits), ...(embeds ? [t('rules.embeds')] : []), ...(waitCommand ? [t('rules.waitCommand')] : [])],
       limits: { title: limits.title, question: limits.question, label: limits.label, yes_reason: limits.yesReason },
     };
   };
@@ -353,12 +377,14 @@ export function createToolHandler({ store, notifier, changes, webUrl, serverInfo
       return { ...upload, upload_url: url, curl: `curl -fsS -T <FILE> '${url}'`, expires_in_seconds: 600 };
     },
     create_card: (args) => {
+      if (!embeds && usesEmbeds(args)) fail('error.embedsDisabled');
       checkUnknown(SCHEMAS.create_card, args);
       checkKind(args, args.kind || 'yesno');
       const card = store.createCard(args);
       return { ...announce([card])[0], ...afterCreate([card]) };
     },
     create_cards: (args) => {
+      if (!embeds && usesEmbeds(args)) fail('error.embedsDisabled');
       checkUnknown(SCHEMAS.create_cards, args);
       const { project, guidelines_rev, asker, tag, cards } = args;
       if (!Array.isArray(cards) || !cards.length || cards.length > MAX_CREATE_CARDS || !cards.every(isObject)) {
@@ -387,6 +413,7 @@ export function createToolHandler({ store, notifier, changes, webUrl, serverInfo
     update_card: (args) => {
       checkUnknown(SCHEMAS.update_card, args);
       const { patch, close_reason: closing } = args;
+      if (!embeds && closing === undefined && usesEmbeds(args, store.getCard(args.card_id))) fail('error.embedsDisabled');
       if (closing === undefined && isObject(patch)) checkKind(patch, patch.kind || store.getCard(args.card_id).kind);
       const card = store.updateCard(args);
       if (card.status === 'open') notifier.schedule(card);
@@ -500,9 +527,9 @@ export function baseUrlFrom(headers, publicUrl) {
   return `${local ? 'http' : 'https'}://${host}`;
 }
 
-export function createMcpHttpServer({ store, notifier, changes, serverInfo, apiKeyFile, webUrl, publicMcpUrl, needsDevice, sharedToSlack, waitCommand, version, dataId, log = console.error }) {
+export function createMcpHttpServer({ store, notifier, changes, serverInfo, apiKeyFile, webUrl, publicMcpUrl, needsDevice, sharedToSlack, waitCommand, version, dataId, embeds = false, log = console.error }) {
   const verify = createKeyVerifier(apiKeyFile);
-  const handle = createToolHandler({ store, notifier, changes, webUrl, serverInfo, dataId, needsDevice, sharedToSlack, waitCommand });
+  const handle = createToolHandler({ store, notifier, changes, webUrl, serverInfo, dataId, needsDevice, sharedToSlack, waitCommand, embeds });
 
   function createServer() {
     const server = new Server(
@@ -512,7 +539,7 @@ export function createMcpHttpServer({ store, notifier, changes, serverInfo, apiK
         instructions: `When you need a decision from the user, make a decision card instead of waiting in chat. Read the guidelines with get_project first. Keep working on other things while you wait. Before asking, you can look up similar past answers with search_cards (they are not approval of the current action). Choose kind by decision shape: "yesno" (default) to approve/reject one proposal, "choice" for 2-6 short options, or "compare" (one question per card; give related cards the same tag to group them) when the user needs to compare images, videos, audio, text diffs, or multiple detailed proposals side by side.\n${englishRules(store.language())}`,
       },
     );
-    server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: toolsFor(store.language(), Boolean(changes), Boolean(waitCommand)) }));
+    server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: toolsFor(store.language(), Boolean(changes), Boolean(waitCommand), embeds) }));
     server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
       try {
         const result = handle(request.params.name, request.params.arguments, {

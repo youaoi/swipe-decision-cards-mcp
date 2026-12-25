@@ -213,6 +213,7 @@ npx -y swipe-decision-cards-mcp auth code    # 如果启动时指定了 --data-d
 - 图片可以在全屏查看器中放大：点按附件图片，或在任意图片上双指张开即可打开。用双指、双击或滚轮缩放，拖动平移；对比的两张图片在滑动对比中也一起移动。页面本身无法用双指缩放，文字大小请在设置中选择（按设备保存）。点按下方的倍率标签，会按 1、2、4、8 倍、最大的顺序切换，再回到整张显示。
 - 音频（wav、mp3、m4a、ogg）候选可以试听对比：波形在同一时间轴上排列，切换候选时保持播放位置，拖选的区间可循环播放，默认统一音量（卡片可用 `match_loudness: false` 关闭，也可在画面上切换）。可在同一画面直接选择。其他卡片附带的音频可直接播放
 - 视频候选在同一全屏查看器中对比：并排或滑动对比时同步播放，支持定位、逐帧、0.25～2 倍速、缩放，并可选择播放哪一侧的声音
+- 指定 `--allow-embeds` 后，可以在卡片中查看 Figma 和 Canva 设计（`embeds`，对比卡片用 `embed_url`）。点按“显示”后全屏加载。非公开的 Figma 需要登录查看；Canva 只能显示已公开的设计（非公开的请用“在应用中打开”或附上图片）。批准之后设计仍可能变化
 - 附理由或备注的批准会标记 `has_conditions: true`
 - 用“发送”左侧的按钮，每次回答最多可附 4 张图片（PNG、JPEG、GIF、WebP）。浏览器会将长边缩小到 1024px（可用 `--answer-image-edge` 修改），位置信息等 EXIF 会被去除。`get_card` 以 MCP image 的形式把图片交给 AI（修改回答期间不提供）。附图片的批准视为有条件（`has_conditions`），`gate` 不会执行命令。只能在网页界面附图，不能从 Slack 附图
 - “其他”会把卡片退回给 AI（`returned`），或搁置（`hold`）
@@ -463,6 +464,7 @@ MCP 工具 `search_cards` 会从已确定批准或否决的卡片（包括之后
 | --- | --- | --- |
 | `--allow-high-risk-swipe` | `CARDS_ALLOW_HIGH_RISK_SWIPE=1` | 配合项目设置 `allow_swipe_high_risk`，重要卡片可以一次滑动批准（`command` 卡片除外） |
 | `--allow-high-risk-slack` | `CARDS_ALLOW_HIGH_RISK_SLACK=1` | 在 Slack 的重要卡片上显示批准和否决按钮。即使不指定，管理员和高风险审批人也可以在 Slack 的填写窗口中批准，且无需通行密钥确认（`diff` 卡片以及高风险或带标记的 `command` 卡片除外；`--auth strict` 下不可） |
+| `--allow-embeds` | `CARDS_ALLOW_EMBEDS=1` | 在卡片中显示 Figma 和 Canva 设计。回答页面会加载 figma.com 和 canva.com 的页面（仅在点按“显示”之后），相应服务会知道你打开过 |
 | `--undo-seconds`（短于 5 秒） | `CARDS_UNDO_SECONDS` | 发现误操作并撤销的时间。`0` 时回答会立即对 AI 可见 |
 | `--wait-command` | `CARDS_WAIT_COMMAND=1` | `create_card` 和 `create_cards` 还会返回 `wait_command`。代理在后台运行它，卡片被回答时即可被唤醒（代理需在同一台电脑上运行。默认的 `path` 形式只以只读方式打开数据目录，不需要密钥） |
 | `--auth off` | `CARDS_AUTH=off` | 任何能访问 Web 端口的人（包括本机上的 AI agent）都能阅读、回答卡片并修改设置 |
@@ -586,7 +588,7 @@ npx -y swipe-decision-cards-mcp@latest upgrade --api-key-file api.key --expect-v
 
 已经做到的：
 
-- 卡片文字和附件视为不可信输入。界面从不把它们当作 HTML 渲染，页面内只显示或播放图片、视频和音频
+- 卡片文字和附件视为不可信输入。界面从不把它们当作 HTML 渲染，页面内只显示或播放图片、视频和音频。仅在指定 `--allow-embeds` 时，还会在框架中显示 figma.com 和 canva.com 的页面
 - 拒绝来自其他网页的请求（CSRF、DNS rebinding）
 - 上传 URL 只能使用一次
 - 无需登录即可使用的 Web API 只有通知按钮使用的 `/api/push/act`。它只接受绑定到某一张卡片及其版本的签名令牌（24 小时），仅适用于普通风险的 yes/no 卡片，每张卡片只能回答一次。推送订阅只接受 Apple、Google、Mozilla 和 Microsoft 的推送服务。使用 `--auth slack` 时该 API 一律拒绝，登录前可用的只有 Slack 登录入口（`/auth/slack/start`、`/auth/slack/callback`、`/api/auth/slack/session`）。

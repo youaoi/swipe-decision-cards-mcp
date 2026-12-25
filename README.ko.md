@@ -213,6 +213,7 @@ npx -y swipe-decision-cards-mcp auth code    # --data-dir을 지정해 시작했
 - 이미지는 전체 화면 뷰어에서 확대할 수 있습니다. 첨부 이미지는 탭하고, 모든 이미지는 핀치 아웃으로 엽니다. 핀치, 더블 탭, 휠로 확대하고 드래그로 이동합니다. 비교하는 두 이미지는 전후 슬라이더에서도 함께 움직입니다. 핀치로 페이지 전체를 확대할 수 없으므로 글자 크기는 설정에서 선택하세요(기기별 저장). 아래의 배율 표시를 누르면 1배, 2배, 4배, 8배, 최대 순으로 바뀌고 전체 보기로 돌아갑니다.
 - 오디오(wav, mp3, m4a, ogg) 후보는 들어보고 비교할 수 있습니다. 파형을 같은 시간축에 나란히 표시하고, 재생 위치를 유지한 채 후보를 전환하며, 드래그한 구간을 반복합니다. 음량은 기본으로 맞춥니다(카드의 `match_loudness: false` 로 끌 수 있고, 화면에서도 전환할 수 있습니다). 같은 화면에서 바로 선택할 수 있습니다. 다른 카드에 첨부한 오디오는 그 자리에서 재생됩니다
 - 동영상 후보는 같은 전체 화면 뷰어에서 비교합니다. 나란히 또는 슬라이더로 동기 재생하며, 위치 이동, 프레임 이동, 0.25~2배속, 확대, 소리를 낼 쪽 선택이 가능합니다
+- `--allow-embeds` 를 지정하면 Figma와 Canva 디자인을 카드에서 볼 수 있습니다(`embeds`, 비교 카드는 `embed_url`). “표시”를 누르면 전체 화면으로 불러옵니다. 비공개 Figma는 로그인해서 봅니다. Canva는 이미 공개된 디자인만 표시합니다(비공개는 “앱에서 열기”나 이미지 첨부로). 승인한 뒤에도 디자인은 바뀔 수 있습니다
 - 이유나 메모를 붙인 승인은 `has_conditions: true`가 됩니다
 - “보내기” 왼쪽 버튼으로 답에 이미지(PNG, JPEG, GIF, WebP)를 4장까지 붙일 수 있습니다. 브라우저가 긴 변을 1024px(`--answer-image-edge`로 변경 가능)로 줄이므로 위치 정보 같은 EXIF는 남지 않습니다. `get_card`는 이미지를 MCP image 콘텐츠로 AI에게 전달합니다(답을 바꾸는 동안에는 전달하지 않습니다). 이미지를 붙인 승인은 조건부(`has_conditions`)가 되어 `gate`는 명령을 실행하지 않습니다. 첨부는 웹 화면에서만 할 수 있고 Slack에서는 할 수 없습니다
 - “기타”는 카드를 AI에게 되돌리거나(`returned`) 보류합니다(`hold`)
@@ -463,6 +464,7 @@ MCP 도구 `search_cards`는 승인・반려가 확정된 카드(대응 후에 �
 | --- | --- | --- |
 | `--allow-high-risk-swipe` | `CARDS_ALLOW_HIGH_RISK_SWIPE=1` | 프로젝트 설정 `allow_swipe_high_risk`와 함께, 중요 카드를 한 번의 스와이프로 승인할 수 있게 됩니다(`command` 카드는 제외) |
 | `--allow-high-risk-slack` | `CARDS_ALLOW_HIGH_RISK_SLACK=1` | Slack의 고위험 카드에 승인·거부 버튼을 표시합니다. 지정하지 않아도 관리자와 고위험 승인자는 Slack 입력 화면에서 패스키 확인 없이 승인할 수 있습니다(`diff` 카드와 고위험이거나 표시가 있는 `command` 카드는 제외, `--auth strict`에서는 불가) |
+| `--allow-embeds` | `CARDS_ALLOW_EMBEDS=1` | 카드 안에서 Figma와 Canva 디자인을 표시합니다. 응답 화면이 figma.com과 canva.com의 페이지를 불러오며(“표시”를 누른 뒤에만), 열었다는 사실이 해당 서비스에 전달됩니다 |
 | `--undo-seconds`(5보다 짧게) | `CARDS_UNDO_SECONDS` | 잘못 누른 답변을 되돌리는 시간이 짧아집니다. `0`이면 답변이 바로 AI에게 보입니다 |
 | `--wait-command` | `CARDS_WAIT_COMMAND=1` | `create_card`와 `create_cards`가 `wait_command`도 반환합니다. 에이전트가 백그라운드에서 실행하면 카드에 답이 달릴 때 다시 시작됩니다(에이전트가 같은 컴퓨터에서 실행되어야 합니다. 기본 `path` 형식은 데이터 폴더를 읽기 전용으로 여는 것뿐이며 키는 필요 없습니다) |
 | `--auth off` | `CARDS_AUTH=off` | 이 컴퓨터의 AI 에이전트를 포함해 웹 포트에 접속할 수 있는 누구나 카드를 읽고 답하며 설정을 바꿀 수 있습니다 |
@@ -586,7 +588,7 @@ npx -y swipe-decision-cards-mcp@latest upgrade --api-key-file api.key --expect-v
 
 지키는 것:
 
-- 카드의 글과 첨부는 신뢰할 수 없는 입력으로 다룹니다. 화면에서 HTML로 해석하지 않으며, 화면 안에는 이미지, 동영상, 오디오만 표시·재생합니다
+- 카드의 글과 첨부는 신뢰할 수 없는 입력으로 다룹니다. 화면에서 HTML로 해석하지 않으며, 화면 안에는 이미지, 동영상, 오디오만 표시·재생합니다. `--allow-embeds` 를 지정한 경우에만 figma.com과 canva.com의 페이지도 프레임 안에 표시합니다
 - 다른 웹 페이지에서 온 요청(CSRF, DNS rebinding)은 거절합니다
 - 업로드 URL은 한 번만 쓸 수 있습니다
 - 로그인 없이 쓸 수 있는 웹 API는 알림 버튼이 쓰는 `/api/push/act` 하나뿐입니다. 카드 한 장과 버전에 묶인 서명 토큰(24시간)만 받으며, 일반 중요도의 yes/no 카드에만 쓸 수 있고 카드당 한 번만 답할 수 있습니다. 푸시 구독은 Apple, Google, Mozilla, Microsoft의 푸시 서비스만 받습니다. `--auth slack`에서는 이 API가 항상 거부되며, 로그인 전에 쓸 수 있는 것은 Slack 로그인 경로(`/auth/slack/start`, `/auth/slack/callback`, `/api/auth/slack/session`)입니다.

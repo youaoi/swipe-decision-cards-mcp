@@ -4,6 +4,8 @@ import { actionChallenge, createPasskey, getPasskey, supported } from '/passkey.
 import { attachSwipe, playSwipe, settle } from '/swipe.js';
 import { openViewer } from '/viewer.js';
 import { openCompareAudio } from '/audio.js';
+import { openEmbedViewer } from '/embed-viewer.js';
+import { parseEmbed } from '/embeds.js';
 import { guardPageZoom } from '/zoom.js';
 import { detectDanger, markParts, visible } from '/danger.js';
 import { fileStates, parseDiff } from '/diff.js';
@@ -211,7 +213,10 @@ const attachmentUrl = (card, id) => {
   return att ? fileUrl(card, att) : null;
 };
 const isBlindHidden = (card) => Boolean(card.kind === 'compare' && card.blind && card.status === 'open');
-const compareHasImages = (card) => card.kind === 'compare' && card.options.some((o) => isVisual(attachmentOf(card, o.attachment_id)));
+// 候補を並べる形で出すか。埋め込みだけの候補も並べるが、本文があれば文章の比較にする（差分も出すため）
+const compareHasImages = (card) => card.kind === 'compare'
+  && (card.options.some((o) => isVisual(attachmentOf(card, o.attachment_id)))
+    || (card.options.some((o) => o.embed_url) && !card.options.some((o) => o.detail)));
 // 画像か動画（拡大画面で見比べられるもの）
 const isVisual = (attachment) => attachment?.kind === 'image' || attachment?.kind === 'video';
 // 一覧の小さい表示。動画は最初の場面を出す
@@ -224,6 +229,23 @@ const audioTracks = (card) => (card.kind !== 'compare' ? [] : [
   ...(card.references ?? []).map((r) => ({ option: r, label: r.label })),
 ]).flatMap(({ option, ...track }) => (attachmentOf(card, option.attachment_id)?.kind === 'audio'
   ? [{ ...track, url: attachmentUrl(card, option.attachment_id) }] : []));
+// カードの埋め込みの数（添付、比較の候補と参照）
+const embedCount = (card) => (card.embeds?.length ?? 0)
+  + [...(card.options ?? []), ...(card.references ?? [])].filter((o) => o.embed_url).length;
+// 比較の候補と参照のうち、埋め込みのもの
+const embedItems = (card) => [
+  ...card.options.map((o) => ({ url: o.embed_url, label: o.label, badge: o.badge, value: o.value })),
+  ...(card.references ?? []).map((r) => ({ url: r.embed_url, label: r.label })),
+].flatMap(({ url, ...item }) => {
+  const found = url && parseEmbed(url);
+  return found ? [{ ...item, ...found }] : [];
+});
+// 埋め込みを表示するボタンと、アプリで開くリンク。サーバーで無効なら、リンクだけ
+const embedLinks = (items, open) => items.map((item, i) => h('div', { class: 'embed-row' },
+  h('span', { class: 'chip' }, item.service),
+  h('span', { class: 'embed-label' }, item.label),
+  state.server?.embeds_available && h('button', { class: 'chip-btn', type: 'button', onclick: () => open(i) }, t('embed.show')),
+  h('a', { class: 'embed-open', href: item.url, target: '_blank', rel: 'noopener noreferrer' }, t('embed.open'))));
 const projectOf = (slug) => state.projects.find((p) => p.slug === slug);
 const cardById = (id) => state.cards.find((c) => c.id === id);
 // 一時停止中のプロジェクトのカードは、束にも一覧にも出さない
@@ -289,6 +311,7 @@ function chips(card) {
     card.blocking && chip(t('blocked'), 'warn'),
     card.due_at && chip(t('due', { date: dateText(card.due_at) }), 'warn'),
     card.tag && chip(group ? t('compare.setTag', group) : card.tag, group ? 'set' : ''),
+    embedCount(card) > 0 && chip(t('embed.count', { n: embedCount(card) })),
   );
 }
 
@@ -1440,7 +1463,7 @@ function compareMiniPreview(card) {
       h('div', { class: `compare-mini-grid ${cols}` }, card.options.map((o) => {
         const url = attachmentUrl(card, o.attachment_id);
         const thumb = h('div', { class: 'compare-mini-thumb' },
-          isVisual(attachmentOf(card, o.attachment_id)) ? thumbOf(card, o.attachment_id, o.label) : h('span', { class: 'compare-mini-empty' }, o.badge || '?'),
+          isVisual(attachmentOf(card, o.attachment_id)) ? thumbOf(card, o.attachment_id, o.label) : h('span', { class: 'compare-mini-empty' }, parseEmbed(o.embed_url ?? '')?.service ?? (o.badge || '?')),
           h('span', { class: 'compare-badge' }, o.badge || ''),
           !blind && card.predicted.includes(o.value) && h('span', { class: 'compare-pred' }, t('compare.recommended')));
         if (isVisual(attachmentOf(card, o.attachment_id))) zoomable(thumb, () => openZoomModal(card, o, null));
@@ -2300,6 +2323,11 @@ function openImages(items, url) {
   showViewer({ items, left: Math.max(0, items.findIndex((item) => item.url === url)) });
 }
 
+function openEmbeds(items, active, onPick) {
+  closeZoomModal();
+  state.zoomClose = openEmbedViewer({ h, icon, t, items, active, onPick, onClose: () => { state.zoomClose = null; } });
+}
+
 // タップやピンチアウトで拡大できるようにする
 function zoomable(el, open) {
   el.dataset.zoom = '';
@@ -2370,6 +2398,16 @@ function compareView(card, sheet, onChange) {
         icon('play', 'inline'), t('audio.open')));
     }
 
+    const embeds = embedItems(card);
+    const openRefs = (id) => {
+      const items = imgRefs.map((r) => ({
+        label: r.label, url: attachmentUrl(card, r.attachment_id), video: attachmentOf(card, r.attachment_id).kind === 'video',
+      }));
+      openImages(items, items.find((item) => item.url === attachmentUrl(card, id))?.url);
+    };
+    const canPick = card.status !== 'closed' && sheet.editing;
+    const showEmbed = (i) => openEmbeds(embeds, i, canPick ? pickValue : undefined);
+
     if (hasImages) {
       const cols = card.options.length === 2 || card.options.length === 4 ? 'cols-2' : 'cols-3';
       parts.push(h('div', { class: `compare-grid ${cols}`, role: card.multi ? 'group' : 'radiogroup' },
@@ -2385,7 +2423,8 @@ function compareView(card, sheet, onChange) {
               onclick: () => toggleValue(o.value),
             },
             h('div', { class: 'compare-thumb' },
-              url ? zoomable(thumbOf(card, o.attachment_id, o.label), () => openZoomModal(card, o, sheet, pickValue)) : h('span', { class: 'compare-mini-empty' }, o.badge || '?'),
+              url ? zoomable(thumbOf(card, o.attachment_id, o.label), () => openZoomModal(card, o, sheet, pickValue))
+                : h('span', { class: 'compare-mini-empty' }, parseEmbed(o.embed_url ?? '')?.service ?? (o.badge || '?')),
               h('span', { class: 'compare-badge' }, o.badge || ''),
               !blind && card.predicted.includes(o.value) && h('span', { class: 'compare-pred' }, t('compare.recommended'))),
             h('strong', { class: 'compare-opt-label' }, o.label),
@@ -2395,7 +2434,9 @@ function compareView(card, sheet, onChange) {
               class: 'compare-zoom-btn',
               type: 'button',
               onclick: () => openZoomModal(card, o, sheet, pickValue),
-            }, icon('zoom', 'inline'), t('compare.zoom')));
+            }, icon('zoom', 'inline'), t('compare.zoom')),
+            o.embed_url && embedLinks(embeds.filter((item) => item.value === o.value)
+              .map((item) => ({ ...item, label: '' })), () => showEmbed(embeds.findIndex((item) => item.value === o.value))));
         })));
 
       if (card.focus_box) {
@@ -2412,6 +2453,7 @@ function compareView(card, sheet, onChange) {
               focusCrop(item.url, card.focus_box, item.label, item.badge, () => {
                 const target = item.opt ?? card.options.find((o) => isVisual(attachmentOf(card, o.attachment_id)));
                 if (target) openZoomModal(card, target, sheet, pickValue);
+                else openRefs(item.id);
               })))));
         }
       }
@@ -2424,7 +2466,7 @@ function compareView(card, sheet, onChange) {
         parts.push(h('div', { class: 'compare-refs' }, imgRefs.map((r) => h('button', {
           class: 'compare-ref-btn',
           type: 'button',
-          onclick: () => { if (target) openZoomModal(card, target, sheet, pickValue); },
+          onclick: () => { if (target) openZoomModal(card, target, sheet, pickValue); else openRefs(r.attachment_id); },
         },
         thumbOf(card, r.attachment_id, r.label),
         h('span', {}, r.label)))));
@@ -2437,16 +2479,17 @@ function compareView(card, sheet, onChange) {
           o.desc && h('p', {}, o.desc),
           o.detail && h('p', { class: 'supplement' }, o.detail)))));
       }
-    } else {
+    }
+    // 参照の埋め込み。文章の比較では、候補のものもここに出す
+    const listed = embedLinks(embeds, showEmbed).filter((_, i) => !hasImages || embeds[i].value === undefined);
+    if (listed.length) parts.push(h('div', { class: 'embed-list' }, listed));
+    if (!hasImages) {
       // 候補が画像でも動画でもないカードの、参照の画像と動画
       if (imgRefs.length) {
-        const items = imgRefs.map((r) => ({
-          label: r.label, url: attachmentUrl(card, r.attachment_id), video: attachmentOf(card, r.attachment_id).kind === 'video',
-        }));
-        parts.push(h('div', { class: 'compare-refs' }, imgRefs.map((r, i) => h('button', {
+        parts.push(h('div', { class: 'compare-refs' }, imgRefs.map((r) => h('button', {
           class: 'compare-ref-btn',
           type: 'button',
-          onclick: () => openImages(items, items[i].url),
+          onclick: () => openRefs(r.attachment_id),
         },
         thumbOf(card, r.attachment_id, r.label),
         h('span', {}, r.label)))));
@@ -2813,6 +2856,10 @@ function openSheet(cardId, decision, draft = '', forceEdit = false) {
       .filter((id) => ['image', 'video', 'audio'].includes(attachmentOf(card, id)?.kind)))
     : null;
   const extraAttachments = usedAttachments ? card.attachments.filter((a) => !usedAttachments.has(a.id)) : card.attachments;
+  const cardEmbeds = (card.embeds ?? []).flatMap((e) => {
+    const found = parseEmbed(e.url);
+    return found ? [{ ...found, label: e.label || found.service }] : [];
+  });
   const past = card.history.filter((r) => (r.rev !== card.rev || card.status !== 'open') && r.id !== card.verdict?.response_id);
   let footEl = null;
   if (card.status !== 'closed' && canAnswer(card)) {
@@ -2856,6 +2903,7 @@ function openSheet(cardId, decision, draft = '', forceEdit = false) {
     !canApprove(card) && card.status !== 'closed' && h('p', { class: 'guard' }, icon('lock', 'inline'), t(deniedKey(card))),
     options,
     card.supplement && h('p', { class: 'supplement' }, card.supplement),
+    cardEmbeds.length > 0 && h('div', { class: 'embed-list' }, embedLinks(cardEmbeds, (i) => openEmbeds(cardEmbeds, i))),
     extraAttachments.length > 0 && h('div', { class: 'grid' }, extraAttachments.map((a) => h('figure', { class: a.kind },
       a.kind === 'image'
         ? h('button', { class: 'media-zoom', type: 'button', onclick: () => openImages(imageItems(card), fileUrl(card, a)) }, media(card, a))

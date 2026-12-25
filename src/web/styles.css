@@ -433,6 +433,23 @@ a.button.link { display: flex; align-items: center; justify-content: center; gap
 .compare-mini-item { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .compare-mini-thumb { position: relative; aspect-ratio: 4 / 5; border-radius: 8px; overflow: hidden; border: 1px solid var(--border); background: var(--sunken); display: grid; place-items: center; }
 .compare-mini-thumb img, .compare-mini-thumb video { width: 100%; height: 100%; object-fit: cover; pointer-events: none; }
+.compare-tabs[hidden] { display: none; }
+/* 埋め込みは3件以上になるので、切り替えは1行に並べて横に送る */
+.viewer.embed .compare-tabs:not([hidden]) { display: flex; min-width: 0; overflow-x: auto; }
+.viewer.embed .compare-tabs button { flex: 1 0 auto; max-width: 45vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.embed-list { display: flex; flex-direction: column; gap: 6px; }
+.embed-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.embed-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: calc(12px * var(--text-scale)); font-weight: 700; }
+.embed-label:empty { display: none; }
+.embed-open { display: inline-flex; align-items: center; min-height: 32px; font-size: calc(12px * var(--text-scale)); font-weight: 700; color: var(--other); }
+.embed-stage { flex: 1; min-height: 0; display: flex; gap: 6px; }
+.embed-pane { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.embed-pane[hidden] { display: none; }
+.embed-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.embed-head strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: calc(13px * var(--text-scale)); }
+.embed-slot { flex: 1; min-height: 0; border-radius: 10px; overflow: hidden; background: var(--sunken); }
+.embed-slot iframe { width: 100%; height: 100%; border: 0; }
+.embed-foot { display: flex; justify-content: center; }
 .compare-mini-empty { font-size: calc(16px * var(--text-scale)); font-weight: 800; color: var(--muted); }
 .compare-mini-label { font-size: calc(11px * var(--text-scale)); font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .compare-badge { position: absolute; top: 4px; left: 4px; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 99px; background: rgb(17 20 24 / .82); color: #fff; font-size: calc(11px * var(--text-scale)); font-weight: 800; display: grid; place-items: center; line-height: 1; }

@@ -213,6 +213,7 @@ As soon as you start swiping, the card is covered by a color with the label of t
 - Images open in a full-screen viewer: tap an attached image, or pinch out on any image. Pinch, double-tap or use the wheel to zoom, and drag to move; both images of a comparison move together, also in the Before-After slider. The page itself cannot be zoomed by pinching, so choose the text size in Settings (saved per device). The zoom label at the bottom steps through 1×, 2×, 4×, 8×, the maximum, and back.
 - Audio options (wav, mp3, m4a, ogg) can be compared by ear: waveforms on one time axis, switching between candidates without losing the playback position, looping a dragged section, and loudness matching (on by default; a card can turn it off with `match_loudness: false`, and it can be switched on the screen). Pick the winner from the same screen. Audio attached to other cards plays in place.
 - Video options are compared in the same full-screen viewer: the videos play in sync (side by side or with the slider), with seek, frame stepping, 0.25× to 2× speed, zoom, and sound from the side you choose.
+- With `--allow-embeds`, cards can show Figma and Canva designs (`embeds`, or `embed_url` in compare cards). Tap Show to load one full screen. A private Figma file asks you to log in; Canva shows only designs that are already public (use Open in app, or attach an image, for private ones). A design can change after you approve it.
 - Approving with a reason or a note sets `has_conditions: true`.
 - Up to 4 images (PNG, JPEG, GIF, WebP) can be attached to an answer with the button next to "Send". The browser scales them to 1024px on the long side (`--answer-image-edge`), which drops EXIF data such as the location. `get_card` returns them to the agent as MCP image content, not while an answer is being changed. An approval with an image counts as conditional (`has_conditions`), so `gate` does not run the command. Images can be attached on the web screen only, not from Slack.
 - "Other" sends the card back to the agent (`returned`), or holds it (`hold`).
@@ -463,6 +464,7 @@ The cards of the projects you choose can be posted to Slack channels, where only
 | --- | --- | --- |
 | `--allow-high-risk-swipe` | `CARDS_ALLOW_HIGH_RISK_SWIPE=1` | With the project setting `allow_swipe_high_risk`, high-risk cards can be approved with a single swipe (except `command` cards) |
 | `--allow-high-risk-slack` | `CARDS_ALLOW_HIGH_RISK_SLACK=1` | Puts Approve and Reject buttons on high-risk cards in Slack. Without it, administrators and high-risk approvers can still approve them in the Slack form, without a passkey (except `diff` cards and `command` cards that are high-risk or highlighted; never with `--auth strict`) |
+| `--allow-embeds` | `CARDS_ALLOW_EMBEDS=1` | Shows Figma and Canva designs inside cards. The web screen then loads pages from figma.com and canva.com (only after you tap Show), and those services can see that you opened them |
 | `--undo-seconds` (less than 5) | `CARDS_UNDO_SECONDS` | The time to notice a wrong answer and undo it. With `0`, the answer is visible to the agent immediately |
 | `--wait-command` | `CARDS_WAIT_COMMAND=1` | `create_card` and `create_cards` also return `wait_command`. The agent runs it in the background and is woken when the card is answered (the agent needs to run on the same computer. With the default `path` format it only opens the data directory read-only, no key needed) |
 | `--auth off` | `CARDS_AUTH=off` | Anyone who can reach the web port, including an agent on this computer, can read and answer cards and change settings |
@@ -586,7 +588,7 @@ What it still cannot prevent:
 
 What it does do:
 
-- Card text and attachments are treated as untrusted input. The UI never renders them as HTML, and only images, videos and audio are shown inline.
+- Card text and attachments are treated as untrusted input. The UI never renders them as HTML, and only images, videos and audio are shown inline. With `--allow-embeds`, the page can also frame figma.com and canva.com, and only those.
 - Requests from other web pages (CSRF, DNS rebinding) are refused.
 - Upload URLs work once.
 - The only web API that works without login is `/api/push/act`, used by the notification buttons. It accepts a signed token for one card and revision (24 hours), only for normal-risk yes/no cards, and each card can be answered once. Push subscriptions are accepted only for the push services of Apple, Google, Mozilla and Microsoft. With `--auth slack` it is always refused; what works before login there is the Slack login (`/auth/slack/start`, `/auth/slack/callback`, `/api/auth/slack/session`).

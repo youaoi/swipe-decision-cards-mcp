@@ -80,6 +80,8 @@ const HELP = `Usage: swipe-decision-cards-mcp --api-key-file <path> [options]
   --allow-high-risk-swipe  Risky: allow approving high-risk cards by swiping (CARDS_ALLOW_HIGH_RISK_SWIPE=1)
   --slack-config <path>    Post cards to Slack and let listed users answer (CARDS_SLACK_CONFIG). Also needs
                            CARDS_SLACK_BOT_TOKEN and CARDS_SLACK_APP_TOKEN. See docs/slack.md
+  --allow-embeds           Show Figma and Canva designs inside cards (CARDS_ALLOW_EMBEDS=1).
+                           The web screen then loads pages from figma.com and canva.com.
   --allow-high-risk-slack  Risky: put Approve and Reject buttons on high-risk cards in Slack
                            (CARDS_ALLOW_HIGH_RISK_SLACK=1). Without it they can still be approved in the
                            Slack form, without a passkey (not with --auth strict)
@@ -130,6 +132,7 @@ try {
       // 安全性を下げる機能は、既定オフの起動オプションにする
       'allow-high-risk-swipe': { type: 'boolean' },
       'allow-high-risk-slack': { type: 'boolean' },
+      'allow-embeds': { type: 'boolean' },
       'slack-config': { type: 'string' },
       'wait-command': { type: 'boolean' },
       out: { type: 'string' },
@@ -406,6 +409,7 @@ const app = await startApp({
     configPath: values['slack-config'] ?? env.CARDS_SLACK_CONFIG,
   },
   allowHighRiskSlack: values['allow-high-risk-slack'] ?? env.CARDS_ALLOW_HIGH_RISK_SLACK === '1',
+  allowEmbeds: values['allow-embeds'] ?? env.CARDS_ALLOW_EMBEDS === '1',
   // 秘密は、プロセス一覧に出ないように、環境変数だけで受け取る
   answerWebhook: {
     url: values['answer-webhook-url'] ?? env.CARDS_ANSWER_WEBHOOK_URL,

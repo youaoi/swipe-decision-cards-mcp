@@ -1,5 +1,6 @@
 // Slack に出すメッセージと入力画面を、カードから組み立てる。
 // カードの文は AI が書くので、すべて plain_text にする（メンションやリンク記法にならない）。
+import { parseEmbed } from './web/embeds.js';
 import { translator } from './web/i18n.js';
 import { visible } from './web/danger.js';
 import { fileStates, parseDiff } from './web/diff.js';
@@ -20,6 +21,12 @@ export const clip = (value, max) => {
 const plain = (text, max = LIMIT.section) => ({ type: 'plain_text', text: clip(text, max), emoji: false });
 const section = (text) => ({ type: 'section', text: plain(text) });
 const context = (text) => ({ type: 'context', elements: [plain(text)] });
+// 埋め込みのリンク。mrkdwn には、確かめて組み立て直した URL とサービス名だけを入れる
+const embedLinks = (card) => [...(card.embeds ?? []), ...(card.options ?? []), ...(card.references ?? [])]
+  .flatMap((item) => parseEmbed(item.url ?? item.embed_url) ?? [])
+  .map((found, i) => `<${found.url.replaceAll('&', '&amp;')}|${found.service} ${i + 1}>`)
+  // Slack の上限を超えると投稿できなくなるので、収まる数だけ出す（残りは Web で）
+  .reduce((text, link) => (text.length + link.length + 3 > LIMIT.section ? text : [text, link].filter(Boolean).join(' · ')), '');
 const button = (actionId, text, value, extra = {}) => ({
   type: 'button', action_id: actionId, text: plain(text, LIMIT.button), value, ...extra,
 });
@@ -224,6 +231,8 @@ export function messageFor(card, project, { lang, webUrl, allowHighRisk, strict 
       : card.supplement));
   }
   if (card.attachments.length) blocks.push(context(t('slack.attachments', { count: card.attachments.length })));
+  const links = embedLinks(card);
+  if (links) blocks.push({ type: 'context', elements: [{ type: 'mrkdwn', text: links }] });
 
   const reply = card.messages.at(-1);
   if (reply) blocks.push(section(t('slack.reply', { text: reply.text })));

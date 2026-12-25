@@ -14,6 +14,7 @@ import { ANSWER_IMAGE_MAX_BYTES } from './rules.mjs';
 import { registerUrl } from './setup-qr.mjs';
 import { needsDetail } from './web/kinds.js';
 import { LANGUAGES, translator } from './web/i18n.js';
+import { FRAME_SOURCES } from './web/embeds.js';
 
 const webDir = path.join(path.dirname(fileURLToPath(import.meta.url)), 'web');
 
@@ -34,6 +35,8 @@ const STATIC = {
     [`/locales/${code}.js`, [`locales/${code}.js`, 'text/javascript; charset=utf-8']])),
   '/styles.css': ['styles.css', 'text/css; charset=utf-8'],
   '/sw.js': ['sw.js', 'text/javascript; charset=utf-8'],
+  '/embeds.js': ['embeds.js', 'text/javascript; charset=utf-8'],
+  '/embed-viewer.js': ['embed-viewer.js', 'text/javascript; charset=utf-8'],
   '/icon.svg': ['icon.svg', 'image/svg+xml'],
   '/apple-touch-icon.png': ['apple-touch-icon.png', 'image/png'],
   '/icon-192.png': ['icon-192.png', 'image/png'],
@@ -48,6 +51,11 @@ const SECURITY_HEADERS = {
   'cross-origin-resource-policy': 'same-origin',
   'cache-control': 'no-store',
 };
+
+// 画面の HTML だけに使う。埋め込みを許すときは、決まった先の枠を足す
+const pageHeaders = (embeds) => (embeds
+  ? { ...SECURITY_HEADERS, 'content-security-policy': `${SECURITY_HEADERS['content-security-policy']}; frame-src ${FRAME_SOURCES.join(' ')}` }
+  : SECURITY_HEADERS);
 
 // 画面から変えられる項目。これ以外は受け付けない（プロジェクトの作成は MCP だけ）
 const PROJECT_FIELDS = [
@@ -154,6 +162,8 @@ export function createWebHttpServer({ store, notifier, push, auth, sso = null, c
     const assets = Object.keys(STATIC).filter((p) => p !== '/sw.js');
     const hash = crypto.createHash('sha256');
     for (const p of [...assets, '/sw.js']) hash.update(fs.readFileSync(path.join(webDir, STATIC[p][0])));
+    // 画面の CSP が変わるので、埋め込みの有無でもキャッシュを入れ替える
+    if (serverInfo.embeds_available) hash.update('embeds');
     const source = fs.readFileSync(path.join(webDir, 'sw.js'), 'utf8')
       .replace('__VERSION__', hash.digest('hex').slice(0, 16))
       .replace('__ASSETS__', JSON.stringify(assets));
@@ -529,7 +539,7 @@ export function createWebHttpServer({ store, notifier, push, auth, sso = null, c
       const asset = STATIC[pathname];
       if (asset) {
         const [name, type] = asset;
-        res.writeHead(200, { ...SECURITY_HEADERS, 'content-type': type });
+        res.writeHead(200, { ...(type.startsWith('text/html') ? pageHeaders(serverInfo.embeds_available) : SECURITY_HEADERS), 'content-type': type });
         return res.end(fs.readFileSync(path.join(webDir, name)));
       }
     }
