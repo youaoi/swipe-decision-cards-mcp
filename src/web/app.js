@@ -1612,7 +1612,7 @@ const NUDGE_COOLDOWN_MS = 10 * 60_000;
 // 回答待ちがすべてなくなったときだけ、知らせる対象を返す。ready は今押して送れるもの。
 // settling は、取り消せる回答が含まれていて、押すと確定すること
 function nudgeState() {
-  const none = { targets: [], ready: [], next: 0, done: false, settling: false };
+  const none = { targets: [], ready: [], batch: [], next: 0, done: false, settling: false };
   if (!state.server.t3_notify_available || activeCards().some((c) => c.status === 'open')) return none;
   const now = Date.now() + state.clockSkew;
   const targets = activeCards().filter((c) => c.t3_thread && c.receipt?.unread);
@@ -1622,19 +1622,22 @@ function nudgeState() {
   const locked = undoable.some((c) => state.me && !state.me.admin && c.verdict?.by?.id !== state.me.id);
   const ready = locked ? [] : targets.filter((c) => cooling(c) <= now);
   const later = targets.flatMap((c) => [c.receipt.ready_at ?? 0, cooling(c)]).filter((at) => at > now);
+  // 1回で送れるのは100件まで。文言は、実際に送る分で決める
+  const batch = ready.slice(0, 100);
   return {
     targets,
     ready,
+    batch,
     next: later.length ? Math.min(...later) : 0,
     done: !ready.length && !undoable.length && targets.length > 0 && targets.every((c) => c.receipt.nudged_at),
-    settling: ready.some((c) => undoable.includes(c)),
+    settling: batch.some((c) => undoable.includes(c)),
   };
 }
 
 let nudgeTimer = 0;
 
 function nudgePanel() {
-  const { targets, ready, next, done, settling } = nudgeState();
+  const { targets, batch, ready, next, done, settling } = nudgeState();
   clearTimeout(nudgeTimer);
   if (!targets.length) return null;
   // 取り消しの時間や再送の間隔が過ぎたら、押せる状態にする
@@ -1650,7 +1653,7 @@ function nudgePanel() {
     h('button', {
       class: 'button primary',
       disabled: state.nudging || !ready.length,
-      onclick: () => sendNudge(ready.slice(0, 100), settling),
+      onclick: () => sendNudge(batch, settling),
     }, t(state.nudging ? 'nudge.sending' : done ? 'nudge.done' : settling ? 'nudge.settle' : 'nudge.button')),
     h('p', { class: 'note' }, t('nudge.count', { count: targets.length })));
 }

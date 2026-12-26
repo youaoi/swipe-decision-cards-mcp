@@ -102,6 +102,18 @@ test('取り消し、内容の更新、確定前のクローズは送らず、�
   assert.equal(sent.length, 2);
 });
 
+test('早く確定した回答は、取り消しの時間を待たずに送る', async (t) => {
+  const { store, sent, create, later } = setup(t);
+  const card = create();
+  const { response_id: responseId } = store.answer(card.id, { rev: 1, decision: 'approve' });
+  await later(1000);
+  store.settle(card.id, responseId);
+  await later(100);
+  assert.deepEqual(sent.map((s) => JSON.parse(s.body).data.response_id), [responseId]);
+  await later(60_000);
+  assert.equal(sent.length, 1);
+});
+
 test('失敗は同じ id で5回まで送り、URL をログに出さない', async (t) => {
   const { store, sent, logs, create, later } = setup(t, () => 500);
   const card = create();

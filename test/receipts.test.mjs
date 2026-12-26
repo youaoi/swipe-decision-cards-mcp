@@ -108,6 +108,20 @@ test('settle ends the undo time and sends the notification', async (t) => {
   assert.equal((await call('get_card', { card_id: id })).status, 'answered');
 });
 
+test('settle also ends the undo time of the answer that was changed before it', async (t) => {
+  const t3 = fakeT3();
+  const { app, call, make, answer, nudge } = await setup(t, { ...t3.options, undoSeconds: 30 });
+  const id = await make({ t3_thread: 'thread-1' });
+  const { response_id: first } = answer(id, 'reject');
+  answer(id);
+  assert.deepEqual((await nudge([id], { settle: true })).sent, [id]);
+  const read = await call('get_card', { card_id: id });
+  assert.equal(read.verdict.changing, undefined);
+  assert.equal(read.verdict.approved, true);
+  assert.equal(app.store.getCard(id, 'human').receipt.unread, false);
+  assert.throws(() => app.store.undo(id, first), /./);
+});
+
 test('answers from before read receipts are not unread', async (t) => {
   const { app, make, answer, receipt } = await setup(t);
   const id = await make();

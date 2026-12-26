@@ -1293,12 +1293,14 @@ export function createStore({
     return { card: getCard(cardId, 'human') };
   }
 
-  // 取り消し可能な時間を今で終えて、回答を確定する。確定済みや取り消し済みなら何もしない
+  // 取り消し可能な時間を今で終えて、回答を確定する。確定済みや取り消し済みなら何もしない。
+  // 同じ版の、答え直す前の回答も一緒に確定する（残すと、いつまでも「答え直し中」に見える）
   function settle(cardId, responseId) {
     const { db } = locate(cardId);
     const at = now();
-    const result = db.prepare('UPDATE responses SET effective_at = ? WHERE id = ? AND card_id = ? AND undone_at IS NULL AND effective_at > ?')
-      .run(at, Number(responseId), cardId, at);
+    const result = db.prepare(`UPDATE responses SET effective_at = ?
+      WHERE card_id = ? AND card_rev = (SELECT card_rev FROM responses WHERE id = ?) AND id <= ? AND undone_at IS NULL AND effective_at > ?`)
+      .run(at, cardId, Number(responseId), Number(responseId), at);
     if (result.changes) changed(cardId);
   }
 
@@ -1374,7 +1376,12 @@ export function createStore({
     const result = system.prepare(`INSERT OR IGNORE INTO answer_events(id, card_id, rev, response_id, due_at, created_at)
       VALUES(?,?,?,?,?,?)`)
       .run(`msg_${randomId(16)}`, cardId, response.card_rev, response.id, response.effective_at, now());
-    return result.changes ? response.effective_at : null;
+    if (result.changes) return response.effective_at;
+    // 早く確定した回答は、送る時刻も早める。一度でも送ろうとしたもの（再送待ち）は変えない
+    const earlier = system.prepare(`UPDATE answer_events SET due_at = ?
+      WHERE card_id = ? AND response_id = ? AND sent_at IS NULL AND attempts = 0 AND due_at > ?`)
+      .run(response.effective_at, cardId, response.id, response.effective_at);
+    return earlier.changes ? response.effective_at : null;
   }
   const dueAnswerEvents = () =>
     system.prepare('SELECT * FROM answer_events WHERE sent_at IS NULL AND due_at <= ? ORDER BY created_at, rowid').all(now());
