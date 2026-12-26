@@ -502,7 +502,7 @@ a.button.link { display: flex; align-items: center; justify-content: center; gap
 .compare-opt-label { font-size: calc(12px * var(--text-scale)); line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .compare-meta { font-size: calc(11px * var(--text-scale)); color: var(--other); font-weight: 700; }
 .compare-desc { font-size: calc(11px * var(--text-scale)); color: var(--text2); line-height: 1.4; }
-.compare-zoom-btn { display: inline-flex; align-items: center; justify-content: center; gap: 3px; width: 100%; padding: 5px 4px; border-radius: 8px; background: var(--sunken); color: var(--text2); font-size: calc(11px * var(--text-scale)); font-weight: 700; transition: background-color .15s ease, transform .12s cubic-bezier(.2, .8, .2, 1); }
+.compare-zoom-btn { margin-top: auto; display: inline-flex; align-items: center; justify-content: center; gap: 3px; width: 100%; padding: 5px 4px; border-radius: 8px; background: var(--sunken); color: var(--text2); font-size: calc(11px * var(--text-scale)); font-weight: 700; transition: background-color .15s ease, transform .12s cubic-bezier(.2, .8, .2, 1); }
 .compare-zoom-btn:active { transform: scale(.96); }
 
 .focus-section { display: flex; flex-direction: column; gap: 6px; padding: 8px; border-radius: 12px; background: var(--sunken); }

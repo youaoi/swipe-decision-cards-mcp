@@ -1293,6 +1293,15 @@ export function createStore({
     return { card: getCard(cardId, 'human') };
   }
 
+  // 取り消し可能な時間を今で終えて、回答を確定する。確定済みや取り消し済みなら何もしない
+  function settle(cardId, responseId) {
+    const { db } = locate(cardId);
+    const at = now();
+    const result = db.prepare('UPDATE responses SET effective_at = ? WHERE id = ? AND card_id = ? AND undone_at IS NULL AND effective_at > ?')
+      .run(at, Number(responseId), cardId, at);
+    if (result.changes) changed(cardId);
+  }
+
   // ---- Slack に出したメッセージ ----
 
   // 閉じていないカードの id。Slack にまだ出していないものを探す
@@ -1492,7 +1501,7 @@ export function createStore({
     language, listProjects, getProject, updateProject, getSettings, updateSettings, pendingNotifications, postpone,
     createUpload, claimUpload, finishUpload, attachmentFile, addAnswerImage,
     getCard, markRead, reserveNudge, listCards, createCard, createCards, updateCard, replyCard, answeredSince, now, repairCardIndex,
-    answer, undo, subscribe,
+    answer, undo, settle, subscribe,
     queueAnswerEvent, dueAnswerEvents, markAnswerEvent, postponeAnswerEvent, retryAnswerEvent, expireAnswerEvents,
     enqueue, dueNotifications, markNotified, retryNotification, sweepUploads, sweepHistory, close,
     secret, listPushSubscriptions, getPushSubscription, savePushSubscription, setPushMode,

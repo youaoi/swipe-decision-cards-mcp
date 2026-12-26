@@ -305,6 +305,7 @@ export default {
   'rules.t3Thread': 'T3 Code で動いているときは、どのカードにも t3_thread に自分のスレッド ID（環境変数 T3CODE_THREAD_ID）を渡す。回答は必ず get_card で読む。読むまでユーザーには未読と表示され、未読のカード ID がスレッドに送られることがある。ID は `echo $T3CODE_THREAD_ID` の出力をそのまま使い、フォルダ名などから作ったり推測したりしない。',
   'nudge.message': ({ ids }) => `【判断カード】回答がそろいました。未読のカード: ${ids}。それぞれ get_card で回答を読んで、従ってください。`,
   'nudge.button': '回答済みを連絡',
+  'nudge.settle': '確定してAIに連絡',
   'nudge.sending': '連絡中…',
   'nudge.done': '連絡しました',
   'nudge.count': ({ count }) => `AI が未読の回答 ${count} 件`,

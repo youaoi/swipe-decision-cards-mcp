@@ -303,6 +303,7 @@ export default {
   'rules.t3Thread': 'In T3 Code, pass your thread id (the T3CODE_THREAD_ID environment variable) as t3_thread on every card. Read each answer with get_card: until you do, the user sees it as unread and may send your thread the unread card ids. Use the output of `echo $T3CODE_THREAD_ID` as is; never build the id from a folder name or guess it.',
   'nudge.message': ({ ids }) => `[Decision cards] The user has answered. You have not read these cards yet: ${ids}. Read each one with get_card and follow the answer.`,
   'nudge.button': 'Tell AI answers are ready',
+  'nudge.settle': 'Confirm and tell AI',
   'nudge.sending': 'Sending…',
   'nudge.done': 'Told AI',
   'nudge.count': ({ count }) => `Answers the AI has not read: ${count}`,

@@ -303,6 +303,7 @@ export default {
   'rules.t3Thread': 'T3 Code 에서 실행 중이면 모든 카드의 t3_thread 에 자신의 스레드 ID(환경 변수 T3CODE_THREAD_ID)를 전달합니다. 답변은 반드시 get_card 로 읽습니다. 읽기 전까지 사용자에게는 읽지 않음으로 표시되며, 읽지 않은 카드 ID 가 스레드로 전송될 수 있습니다. ID 는 `echo $T3CODE_THREAD_ID` 의 출력을 그대로 사용하고, 폴더 이름 등으로 만들거나 추측하지 않습니다.',
   'nudge.message': ({ ids }) => `[결정 카드] 사용자가 답변했습니다. 아직 읽지 않은 카드: ${ids}. 각각 get_card 로 답변을 읽고 따르세요.`,
   'nudge.button': 'AI에 답변 알리기',
+  'nudge.settle': '확정하고 AI에 알리기',
   'nudge.sending': '보내는 중…',
   'nudge.done': '알렸습니다',
   'nudge.count': ({ count }) => `AI가 읽지 않은 답변 ${count}건`,

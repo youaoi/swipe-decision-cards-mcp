@@ -224,7 +224,7 @@ export function createWebHttpServer({ store, notifier, push, auth, sso = null, c
       requests: current.admin ? changes.pending() : [],
       devices: [],
       notices: [],
-      me: { name: current.name, admin: current.admin, roles },
+      me: { id: current.userId, name: current.name, admin: current.admin, roles },
       now: store.now(),
     };
   }
@@ -261,14 +261,20 @@ export function createWebHttpServer({ store, notifier, push, auth, sso = null, c
     return ['quiet_start', 'quiet_end'].some((key) => body[key] !== undefined && body[key] !== settings[key]);
   };
 
-  // 未読の回答を知らせる。知らせるのはカード ID だけで、状態は変えない
-  async function notifyUnread(req, res, cardOf) {
-    const { card_ids: ids } = await readJson(req);
+  // 未読の回答を知らせる。知らせるのはカード ID だけ。
+  // settle: true のときは、取り消し可能な時間内の回答を先に確定する（maySettle は、取り消せる人かを返す）
+  async function notifyUnread(req, res, cardOf, maySettle = () => true) {
+    const { card_ids: ids, settle } = await readJson(req);
     if (!nudger) fail('error.t3Disabled', {}, 404);
     if (!Array.isArray(ids) || !ids.length || ids.length > MAX_NUDGE_CARDS || !ids.every((id) => typeof id === 'string')) {
       fail('error.list', { name: 'card_ids', max: MAX_NUDGE_CARDS });
     }
     const cards = await Promise.all([...new Set(ids)].map(cardOf));
+    if (settle === true) {
+      for (const card of cards) {
+        if (card.t3_thread && card.receipt?.unread && card.receipt.ready_at && maySettle(card)) store.settle(card.id, card.verdict.response_id);
+      }
+    }
     return sendJson(res, 200, await nudger.notify(cards));
   }
 
@@ -350,13 +356,14 @@ export function createWebHttpServer({ store, notifier, push, auth, sso = null, c
       const actor = await sso.checkAnswer(current, card, body.decision);
       return sendJson(res, 200, answered(store.answer(card.id, body, 'web', { actor, expected: body.expected ?? null })));
     }
-    if (pathname === '/api/notify-unread') return notifyUnread(req, res, cardOf);
+    // 回答を取り消せる（確定できる）のは、回答した本人と管理者
+    const mayChange = (card, responseId) => current.admin || card.history.find((r) => r.id === responseId)?.by?.id === current.userId;
+    if (pathname === '/api/notify-unread') return notifyUnread(req, res, cardOf, (card) => mayChange(card, card.verdict.response_id));
     const undo = pathname.match(/^\/api\/cards\/(c_[a-f0-9]+)\/undo$/);
     if (undo) {
       const { response_id: responseId } = await readJson(req);
       const card = await cardOf(undo[1]);
-      // 取り消せるのは、回答した本人と管理者
-      if (!current.admin && card.history.find((r) => r.id === responseId)?.by?.id !== current.userId) {
+      if (!mayChange(card, responseId)) {
         fail('error.adminOnly', {}, 403);
       }
       return sendJson(res, 200, answered(store.undo(undo[1], responseId)));

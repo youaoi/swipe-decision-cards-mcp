@@ -303,6 +303,7 @@ export default {
   'rules.t3Thread': '在 T3 Code 中运行时，每张卡片都要在 t3_thread 中传入自己的线程 ID（环境变量 T3CODE_THREAD_ID）。回答请务必用 get_card 读取。读取之前用户会看到“未读”，并可能把未读卡片的 ID 发送到该线程。ID 请原样使用 `echo $T3CODE_THREAD_ID` 的输出，不要用文件夹名拼接或猜测。',
   'nudge.message': ({ ids }) => `【决策卡片】用户已回答。尚未读取的卡片：${ids}。请逐个用 get_card 读取回答并照办。`,
   'nudge.button': '通知 AI 已回答',
+  'nudge.settle': '确定并通知 AI',
   'nudge.sending': '发送中…',
   'nudge.done': '已通知',
   'nudge.count': ({ count }) => `AI 未读的回答 ${count} 条`,

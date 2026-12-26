@@ -34,9 +34,9 @@ async function setup(t, options = {}) {
   const web = `http://127.0.0.1:${app.webPort}`;
   const make = async (extra) => (await call('create_card', card(extra))).card_id;
   const answer = (id, decision = 'approve') => app.store.answer(id, { rev: app.store.getCard(id).rev, decision, method: 'button' }, 'web');
-  const nudge = async (ids) => {
+  const nudge = async (ids, extra = {}) => {
     const res = await fetch(`${web}/api/notify-unread`, {
-      method: 'POST', headers: { 'content-type': 'application/json', 'x-cards-client': 'web' }, body: JSON.stringify({ card_ids: ids }),
+      method: 'POST', headers: { 'content-type': 'application/json', 'x-cards-client': 'web' }, body: JSON.stringify({ card_ids: ids, ...extra }),
     });
     return { status: res.status, ...(await res.json()) };
   };
@@ -88,6 +88,24 @@ test('an answer that can still be undone is not marked as read', async (t) => {
   assert.ok(receipt(id).ready_at > Date.now());
   assert.equal((await call('get_card', { card_id: id })).status, 'open');
   assert.equal(receipt(id).unread, true);
+});
+
+test('settle ends the undo time and sends the notification', async (t) => {
+  const t3 = fakeT3();
+  const { app, call, make, answer, nudge, receipt } = await setup(t, { ...t3.options, undoSeconds: 30 });
+  const id = await make({ t3_thread: 'thread-1' });
+  const other = await make();
+  const { response_id: responseId } = answer(id);
+  answer(other);
+  assert.deepEqual((await nudge([id])).skipped, [{ card_id: id, reason: 'not_target' }]);
+  assert.ok(receipt(id).ready_at, 'not settled without settle: true');
+
+  assert.deepEqual((await nudge([id, other], { settle: true })).sent, [id]);
+  assert.equal(t3.sent().length, 1);
+  assert.equal(receipt(id).ready_at, undefined);
+  assert.ok(receipt(other).ready_at, 'a card without a thread is left alone');
+  assert.throws(() => app.store.undo(id, responseId), /./);
+  assert.equal((await call('get_card', { card_id: id })).status, 'answered');
 });
 
 test('answers from before read receipts are not unread', async (t) => {

@@ -300,6 +300,23 @@ test('未読の連絡：役割のないプロジェクトのカードが混ざ�
   assert.deepEqual((await post('/api/notify-unread', { card_ids: [mine] }, { token })).body.sent, [mine]);
 });
 
+test('未読の連絡：取り消せる回答を確定できるのは、回答した本人と管理者だけ', async (t) => {
+  const run = async (command, args) => (args[1] === 'show' ? JSON.stringify({ thread: { archived: false, pendingRequestCount: 0 } }) : '');
+  const { app, post, login, make } = await ssoApp(t, { t3Cli: 't3', nudgeIo: { run }, undoSeconds: 30 });
+  const answered = (by) => {
+    const target = make({ t3_thread: 'one' });
+    app.store.answer(target.id, { rev: 1, decision: 'approve', method: 'button' }, 'web', { actor: { id: by, name: by } });
+    return target.id;
+  };
+  const mine = answered('UNORMAL');
+  const theirs = answered('UADMIN');
+  const token = await login('UNORMAL');
+  assert.deepEqual((await post('/api/notify-unread', { card_ids: [mine, theirs], settle: true }, { token })).body.sent, [mine]);
+  assert.ok(app.store.getCard(theirs, 'human').receipt.ready_at, 'the answer of someone else keeps its undo time');
+  const admin = await login('UADMIN');
+  assert.deepEqual((await post('/api/notify-unread', { card_ids: [theirs], settle: true }, { token: admin })).body.sent, [theirs]);
+});
+
 test('POST は、独自ヘッダーと同一オリジンがなければ通らない（ログイン中でも）', async (t) => {
   const { post, login, ticketFor } = await ssoApp(t);
   const token = await login('UADMIN');
@@ -474,7 +491,7 @@ test('/api/state には、役割のないプロジェクトの情報と他人の
   const seen = (await state(normal)).body;
   assert.deepEqual(seen.projects.map((p) => p.slug), ['game']);
   assert.deepEqual(seen.cards.map((c) => c.id), [mine.id]);
-  assert.deepEqual(seen.me, { name: 'unormal', admin: false, roles: { game: 'normal' } });
+  assert.deepEqual(seen.me, { id: 'UNORMAL', name: 'unormal', admin: false, roles: { game: 'normal' } });
   assert.deepEqual([seen.requests, seen.devices, seen.notices], [[], [], []]);
   assert.deepEqual(seen.push.map((p) => p.id), [own.id]);
   assert.equal(seen.server.auth, 'slack');

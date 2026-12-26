@@ -1609,29 +1609,32 @@ function deckView() {
 // サーバーも同じ時間は再送しない
 const NUDGE_COOLDOWN_MS = 10 * 60_000;
 
-// 回答待ちがすべてなくなったときだけ、知らせる対象を返す。ready は今押して送れるもの
+// 回答待ちがすべてなくなったときだけ、知らせる対象を返す。ready は今押して送れるもの。
+// settling は、取り消せる回答が含まれていて、押すと確定すること
 function nudgeState() {
-  const none = { targets: [], ready: [], next: 0, done: false };
+  const none = { targets: [], ready: [], next: 0, done: false, settling: false };
   if (!state.server.t3_notify_available || activeCards().some((c) => c.status === 'open')) return none;
   const now = Date.now() + state.clockSkew;
   const targets = activeCards().filter((c) => c.t3_thread && c.receipt?.unread);
-  const until = (c) => Math.max(c.receipt.ready_at ?? 0, c.receipt.nudged_at ? c.receipt.nudged_at + NUDGE_COOLDOWN_MS : 0);
-  // 取り消せる回答が残っている間は押せない（一部だけを送らないように、そろうまで待つ）
-  const settling = targets.some((c) => c.receipt.ready_at > now);
-  const ready = settling ? [] : targets.filter((c) => until(c) <= now);
-  const later = targets.map(until).filter((at) => at > now);
+  const cooling = (c) => (c.receipt.nudged_at ? c.receipt.nudged_at + NUDGE_COOLDOWN_MS : 0);
+  const undoable = targets.filter((c) => c.receipt.ready_at > now);
+  // 自分で確定できない回答（他の人の回答）が残る間は押せない（一部だけを送らないように、そろうまで待つ）
+  const locked = undoable.some((c) => state.me && !state.me.admin && c.verdict?.by?.id !== state.me.id);
+  const ready = locked ? [] : targets.filter((c) => cooling(c) <= now);
+  const later = targets.flatMap((c) => [c.receipt.ready_at ?? 0, cooling(c)]).filter((at) => at > now);
   return {
     targets,
     ready,
     next: later.length ? Math.min(...later) : 0,
-    done: !ready.length && !settling && targets.length > 0 && targets.every((c) => c.receipt.nudged_at),
+    done: !ready.length && !undoable.length && targets.length > 0 && targets.every((c) => c.receipt.nudged_at),
+    settling: ready.some((c) => undoable.includes(c)),
   };
 }
 
 let nudgeTimer = 0;
 
 function nudgePanel() {
-  const { targets, ready, next, done } = nudgeState();
+  const { targets, ready, next, done, settling } = nudgeState();
   clearTimeout(nudgeTimer);
   if (!targets.length) return null;
   // 取り消しの時間や再送の間隔が過ぎたら、押せる状態にする
@@ -1647,17 +1650,24 @@ function nudgePanel() {
     h('button', {
       class: 'button primary',
       disabled: state.nudging || !ready.length,
-      onclick: () => sendNudge(ready.map((c) => c.id).slice(0, 100)),
-    }, t(state.nudging ? 'nudge.sending' : done ? 'nudge.done' : 'nudge.button')),
+      onclick: () => sendNudge(ready.slice(0, 100), settling),
+    }, t(state.nudging ? 'nudge.sending' : done ? 'nudge.done' : settling ? 'nudge.settle' : 'nudge.button')),
     h('p', { class: 'note' }, t('nudge.count', { count: targets.length })));
 }
 
-async function sendNudge(ids) {
+// settle は、ボタンに「確定して」と出ているときだけ true にする
+async function sendNudge(cards, settle) {
   if (state.nudging) return;
   state.nudging = true;
   render();
   try {
-    const { sent, skipped } = await api('/api/notify-unread', { card_ids: ids });
+    const ids = cards.map((c) => c.id);
+    const { sent, skipped } = await api('/api/notify-unread', { card_ids: ids, ...(settle ? { settle: true } : {}) });
+    // 確定した回答は、もう元に戻せない
+    if (settle) {
+      state.undo = state.undo.filter((u) => !ids.includes(u.cardId));
+      tickUndo();
+    }
     const reasons = ['waiting', 'archived', 'failed', 'busy'].filter((r) => skipped.some((s) => s.reason === r));
     const lines = [sent.length ? t('nudge.sent', { count: sent.length }) : '', ...reasons.map((r) => t(`nudge.${r}`))].filter(Boolean);
     if (lines.length) notify(lines.join(' '));
@@ -2215,7 +2225,7 @@ function renderKey() {
   }
   const nudge = nudgeState();
   return JSON.stringify([
-    common, state.nudging, nudge.targets.map((c) => c.id), nudge.ready.map((c) => c.id), nudge.next, nudge.done, state.view, state.lang, state.project, state.asker, state.complexity, state.listTab, state.page, [...state.choice],
+    common, state.nudging, nudge.targets.map((c) => c.id), nudge.ready.map((c) => c.id), nudge.next, nudge.done, nudge.settling, state.view, state.lang, state.project, state.asker, state.complexity, state.listTab, state.page, [...state.choice],
     [...state.pending], state.loaded, state.projects, state.cards.map((c) => [c.id, c.rev, c.status, c.verdict?.response_id, c.receipt?.unread]),
   ]);
 }
