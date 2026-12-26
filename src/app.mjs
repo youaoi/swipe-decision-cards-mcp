@@ -7,7 +7,7 @@ import { AUTH_MODES, createAuth } from './auth.mjs';
 import { createChanges } from './changes.mjs';
 import { createMcpHttpServer, readKeys } from './mcp.mjs';
 import { createNotifier } from './notify.mjs';
-import { createNudger } from './nudge.mjs';
+import { createNudger, createThreadCheck } from './nudge.mjs';
 import { createPush } from './push.mjs';
 import { interruptedRestore } from './restore-marker.mjs';
 import { createSlackAuth } from './slack-auth.mjs';
@@ -178,6 +178,7 @@ export async function startApp(options) {
     sharedToSlack: (project) => Boolean(slack?.shares(project)),
     embeds,
     t3: Boolean(t3Cli),
+    threadMissing: t3Cli ? createThreadCheck({ command: t3Cli, run: config.nudgeIo?.run }) : null,
   });
   const nudger = t3Cli ? createNudger({ store, command: t3Cli, ...config.nudgeIo }) : null; // nudgeIo はテスト用
   const web = createWebHttpServer({ store, notifier, push, auth, sso, changes, strict, webUrl, serverInfo, nudger });

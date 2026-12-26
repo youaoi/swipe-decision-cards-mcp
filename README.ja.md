@@ -468,7 +468,7 @@ MCP ツール `search_cards` は、承認・否認が確定したカード（対
 | `--allow-high-risk-swipe` | `CARDS_ALLOW_HIGH_RISK_SWIPE=1` | プロジェクト設定 `allow_swipe_high_risk` と合わせて、重要カードを1回のスワイプで承認できるようになる（`command` のカードは除く） |
 | `--allow-high-risk-slack` | `CARDS_ALLOW_HIGH_RISK_SLACK=1` | Slack の重要カードに「承認」「否認」ボタンを出す。指定しなくても、管理者と重要承認者は Slack の入力画面から、パスキーの確認なしに承認できる（`diff` のカードと、重要または印のある `command` のカードは除く。`--auth strict` では不可） |
 | `--allow-embeds` | `CARDS_ALLOW_EMBEDS=1` | カードの中で Figma と Canva のデザインを表示する。回答画面が figma.com と canva.com の画面を読み込む（「表示する」を押した後だけ）。開いたことは各サービスに伝わる |
-| `--t3-cli <path>` | `CARDS_T3_CLI` | 回答画面から、未読のカード ID を T3 Code のスレッドに送れるようになる。カードを見られる人がボタンを押すと、サーバーがこのコマンド（`thread show` と `thread send`）を実行する。文面は固定でカード ID だけを含み、送り先は AI がカードに指定したスレッド |
+| `--t3-cli <path>` | `CARDS_T3_CLI` | 回答画面から、未読のカード ID を T3 Code のスレッドに送れるようになる。カードを見られる人がボタンを押すと、サーバーがこのコマンド（`thread show` と `thread send`）を実行する。文面は固定でカード ID だけを含み、送り先は AI がカードに指定したスレッド。カードの保存時にも `thread show` を実行し、T3 Code にないスレッド ID は拒否する |
 | `--undo-seconds`（5 より短く） | `CARDS_UNDO_SECONDS` | 誤った回答に気づいて取り消す時間。`0` では、回答がその場で AI に見える |
 | `--wait-command` | `CARDS_WAIT_COMMAND=1` | `create_card` と `create_cards` が `wait_command` も返す。エージェントがバックグラウンドで実行すると、カードに回答が付いたときに再開される（エージェントが同じコンピューターで動いている必要がある。既定の `path` の形は、データの場所を読み取り専用で開くだけで、鍵は不要） |
 | `--auth off` | `CARDS_AUTH=off` | このコンピューターの AI を含め、画面のポートに届く人は誰でもカードを読み、回答し、設定を変えられる |

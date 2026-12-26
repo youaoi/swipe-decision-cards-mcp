@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.17.3
+
+- Fixed: with `--t3-cli`, `create_card`, `create_cards` and `update_card` now refuse a `t3_thread` that T3 Code does not know (for example an id built from a folder name), so a notification is no longer lost without anyone noticing. If the `t3` command cannot tell, the card is accepted as before. Thread ids of linked environments are refused too; they could not be notified anyway.
+
 ## 0.17.2
 
 - README: the cover is now a short animation that shows swiping, the video slider and the audio comparison. The screenshots, the flow chart and the demo show the current version, and the Japanese README has a Japanese demo. The app itself is unchanged.

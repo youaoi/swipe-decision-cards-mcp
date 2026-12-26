@@ -468,7 +468,7 @@ MCP 도구 `search_cards`는 승인・반려가 확정된 카드(대응 후에 �
 | `--allow-high-risk-swipe` | `CARDS_ALLOW_HIGH_RISK_SWIPE=1` | 프로젝트 설정 `allow_swipe_high_risk`와 함께, 중요 카드를 한 번의 스와이프로 승인할 수 있게 됩니다(`command` 카드는 제외) |
 | `--allow-high-risk-slack` | `CARDS_ALLOW_HIGH_RISK_SLACK=1` | Slack의 고위험 카드에 승인·거부 버튼을 표시합니다. 지정하지 않아도 관리자와 고위험 승인자는 Slack 입력 화면에서 패스키 확인 없이 승인할 수 있습니다(`diff` 카드와 고위험이거나 표시가 있는 `command` 카드는 제외, `--auth strict`에서는 불가) |
 | `--allow-embeds` | `CARDS_ALLOW_EMBEDS=1` | 카드 안에서 Figma와 Canva 디자인을 표시합니다. 응답 화면이 figma.com과 canva.com의 페이지를 불러오며(“표시”를 누른 뒤에만), 열었다는 사실이 해당 서비스에 전달됩니다 |
-| `--t3-cli <path>` | `CARDS_T3_CLI` | 응답 화면에서 읽지 않은 카드 ID를 T3 Code 스레드로 보낼 수 있게 됩니다. 카드를 볼 수 있는 사람이 버튼을 누르면 서버가 이 명령(`thread show` 와 `thread send`)을 실행합니다. 문구는 고정이며 카드 ID만 담고, 보낼 스레드는 AI가 카드에 지정한 것입니다 |
+| `--t3-cli <path>` | `CARDS_T3_CLI` | 응답 화면에서 읽지 않은 카드 ID를 T3 Code 스레드로 보낼 수 있게 됩니다. 카드를 볼 수 있는 사람이 버튼을 누르면 서버가 이 명령(`thread show` 와 `thread send`)을 실행합니다. 문구는 고정이며 카드 ID만 담고, 보낼 스레드는 AI가 카드에 지정한 것입니다. 카드를 저장할 때도 `thread show` 를 실행하며, T3 Code에 없는 스레드 ID는 거부합니다 |
 | `--undo-seconds`(5보다 짧게) | `CARDS_UNDO_SECONDS` | 잘못 누른 답변을 되돌리는 시간이 짧아집니다. `0`이면 답변이 바로 AI에게 보입니다 |
 | `--wait-command` | `CARDS_WAIT_COMMAND=1` | `create_card`와 `create_cards`가 `wait_command`도 반환합니다. 에이전트가 백그라운드에서 실행하면 카드에 답이 달릴 때 다시 시작됩니다(에이전트가 같은 컴퓨터에서 실행되어야 합니다. 기본 `path` 형식은 데이터 폴더를 읽기 전용으로 여는 것뿐이며 키는 필요 없습니다) |
 | `--auth off` | `CARDS_AUTH=off` | 이 컴퓨터의 AI 에이전트를 포함해 웹 포트에 접속할 수 있는 누구나 카드를 읽고 답하며 설정을 바꿀 수 있습니다 |

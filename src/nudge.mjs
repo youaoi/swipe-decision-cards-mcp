@@ -6,8 +6,8 @@ import { translator } from './web/i18n.js';
 export const NUDGE_COOLDOWN_MS = 10 * 60_000;
 export const MAX_NUDGE_CARDS = 100;
 
-export const runFile = (command, args) => new Promise((resolve, reject) => {
-  execFile(command, args, { timeout: 30_000, maxBuffer: 4 * 1024 * 1024 }, (error, stdout) => {
+export const runFile = (command, args, { timeout = 30_000 } = {}) => new Promise((resolve, reject) => {
+  execFile(command, args, { timeout, maxBuffer: 4 * 1024 * 1024 }, (error, stdout) => {
     if (error) reject(error);
     else resolve(stdout);
   });
@@ -15,6 +15,20 @@ export const runFile = (command, args) => new Promise((resolve, reject) => {
 
 // 同時に動かす t3 の数
 const PARALLEL = 4;
+
+// カードを作るときに、宛先のスレッドがないことだけを見分ける。T3 が停止中などで確かめられないときは、
+// カードを作れるように false を返す。形の悪い ID は、t3 に渡さず保存の検査に任せる
+export function createThreadCheck({ command, run = runFile }) {
+  return async (thread) => {
+    if (!/^[A-Za-z0-9][A-Za-z0-9._:%-]{0,299}$/.test(thread)) return false;
+    try {
+      await run(command, ['thread', 'show', '--json', '--messages', '0', thread], { timeout: 10_000 });
+      return false;
+    } catch (error) {
+      return /is no longer available/.test(error.message);
+    }
+  };
+}
 
 export function createNudger({ store, command, run = runFile, log = console.error }) {
   let busy = false;

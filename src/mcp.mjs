@@ -64,7 +64,7 @@ function toolsFor(lang, guarded, waitCommand = false, embeds = false, t3 = false
     complexity: { type: 'integer', enum: [1, 2, 3], description: '1 = quick 2 = read the supplement 3 = take time' },
     risk: str('high for anything irreversible such as delete, release or charge', { enum: ['normal', 'high'] }),
     blocking: { type: 'boolean', description: 'Whether your work is blocked until this is answered' },
-    ...(t3 ? { t3_thread: str('Your T3 Code thread id (the value of the T3CODE_THREAD_ID environment variable). If set, the user can tell that thread about answers you have not read yet') } : {}),
+    ...(t3 ? { t3_thread: str('Your T3 Code thread id (the output of `echo $T3CODE_THREAD_ID`; never build it from a folder name or guess it; an id that T3 Code does not know is refused). If set, the user can tell that thread about answers you have not read yet') } : {}),
     due_at: str('Deadline (ISO 8601)'),
     options: {
       type: 'array',
@@ -321,7 +321,7 @@ const summary = (c) => ({
 });
 
 // changes があれば（認証が有効なら）、安全に関わる設定の変更は承認待ちにする
-export function createToolHandler({ store, notifier, changes, webUrl, serverInfo, dataId, needsDevice = () => false, sharedToSlack = () => false, waitCommand = null, embeds = false, t3 = false }) {
+export function createToolHandler({ store, notifier, changes, webUrl, serverInfo, dataId, needsDevice = () => false, sharedToSlack = () => false, waitCommand = null, embeds = false, t3 = false, threadMissing = null }) {
   const cardUrl = (id) => (webUrl ? `${webUrl}/#card=${id}` : undefined);
   const t = (key, params) => translator(store.language())(key, params);
   // カードを書く言語、その言語の固定ルールと文字数の上限
@@ -356,6 +356,26 @@ export function createToolHandler({ store, notifier, changes, webUrl, serverInfo
     ...(waitCommand ? { wait_command: waitCommand(cards.map((card) => card.id)) } : {}),
     ...setup(),
   });
+  // 存在しないスレッド ID を保存すると、通知が届かないまま気づけないので、保存する前に確かめる。
+  // threads はカードごとの t3_thread。確かめるものがなければ、そのまま save を呼ぶ
+  const withThreads = (threads, save, at = false) => {
+    const ids = threads.map((id) => (typeof id === 'string' ? id.trim() : ''));
+    if (!threadMissing || !ids.some(Boolean)) return save();
+    const unique = [...new Set(ids.filter(Boolean))];
+    return Promise.all(unique.map(async (id) => ((await threadMissing(id)) ? id : null))).then((missing) => {
+      const bad = ids.findIndex((id) => id && missing.includes(id));
+      if (bad >= 0) {
+        try {
+          fail('error.t3UnknownThread');
+        } catch (error) {
+          if (at) error.cardAt = bad + 1;
+          throw error;
+        }
+      }
+      return save();
+    });
+  };
+
   const handlers = {
     get_project: ({ project }) => (project
       ? {
@@ -387,8 +407,10 @@ export function createToolHandler({ store, notifier, changes, webUrl, serverInfo
       if (!embeds && usesEmbeds(args)) fail('error.embedsDisabled');
       checkUnknown(SCHEMAS.create_card, args);
       checkKind(args, args.kind || 'yesno');
-      const card = store.createCard(args);
-      return { ...announce([card])[0], ...afterCreate([card]) };
+      return withThreads([args.t3_thread], () => {
+        const card = store.createCard(args);
+        return { ...announce([card])[0], ...afterCreate([card]) };
+      });
     },
     create_cards: (args) => {
       if (!t3 && usesT3(args)) fail('error.t3Disabled');
@@ -411,9 +433,11 @@ export function createToolHandler({ store, notifier, changes, webUrl, serverInfo
           throw error;
         }
       });
-      const created = store.createCards(cards.map((card) => (
-        { ...card, asker: card.asker ?? asker, tag: card.tag ?? tag, project, guidelines_rev })));
-      return { cards: announce(created), ...afterCreate(created) };
+      return withThreads(cards.map((card) => card.t3_thread), () => {
+        const created = store.createCards(cards.map((card) => (
+          { ...card, asker: card.asker ?? asker, tag: card.tag ?? tag, project, guidelines_rev })));
+        return { cards: announce(created), ...afterCreate(created) };
+      }, true);
     },
     get_card: ({ card_id }) => {
       if (changes && String(card_id).startsWith('r_')) return changes.get(card_id);
@@ -433,9 +457,13 @@ export function createToolHandler({ store, notifier, changes, webUrl, serverInfo
       if (!t3 && closing === undefined && usesT3(args) && patch?.t3_thread !== store.getCard(args.card_id).t3_thread) fail('error.t3Disabled');
       if (!embeds && closing === undefined && usesEmbeds(args, store.getCard(args.card_id))) fail('error.embedsDisabled');
       if (closing === undefined && isObject(patch)) checkKind(patch, patch.kind || store.getCard(args.card_id).kind);
-      const card = store.updateCard(args);
-      if (card.status === 'open') notifier.schedule(card);
-      return { card_id: card.id, rev: card.rev, status: card.status };
+      const thread = closing === undefined && patch?.t3_thread;
+      const changed = thread && thread !== store.getCard(args.card_id).t3_thread;
+      return withThreads([changed ? thread : undefined], () => {
+        const card = store.updateCard(args);
+        if (card.status === 'open') notifier.schedule(card);
+        return { card_id: card.id, rev: card.rev, status: card.status };
+      });
     },
     reply_card: (args) => {
       const card = store.replyCard(args);
@@ -545,9 +573,9 @@ export function baseUrlFrom(headers, publicUrl) {
   return `${local ? 'http' : 'https'}://${host}`;
 }
 
-export function createMcpHttpServer({ store, notifier, changes, serverInfo, apiKeyFile, webUrl, publicMcpUrl, needsDevice, sharedToSlack, waitCommand, version, dataId, embeds = false, t3 = false, log = console.error }) {
+export function createMcpHttpServer({ store, notifier, changes, serverInfo, apiKeyFile, webUrl, publicMcpUrl, needsDevice, sharedToSlack, waitCommand, version, dataId, embeds = false, t3 = false, threadMissing = null, log = console.error }) {
   const verify = createKeyVerifier(apiKeyFile);
-  const handle = createToolHandler({ store, notifier, changes, webUrl, serverInfo, dataId, needsDevice, sharedToSlack, waitCommand, embeds, t3 });
+  const handle = createToolHandler({ store, notifier, changes, webUrl, serverInfo, dataId, needsDevice, sharedToSlack, waitCommand, embeds, t3, threadMissing });
 
   function createServer() {
     const server = new Server(
@@ -560,7 +588,7 @@ export function createMcpHttpServer({ store, notifier, changes, serverInfo, apiK
     server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: toolsFor(store.language(), Boolean(changes), Boolean(waitCommand), embeds, t3) }));
     server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
       try {
-        const result = handle(request.params.name, request.params.arguments, {
+        const result = await handle(request.params.name, request.params.arguments, {
           baseUrl: baseUrlFrom(extra.requestInfo?.headers ?? {}, publicMcpUrl),
         });
         const content = [{ type: 'text', text: JSON.stringify(result, null, 2) }];

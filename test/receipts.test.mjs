@@ -46,11 +46,12 @@ async function setup(t, options = {}) {
 }
 
 // show は waiting にあるスレッドだけ、質問待ちを返す
-function fakeT3({ waiting = [], failSend = [] } = {}) {
+function fakeT3({ waiting = [], failSend = [], missing = [] } = {}) {
   const calls = [];
   const run = async (command, args) => {
     calls.push(args);
     const thread = args[1] === 'show' ? args.at(-1) : args[2];
+    if (missing.includes(thread)) throw new Error(`Command failed: t3\nThread ${thread} is no longer available.`);
     if (args[1] === 'show') return JSON.stringify({ thread: { archived: false, pendingRequestCount: waiting.includes(thread) ? 1 : 0 } });
     if (failSend.includes(thread)) throw new Error('down');
     return '';
@@ -118,6 +119,29 @@ test('a thread id that could be read as an option is refused', async (t) => {
   }
 });
 
+test('a thread id that T3 Code does not know is refused when a card is saved', async (t) => {
+  const { app, call, make } = await setup(t, fakeT3({ missing: ['gone'] }).options);
+  assert.match((await call('create_card', card({ t3_thread: 'gone' }))).error, /T3CODE_THREAD_ID/);
+  const { project, guidelines_rev, asker, ...one } = card();
+  const batch = await call('create_cards', {
+    project, guidelines_rev, asker, cards: [{ ...one, t3_thread: 'here' }, { ...one, t3_thread: 'gone' }],
+  });
+  assert.match(batch.error, /2.*T3CODE_THREAD_ID/s);
+  assert.equal((await call('list_cards', {})).cards.length, 0, 'nothing is created');
+
+  const id = await make({ t3_thread: 'here' });
+  assert.match((await call('update_card', { card_id: id, patch: { t3_thread: 'gone' } })).error, /T3CODE_THREAD_ID/);
+  assert.equal(app.store.getCard(id).t3_thread, 'here');
+  assert.equal((await call('update_card', { card_id: id, patch: { t3_thread: 'there' } })).error, undefined);
+  assert.equal(app.store.getCard(id).t3_thread, 'there');
+});
+
+test('a card is accepted when the t3 command cannot tell whether the thread exists', async (t) => {
+  const run = async () => { throw new Error('connect ECONNREFUSED'); };
+  const { make } = await setup(t, { t3Cli: 't3', nudgeIo: { run, log: () => {} } });
+  assert.ok(await make({ t3_thread: 'one' }));
+});
+
 test('unread card ids are sent once to each thread, with a cooldown', async (t) => {
   const t3 = fakeT3();
   const { app, call, make, answer, nudge, receipt } = await setup(t, t3.options);
@@ -168,6 +192,7 @@ test('nothing runs when the thread state cannot be read', async (t) => {
   const { make, answer, nudge } = await setup(t, { t3Cli: 't3', nudgeIo: { run, log: () => {} } });
   const id = await make({ t3_thread: 'one' });
   answer(id);
+  calls.length = 0;
   assert.deepEqual((await nudge([id])).skipped, [{ card_id: id, reason: 'failed' }]);
   assert.deepEqual(calls, ['show']);
 });
@@ -205,6 +230,7 @@ test('the notify route needs a login when auth is on', async (t) => {
   const { make, answer, nudge } = await setup(t, { ...t3.options, auth: 'on' });
   const id = await make({ t3_thread: 'one' });
   answer(id);
+  t3.calls.length = 0; // カードの作成で呼んだ show は数えない
   assert.equal((await nudge([id])).status, 401);
   assert.equal(t3.calls.length, 0);
 });

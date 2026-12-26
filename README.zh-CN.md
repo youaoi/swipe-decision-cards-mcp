@@ -468,7 +468,7 @@ MCP 工具 `search_cards` 会从已确定批准或否决的卡片（包括之后
 | `--allow-high-risk-swipe` | `CARDS_ALLOW_HIGH_RISK_SWIPE=1` | 配合项目设置 `allow_swipe_high_risk`，重要卡片可以一次滑动批准（`command` 卡片除外） |
 | `--allow-high-risk-slack` | `CARDS_ALLOW_HIGH_RISK_SLACK=1` | 在 Slack 的重要卡片上显示批准和否决按钮。即使不指定，管理员和高风险审批人也可以在 Slack 的填写窗口中批准，且无需通行密钥确认（`diff` 卡片以及高风险或带标记的 `command` 卡片除外；`--auth strict` 下不可） |
 | `--allow-embeds` | `CARDS_ALLOW_EMBEDS=1` | 在卡片中显示 Figma 和 Canva 设计。回答页面会加载 figma.com 和 canva.com 的页面（仅在点按“显示”之后），相应服务会知道你打开过 |
-| `--t3-cli <path>` | `CARDS_T3_CLI` | 回答页面可以把未读卡片的 ID 发送到 T3 Code 线程。能看到卡片的人按下按钮时，服务器会执行该命令（`thread show` 和 `thread send`）。消息内容固定，只包含卡片 ID；目标线程由 AI 写在卡片上 |
+| `--t3-cli <path>` | `CARDS_T3_CLI` | 回答页面可以把未读卡片的 ID 发送到 T3 Code 线程。能看到卡片的人按下按钮时，服务器会执行该命令（`thread show` 和 `thread send`）。消息内容固定，只包含卡片 ID；目标线程由 AI 写在卡片上。保存卡片时也会执行 `thread show`，T3 Code 中不存在的线程 ID 会被拒绝 |
 | `--undo-seconds`（短于 5 秒） | `CARDS_UNDO_SECONDS` | 发现误操作并撤销的时间。`0` 时回答会立即对 AI 可见 |
 | `--wait-command` | `CARDS_WAIT_COMMAND=1` | `create_card` 和 `create_cards` 还会返回 `wait_command`。代理在后台运行它，卡片被回答时即可被唤醒（代理需在同一台电脑上运行。默认的 `path` 形式只以只读方式打开数据目录，不需要密钥） |
 | `--auth off` | `CARDS_AUTH=off` | 任何能访问 Web 端口的人（包括本机上的 AI agent）都能阅读、回答卡片并修改设置 |
