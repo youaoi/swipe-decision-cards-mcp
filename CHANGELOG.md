@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.17.4
 
 - Fixed: in the card list, a long asker name no longer makes the whole screen scroll sideways. The filters are now as wide as the selected value where the browser supports it, and shrink otherwise.
 
