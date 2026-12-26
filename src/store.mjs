@@ -1293,14 +1293,17 @@ export function createStore({
     return { card: getCard(cardId, 'human') };
   }
 
-  // 取り消し可能な時間を今で終えて、回答を確定する。確定済みや取り消し済みなら何もしない。
+  // 取り消し可能な時間を今で終えて、回答を確定する。responseId は、今の版の一番新しい回答だけ受け付ける
+  // （権限を確かめた後に取り消しや答え直し、クローズがあったら、何もしない）。
   // 同じ版の、答え直す前の回答も一緒に確定する（残すと、いつまでも「答え直し中」に見える）
   function settle(cardId, responseId) {
-    const { db } = locate(cardId);
+    const { db, row } = locate(cardId);
+    const latest = db.prepare('SELECT id FROM responses WHERE card_id = ? AND card_rev = ? AND undone_at IS NULL ORDER BY id DESC')
+      .get(cardId, row.rev);
+    if (row.closed || latest?.id !== Number(responseId)) return;
     const at = now();
-    const result = db.prepare(`UPDATE responses SET effective_at = ?
-      WHERE card_id = ? AND card_rev = (SELECT card_rev FROM responses WHERE id = ?) AND id <= ? AND undone_at IS NULL AND effective_at > ?`)
-      .run(at, cardId, Number(responseId), Number(responseId), at);
+    const result = db.prepare('UPDATE responses SET effective_at = ? WHERE card_id = ? AND card_rev = ? AND undone_at IS NULL AND effective_at > ?')
+      .run(at, cardId, row.rev, at);
     if (result.changes) changed(cardId);
   }
 

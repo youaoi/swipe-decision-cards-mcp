@@ -122,6 +122,26 @@ test('settle also ends the undo time of the answer that was changed before it', 
   assert.throws(() => app.store.undo(id, first), /./);
 });
 
+test('settle does nothing once the answer was undone, replaced or the card was closed', async (t) => {
+  const { app, make, answer, receipt } = await setup(t, { ...fakeT3().options, undoSeconds: 30 });
+  const id = await make({ t3_thread: 'thread-1' });
+  const { response_id: first } = answer(id, 'reject');
+  const { response_id: second } = answer(id);
+  app.store.settle(id, first);
+  assert.ok(receipt(id).ready_at, 'an answer that was replaced');
+  app.store.undo(id, second);
+  app.store.settle(id, second);
+  assert.ok(receipt(id).ready_at, 'an answer that was undone');
+
+  const other = await make({ t3_thread: 'thread-1' });
+  app.store.settle(id, answer(other).response_id);
+  assert.ok(receipt(id).ready_at, 'an answer of another card');
+
+  app.store.updateCard({ card_id: id, close_reason: 'gone' });
+  app.store.settle(id, first);
+  assert.equal(app.store.getCard(id).verdict ?? null, null, 'a closed card keeps the answer unconfirmed');
+});
+
 test('answers from before read receipts are not unread', async (t) => {
   const { app, make, answer, receipt } = await setup(t);
   const id = await make();
