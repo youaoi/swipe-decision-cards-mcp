@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.17.5
 
 - With `--t3-cli`, you no longer have to wait for the undo countdown: while an answer can still be undone, the button reads "Confirm and tell AI", and pressing it confirms the answer and sends the notification. Only the person who answered (or an admin) can do this.
 - Fixed: in compare cards, the zoom buttons of the options line up even when the descriptions differ in length.
