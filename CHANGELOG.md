@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Fixed: in the card list, a long asker name no longer makes the whole screen scroll sideways. The filters are now as wide as the selected value where the browser supports it, and shrink otherwise.
+
 ## 0.17.3
 
 - Fixed: with `--t3-cli`, `create_card`, `create_cards` and `update_card` now refuse a `t3_thread` that T3 Code does not know (for example an id built from a folder name), so a notification is no longer lost without anyone noticing. If the `t3` command cannot tell, the card is accepted as before. Thread ids of linked environments are refused too; they could not be notified anyway.
