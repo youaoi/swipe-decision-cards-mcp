@@ -113,10 +113,12 @@ test('t3_thread and the notify route are off unless the server has a t3 command'
 });
 
 test('a thread id that could be read as an option is refused', async (t) => {
-  const { call } = await setup(t, fakeT3().options);
+  const t3 = fakeT3();
+  const { call } = await setup(t, t3.options);
   for (const bad of ['--help', '-x', 'a b', 'a;b', 'a\nb']) {
     assert.match((await call('create_card', card({ t3_thread: bad }))).error, /t3_thread/, bad);
   }
+  assert.equal(t3.calls.length, 0, 'never passed to the t3 command');
 });
 
 test('a thread id that T3 Code does not know is refused when a card is saved', async (t) => {

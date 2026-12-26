@@ -83,7 +83,8 @@ const HELP = `Usage: swipe-decision-cards-mcp --api-key-file <path> [options]
   --allow-embeds           Show Figma and Canva designs inside cards (CARDS_ALLOW_EMBEDS=1).
                            The web screen then loads pages from figma.com and canva.com.
   --t3-cli <path>          Path of the t3 command of T3 Code (CARDS_T3_CLI). Adds a button that tells the agent's
-                           thread which answers it has not read. The server runs this command when you press it.
+                           thread which answers it has not read. The server runs this command when
+                           you press it, and when an agent saves a card with a thread id.
   --allow-high-risk-slack  Risky: put Approve and Reject buttons on high-risk cards in Slack
                            (CARDS_ALLOW_HIGH_RISK_SLACK=1). Without it they can still be approved in the
                            Slack form, without a passkey (not with --auth strict)
