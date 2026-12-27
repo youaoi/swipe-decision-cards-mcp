@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.17.6
 
 - With `--wait-command`, you can now stop `create_card` / `create_cards` from returning `wait_command`, for every project or one project at a time, on the settings screen or with `update_settings` / `update_project`. Both are on by default. The `wait` command itself keeps working.
 
