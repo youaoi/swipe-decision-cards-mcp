@@ -126,6 +126,10 @@ test('wait_command の列がないデータは、オンとして移行する', (
   const db = new DatabaseSync(path.join(dir, 'system.sqlite'));
   db.exec('ALTER TABLE projects DROP COLUMN wait_command');
   db.close();
+  // 移行前でも、読み取り専用（wait コマンド）で開ける
+  const readOnly = createStore({ dataDir: dir, readOnly: true });
+  assert.equal(readOnly.getProject('game').wait_command, true);
+  readOnly.close();
   const reopened = createStore({ dataDir: dir, lang: 'en' });
   t.after(() => reopened.close());
   assert.equal(reopened.getProject('game').wait_command, true);

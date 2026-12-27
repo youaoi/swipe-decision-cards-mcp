@@ -97,7 +97,8 @@ const PROJECT_ORDERS = ['recent', 'manual', 'name'];
 const DEFAULT_PROJECT_ORDER = 'recent';
 // 読み取り専用では移行できないので、今の形かどうかだけを確かめる
 const REQUIRED_COLUMNS = {
-  projects: ['slug', 'digest_minutes', ...Object.keys(PROJECT_COLUMNS)],
+  // wait_command は読み取り専用の wait では使わないので、ない形（古い版のデータ）でも開く
+  projects: ['slug', 'digest_minutes', ...Object.keys(PROJECT_COLUMNS).filter((name) => name !== 'wait_command')],
   settings: ['key', 'value'],
   card_index: ['card_id', 'project'],
 };
@@ -592,7 +593,7 @@ export function createStore({
     paused: Boolean(row.paused),
     notify_normal: Boolean(row.notify_normal),
     notify_urgent: Boolean(row.notify_urgent),
-    wait_command: Boolean(row.wait_command),
+    wait_command: row.wait_command !== 0,
     // 起動オプションで許可していなければ、保存済みの設定も効かせない
     allow_swipe_high_risk: allowHighRiskSwipe && Boolean(row.allow_swipe_high_risk),
   };

@@ -138,7 +138,7 @@ export default {
   'project.times': ({ times }) => `Sent at ${times}`,
   'project.safety': 'Safety',
   'project.agent': 'AI integration',
-  'project.waitCommandOff': 'Turned off in the global settings',
+  'project.waitCommandOff': 'Turned off in the General settings',
   'project.risk': 'Approve high-risk cards by swipe and button',
   'project.riskOff': 'While off, open the details to approve',
   'project.riskUnavailable': 'Requires the server option --allow-high-risk-swipe',
