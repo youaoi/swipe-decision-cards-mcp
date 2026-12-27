@@ -82,6 +82,55 @@ test('wait_command は、指定したときだけ create_card が返す', async 
   assert.equal((await on.call('get_settings')).server.wait_command_available, true);
 });
 
+test('wait_command は、全体かプロジェクトの設定がオフなら返さない', async (t) => {
+  const { app, call, create } = await setup(t, { waitCommand: true });
+  const rules = async () => (await call('get_project', { project: 'game' })).fixed_rules.filter((rule) => rule.includes('wait_command')).length;
+  assert.ok((await create()).wait_command);
+  assert.equal(await rules(), 1);
+  assert.equal((await call('get_settings')).settings.wait_command, true);
+
+  // プロジェクトだけオフ。ほかのプロジェクトは返す
+  await call('update_project', { project: 'game', wait_command: false });
+  assert.equal((await create()).wait_command, undefined);
+  assert.equal(await rules(), 0);
+  await call('update_project', { project: 'other' });
+  assert.equal(app.store.getProject('other').wait_command, true);
+
+  // 全体オフは、プロジェクトがオンでも返さない。指定しない項目は変えない
+  await call('update_project', { project: 'game', wait_command: true });
+  await call('update_settings', { wait_command: false });
+  await call('update_settings', { language: 'en' });
+  assert.equal(app.store.getSettings().wait_command, false);
+  assert.equal((await create()).wait_command, undefined);
+  assert.equal(await rules(), 0);
+
+  await call('update_settings', { wait_command: true });
+  assert.ok((await create()).wait_command);
+  assert.throws(() => app.store.updateSettings({ wait_command: 'false' }));
+  assert.throws(() => app.store.updateProject({ project: 'game', wait_command: 0 }));
+
+  // 画面の API でも切り替えられる
+  const post = (path, body) => fetch(`http://127.0.0.1:${app.webPort}${path}`, {
+    method: 'POST', headers: { 'content-type': 'application/json', 'x-cards-client': 'web' }, body: JSON.stringify(body),
+  }).then((res) => res.json());
+  assert.equal((await post('/api/settings', { wait_command: false })).settings.wait_command, false);
+  assert.equal((await post('/api/projects/game', { wait_command: false })).project.wait_command, false);
+});
+
+test('wait_command の列がないデータは、オンとして移行する', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cards-wait-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const store = createStore({ dataDir: dir, lang: 'en' });
+  store.updateProject({ project: 'game' });
+  store.close();
+  const db = new DatabaseSync(path.join(dir, 'system.sqlite'));
+  db.exec('ALTER TABLE projects DROP COLUMN wait_command');
+  db.close();
+  const reopened = createStore({ dataDir: dir, lang: 'en' });
+  t.after(() => reopened.close());
+  assert.equal(reopened.getProject('game').wait_command, true);
+});
+
 test('waitForCard は回答で返り、時間切れも伝える', async () => {
   let status = 'open';
   const store = { getCard: () => ({ id: 'c_x', rev: 1, status, verdict: status === 'open' ? null : { approved: true } }) };

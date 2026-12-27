@@ -90,6 +90,7 @@ const PROJECT_COLUMNS = {
   notify_urgent: 'INTEGER NOT NULL DEFAULT 1',
   digest_offset: 'INTEGER NOT NULL DEFAULT 0',
   position: 'INTEGER NOT NULL DEFAULT 0',
+  wait_command: 'INTEGER NOT NULL DEFAULT 1',
 };
 // 画面上部のプロジェクト一覧の並び順。recent = 最近カードが追加されたプロジェクトが先頭
 const PROJECT_ORDERS = ['recent', 'manual', 'name'];
@@ -180,7 +181,7 @@ function oneOf(value, name, allowed, fallback) {
 
 const HISTORY_FIELDS = [
   'name', 'emoji', 'color', 'card_guidelines', 'reasons', 'digest_minutes', 'digest_offset',
-  'paused', 'notify_normal', 'notify_urgent', 'position', 'allow_swipe_high_risk',
+  'paused', 'notify_normal', 'notify_urgent', 'position', 'allow_swipe_high_risk', 'wait_command',
 ];
 
 function stringList(value, name, maxItems, maxLength) {
@@ -591,6 +592,7 @@ export function createStore({
     paused: Boolean(row.paused),
     notify_normal: Boolean(row.notify_normal),
     notify_urgent: Boolean(row.notify_urgent),
+    wait_command: Boolean(row.wait_command),
     // 起動オプションで許可していなければ、保存済みの設定も効かせない
     allow_swipe_high_risk: allowHighRiskSwipe && Boolean(row.allow_swipe_high_risk),
   };
@@ -614,6 +616,7 @@ export function createStore({
       quiet_end: saved.quiet_end ?? '',
       language: saved.language ?? '',
       project_order: saved.project_order ?? DEFAULT_PROJECT_ORDER,
+      wait_command: saved.wait_command !== '0',
     };
   }
 
@@ -638,10 +641,12 @@ export function createStore({
       if (!PROJECT_ORDERS.includes(input.project_order)) fail('error.projectOrder', { allowed: PROJECT_ORDERS.join(' / ') });
       next.project_order = input.project_order;
     }
+    next.wait_command = bool(input.wait_command, 'wait_command', next.wait_command);
     if (dryRun) return { current: getSettings(), next };
     const before = language();
     for (const [key, value] of Object.entries(next)) {
-      system.prepare('INSERT INTO settings(key, value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(key, value);
+      system.prepare('INSERT INTO settings(key, value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value')
+        .run(key, typeof value === 'boolean' ? String(Number(value)) : value);
     }
     if (language() !== before) system.prepare('UPDATE projects SET guidelines_rev = guidelines_rev + 1').run();
     return next;
@@ -674,6 +679,7 @@ export function createStore({
       notify_normal: true,
       notify_urgent: true,
       allow_swipe_high_risk: false,
+      wait_command: true,
     };
     const next = { ...base };
     if (input.name !== undefined) next.name = text(input.name, 'name', limits.shortText, { required: true });
@@ -688,7 +694,7 @@ export function createStore({
     next.reasons = normalizeReasons(input.reasons, base.reasons);
     if (input.digest_minutes !== undefined) next.digest_minutes = integer(input.digest_minutes, 'digest_minutes', 5, 1440);
     if (input.digest_offset !== undefined) next.digest_offset = integer(input.digest_offset, 'digest_offset', 0, 59);
-    for (const key of ['paused', 'notify_normal', 'notify_urgent']) {
+    for (const key of ['paused', 'notify_normal', 'notify_urgent', 'wait_command']) {
       if (input[key] !== undefined) next[key] = bool(input[key], key, base[key]);
     }
     const position = input.position === undefined ? null : integer(input.position, 'position', 1, 1000);
@@ -713,8 +719,8 @@ export function createStore({
       digest_minutes=excluded.digest_minutes, updated_at=excluded.updated_at`)
       .run(slug, next.name, next.color, next.emoji, next.card_guidelines, next.guidelines_rev,
         JSON.stringify(next.reasons), next.digest_minutes, next.allow_swipe_high_risk ? 1 : 0, at, at);
-    system.prepare('UPDATE projects SET digest_offset = ?, paused = ?, notify_normal = ?, notify_urgent = ? WHERE slug = ?')
-      .run(next.digest_offset, Number(next.paused), Number(next.notify_normal), Number(next.notify_urgent), slug);
+    system.prepare('UPDATE projects SET digest_offset = ?, paused = ?, notify_normal = ?, notify_urgent = ?, wait_command = ? WHERE slug = ?')
+      .run(next.digest_offset, Number(next.paused), Number(next.notify_normal), Number(next.notify_urgent), Number(next.wait_command), slug);
     // 起動オプションなしでは常に false として扱うので、指定があるときだけ書き換える（保存済みの値を消さない）
     if (input.allow_swipe_high_risk !== undefined) {
       system.prepare('UPDATE projects SET allow_swipe_high_risk = ? WHERE slug = ?').run(Number(next.allow_swipe_high_risk), slug);

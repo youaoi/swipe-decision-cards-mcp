@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- With `--wait-command`, you can now stop `create_card` / `create_cards` from returning `wait_command`, for every project or one project at a time, on the settings screen or with `update_settings` / `update_project`. Both are on by default. The `wait` command itself keeps working.
+
 ## 0.17.5
 
 - With `--t3-cli`, you no longer have to wait for the undo countdown: while an answer can still be undone, the button reads "Confirm and tell AI", and pressing it confirms the answer and sends the notification. Only the person who answered (or an admin) can do this.

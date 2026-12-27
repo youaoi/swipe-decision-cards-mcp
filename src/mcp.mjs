@@ -146,6 +146,7 @@ function toolsFor(lang, guarded, waitCommand = false, embeds = false, t3 = false
         paused: { type: 'boolean', description: 'Pause: hide from the screen and stop notifications (default false). Change only when the user asks' },
         position: { type: 'integer', description: 'Display order (1 is first)' },
         allow_swipe_high_risk: { type: 'boolean', description: 'Allow swipe approval of high-risk cards (default false). Set true only when the user asks' },
+        ...(waitCommand ? { wait_command: { type: 'boolean', description: 'Return wait_command from create_card for this project (default true; the global setting must be on too). Change only when the user asks' } } : {}),
       }, ['project']),
     },
     {
@@ -160,6 +161,7 @@ function toolsFor(lang, guarded, waitCommand = false, embeds = false, t3 = false
         quiet_start: str('Start of quiet hours (HH:MM). To turn off, send empty strings for both'),
         quiet_end: str('End of quiet hours (HH:MM)'),
         language: str('Display language. Empty string follows the server default', { enum: ['', ...Object.keys(LANGUAGES)] }),
+        ...(waitCommand ? { wait_command: { type: 'boolean', description: 'Return wait_command from create_card (default true). false turns it off for every project. Change only when the user asks' } } : {}),
       }),
     },
     {
@@ -325,12 +327,14 @@ export function createToolHandler({ store, notifier, changes, webUrl, serverInfo
   const cardUrl = (id) => (webUrl ? `${webUrl}/#card=${id}` : undefined);
   const t = (key, params) => translator(store.language())(key, params);
   // カードを書く言語、その言語の固定ルールと文字数の上限
-  const writing = () => {
+  // 起動オプションに加えて、全体とプロジェクトの両方の設定がオンのときだけ、wait_command を返す
+  const returnsWaitCommand = (project) => Boolean(waitCommand) && store.getSettings().wait_command && store.getProject(project).wait_command;
+  const writing = (project) => {
     const code = store.language();
     const limits = limitsFor(code);
     return {
       language: { code, name: LANGUAGES[code] },
-      fixed_rules: [t('rules.writeIn'), ...t('rules.fixed', limits), ...(embeds ? [t('rules.embeds')] : []), ...(t3 ? [t('rules.t3Thread')] : []), ...(waitCommand ? [t('rules.waitCommand')] : [])],
+      fixed_rules: [t('rules.writeIn'), ...t('rules.fixed', limits), ...(embeds ? [t('rules.embeds')] : []), ...(t3 ? [t('rules.t3Thread')] : []), ...(returnsWaitCommand(project) ? [t('rules.waitCommand')] : [])],
       limits: { title: limits.title, question: limits.question, label: limits.label, yes_reason: limits.yesReason },
     };
   };
@@ -353,7 +357,7 @@ export function createToolHandler({ store, notifier, changes, webUrl, serverInfo
   // 作成の戻り値に付けるもの。まとめて作るカードは、同じプロジェクト
   const afterCreate = (cards) => ({
     notice: store.getProject(cards[0].project).paused ? t('notice.pausedProject') : undefined,
-    ...(waitCommand ? { wait_command: waitCommand(cards.map((card) => card.id)) } : {}),
+    ...(returnsWaitCommand(cards[0].project) ? { wait_command: waitCommand(cards.map((card) => card.id)) } : {}),
     ...setup(),
   });
   // 存在しないスレッド ID を保存すると、通知が届かないまま気づけないので、保存する前に確かめる。
@@ -380,7 +384,7 @@ export function createToolHandler({ store, notifier, changes, webUrl, serverInfo
     get_project: ({ project }) => (project
       ? {
         project: store.getProject(project),
-        ...writing(),
+        ...writing(project),
         ...(sharedToSlack(project) ? { slack_notice: t('notice.slackShared') } : {}),
         ...setup(),
       }

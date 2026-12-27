@@ -61,12 +61,12 @@ const pageHeaders = (embeds) => (embeds
 // 画面から変えられる項目。これ以外は受け付けない（プロジェクトの作成は MCP だけ）
 const PROJECT_FIELDS = [
   'name', 'emoji', 'color', 'paused', 'notify_normal', 'notify_urgent', 'digest_minutes', 'digest_offset',
-  'position', 'allow_swipe_high_risk', 'card_guidelines', 'reasons',
+  'position', 'allow_swipe_high_risk', 'card_guidelines', 'reasons', 'wait_command',
 ];
 // Web Push の送り先として受け付ける Push サービス（サーバーが送る先なので、任意の URL は許さない）
 const PUSH_HOSTS = ['fcm.googleapis.com', 'updates.push.services.mozilla.com'];
 const PUSH_HOST_SUFFIXES = ['.push.apple.com', '.notify.windows.com'];
-const SETTING_FIELDS = ['quiet_start', 'quiet_end', 'language', 'project_order'];
+const SETTING_FIELDS = ['quiet_start', 'quiet_end', 'language', 'project_order', 'wait_command'];
 // --auth slack で、管理者だけができる操作
 const ADMIN_ROUTES = /^\/api\/(projects\/[a-z0-9-]+|settings|notifications\/test|requests\/r_[a-f0-9]+)$/;
 // 通知の購読の持ち主。Slack ログインは slack:<user ID>（パスキーの端末の ID に : は入らない）

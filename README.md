@@ -246,8 +246,10 @@ Besides `yesno`, `choice` and `compare`, these `kind` values exist. Each one req
 
 Change these on the Settings screen, or ask your agent to do it over MCP.
 
-- Per project: pause, order, name, icon, color, normal and urgent notifications, digest interval and minute of the hour, swipe approval of high-risk cards, writing guidelines, reason choices
-- Global: language, project order (latest card first, manual, by name), quiet hours, test notification
+- Per project: pause, order, name, icon, color, normal and urgent notifications, digest interval and minute of the hour, swipe approval of high-risk cards, writing guidelines, reason choices, whether to return the wait command (`wait_command`)
+- Global: language, project order (latest card first, manual, by name), quiet hours, whether to return the wait command, test notification
+
+The `wait_command` settings appear only with the `--wait-command` startup option. They are on by default. Turning the global one off stops it for every project. The `wait` command still works when they are off.
 
 Swipe approval of high-risk cards cannot be changed without the `--allow-high-risk-swipe` startup option. With `--auth on` or `strict`, safety settings changed over MCP wait for your approval ([Log in with a passkey](#log-in-with-a-passkey)).
 

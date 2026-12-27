@@ -57,7 +57,7 @@ const state = {
   rendered: '',
   loaded: false,
   lang: null,
-  settings: { quiet_start: '', quiet_end: '', language: '' },
+  settings: { quiet_start: '', quiet_end: '', language: '', wait_command: true },
   server: {},
   open: new Set(), // 設定画面で開いているプロジェクト
   drafts: new Map(), // 保存していない入力
@@ -1800,6 +1800,8 @@ function globalSettings() {
         timeField('quiet_start', t('settings.start'), start, (v) => save({ quiet_start: v })),
         timeField('quiet_end', t('settings.end'), end, (v) => save({ quiet_end: v })),
       ],
+      state.server.wait_command_available && toggle('wait_command', t('settings.waitCommand'), state.settings.wait_command, (on) => save({ wait_command: on }),
+        { note: t('settings.waitCommandNote') }),
       h('div', { class: 'field' },
         h('div', { class: 'row' },
           h('span', {}, t('settings.test')),
@@ -1909,6 +1911,11 @@ function projectPanel(p, index) {
         [...new Set([...INTERVALS, p.digest_minutes])].sort((x, y) => x - y).map((m) => [m, intervalText(m)]), (v) => set({ digest_minutes: v })),
       choose(`${p.slug}.offset`, t('project.offset'), p.digest_offset, offsets.map((m) => [m, t('project.minute', { n: m })]), (v) => set({ digest_offset: v })),
       h('small', {}, t('project.times', { times }))),
+    state.server.wait_command_available && group(t('project.agent'),
+      toggle(`${p.slug}.wait`, t('settings.waitCommand'), state.settings.wait_command && p.wait_command, (on) => set({ wait_command: on }), {
+        disabled: !state.settings.wait_command,
+        note: state.settings.wait_command ? undefined : t('project.waitCommandOff'),
+      })),
     group(t('project.safety'),
       toggle(`${p.slug}.risk`, t('project.risk'), p.allow_swipe_high_risk, (on) => set({ allow_swipe_high_risk: on }), {
         disabled: !state.server.high_risk_swipe_available,
