@@ -234,12 +234,12 @@ npx -y swipe-decision-cards-mcp auth code    # 如果启动时指定了 --data-d
 
 - `approved` 为 true 但 `modified` 为 true 时，请遵循 `value` 或 `selected`，而不是预测的值。
 - `command` 会原样保存。对删除、覆盖、Git 或数据库的破坏性操作、`sudo`、`curl … | sh`，以及不可见字符（显示为 `⟨U+202E⟩` 这样的形式），会加上标记。**标记仅供参考，没有标记也不代表安全。** `risk` 不会自动改变。
-- 带标记的 `command` 和 `diff` 无法通过滑动或通知按钮批准，在 Slack 中也无法否决或退回（服务器端会拒绝）。在 `--auth strict` 下，这两类的批准还需要通行密钥确认。
+- 带标记的 `command` 和 `diff` 无法通过滑动或通知按钮批准，在 Slack 和 MiNATTO 中也无法否决或退回（服务器端会拒绝）。在 `--auth strict` 下，这两类的批准还需要通行密钥确认。
 - `risk` 为 `high` 的 `command` 即使没有标记，也只能在详情页中批准。即使指定了 `--allow-high-risk-swipe` 或 `--allow-high-risk-slack`，也是如此。
 - 标记还包括获取并执行、改写 Git 历史、覆盖、删除、`eval`、`base64 -d`，以及词中间的引号或 `\` 等难以阅读的写法。CR（换行符差异）也会作为不可见字符显示。
 - `diff` 在折叠状态下，删除、重命名、权限变更和二进制文件也会在标题中显示；未展开的文件数量会显示在批准按钮上方。
 - 更新前就已打开的页面无法批准 `command`、`diff`、`number`、`datetime`、`rank`。请重新加载页面。
-- 通知按钮只适用于 `yesno`。在 Slack 中，`number` 和 `datetime` 可以在输入界面修改，`rank` 只能按预测的顺序批准。超过 3,000 字的 `command` 无法从 Slack 回答。
+- 通知按钮只适用于 `yesno`。在 Slack 中，`number` 和 `datetime` 可以在输入界面修改，`rank` 只能按预测的顺序批准。超过 3,000 字的 `command` 无法从 Slack 和 MiNATTO 回答。
 - **回退到 0.12.0 或更早版本之前，请先结束所有打开中的新类型卡片。** 旧版会把它们显示为不显示内容的 `yesno`，并允许批准。
 
 ## 项目设置
@@ -265,7 +265,7 @@ npx -y swipe-decision-cards-mcp auth code    # 如果启动时指定了 --data-d
 | `create_upload` | 获取一次性上传 URL（10 分钟）。图片 20 MB，视频 95 MB，音频（wav、mp3、m4a、ogg）和其他文件 50 MB。`upload_id` 可传入 `attachments`，或 `kind: "compare"` 的 `options[].upload_id` / `references[].upload_id`（最多 12 个） |
 | `create_card` | 创建卡片（`kind`：`"yesno"`、`"choice"`、`"compare"`、`"command"`、`"number"`、`"datetime"`、`"rank"` 或 `"diff"`）。`guidelines_rev` 过期时会拒绝，因此 AI 会先读方针 |
 | `create_cards` | 一次创建 1–20 张卡片。要么全部创建，要么一张都不创建。`asker` 和 `tag` 为共用值（可按卡片覆盖） |
-| `get_card` / `list_cards` | 读取回答（`choice` / `compare` 返回 `verdict.selected`，`compare` 同时返回 `selected_labels` 和 `selected_meta`，`number` / `datetime` 返回 `verdict.value`，`diff` 返回 `verdict.comments`，从 Slack 回答时还会返回回答人 `verdict.by`）。回答所附的图片（`verdict.attachments`）由 `get_card` 返回。`get_card` 也可读取设置变更请求的状态 |
+| `get_card` / `list_cards` | 读取回答（`choice` / `compare` 返回 `verdict.selected`，`compare` 同时返回 `selected_labels` 和 `selected_meta`，`number` / `datetime` 返回 `verdict.value`，`diff` 返回 `verdict.comments`，从 Slack 或 MiNATTO 回答时还会返回回答人 `verdict.by`）。回答所附的图片（`verdict.attachments`）由 `get_card` 返回。`get_card` 也可读取设置变更请求的状态 |
 | `search_cards` | 创建卡片前，查找已确定批准或否决的过去卡片（[查找过去的判断](#查找过去的判断)） |
 | `update_card` | 修改卡片（`rev` 递增，之前的回答失效）或关闭 |
 | `reply_card` | 回复被退回的卡片 |
@@ -355,7 +355,7 @@ swipe-decision-cards-mcp gate --project my-app --api-key-file ./api.key -- git p
 - `gate` 不会验证所连接服务器的身份。真正的服务器停止时，若其他进程占用了 8792 端口（`--url` 的连接目标），API 密钥会被发送给该进程，它声称的“已批准”也会被采信。请勿在与服务器使用不同操作系统用户的电脑上使用。
 - 创建卡片的请求响应丢失时（如通信中断），`gate` 不会执行并结束，但由于不知道卡片 ID，无法关闭它。之后即使批准也不会执行任何操作，请在回答页面中确认并删除不需要的卡片。
 - 批准的对象是命令字符串。不会检查将要执行的脚本内容、环境变量或 `PATH` 指向的内容。
-- 命令会保存在卡片中，使用 Slack 的项目中也会在 Slack 显示（Slack 中无法回答）。请勿在参数中写入机密。
+- 命令会保存在卡片中，使用 Slack 或 MiNATTO 的项目中也会在那里显示（在那里无法回答）。请勿在参数中写入机密。
 - Git 的 pre-push 钩子中，push 的内容通过标准输入传递，不会显示在卡片上。使用时，请在 `--supplement` 中写入 SHA，或像上例那样用 `gate` 执行 push 本身。
 
 ## 回答时的 Webhook
@@ -442,6 +442,10 @@ MCP 工具 `search_cards` 会从已确定批准或否决的卡片（包括之后
 
 可以把所选项目的卡片发到 Slack 频道，并且只有你指定的人（管理员、高风险审批人、审批人）可以回答。由服务器主动连接 Slack，不需要对互联网开放。步骤见 [docs/slack.md（英文）](docs/slack.md)。若要让成员也用 Slack 登录 Web 界面，请使用 `--auth slack`。
 
+## 在 MiNATTO 中回答
+
+所选项目的卡片也可以显示在 MiNATTO（agent 与人的聊天工具，开发中）的频道中，由你指定的人用通行密钥登录后直接回答。由服务器主动连接 MiNATTO，不需要对互联网开放。步骤见 [docs/minatto.md（英文）](docs/minatto.md)。
+
 ## 配置
 
 | 选项 | 环境变量 | 默认值 |
@@ -462,6 +466,8 @@ MCP 工具 `search_cards` 会从已确定批准或否决的卡片（包括之后
 | `--t3-cli` | `CARDS_T3_CLI` | 无（未启用）。T3 Code 的 `t3` 命令（[有风险的选项](#有风险的选项)） |
 | `--slack-config` | `CARDS_SLACK_CONFIG` | 无。还需要 `CARDS_SLACK_BOT_TOKEN` 和 `CARDS_SLACK_APP_TOKEN`（[在 Slack 中回答](#在-slack-中回答团队)） |
 | — | `CARDS_SLACK_CLIENT_ID`、`CARDS_SLACK_CLIENT_SECRET` | 无。`--auth slack` 时必填，只能用环境变量（[docs/slack.md（英文）](docs/slack.md#6-logging-in-to-the-web-ui-with-slack---auth-slack)） |
+| `--minatto-url` | `CARDS_MINATTO_URL` | 无。还需要 `CARDS_MINATTO_TOKEN` 和 `--minatto-config`（[在 MiNATTO 中回答](#在-minatto-中回答)） |
+| `--minatto-config` | `CARDS_MINATTO_CONFIG` | 无。项目、频道和审批人（[docs/minatto.md（英文）](docs/minatto.md#2-write-the-configuration-file)） |
 
 ## 有风险的选项
 
@@ -490,14 +496,14 @@ npx -y swipe-decision-cards-mcp restore <备份文件夹> --yes # 执行恢复�
 ```
 
 - 备份保存在 `<data-dir>-backups/cards-backup-YYYYMMDD-HHMMSS/`（可用 `--out` 指定备份文件夹）。包含卡片、附件、设置和已注册设备。为未压缩的文件夹，旧备份不会自动删除。
-- 备份中包含**机密（推送密钥与订阅等）**，请勿给他人看。API 密钥文件和 Slack 设置不包含在内，请另行保管。
+- 备份中包含**机密（推送密钥与订阅等）**，请勿给他人看。API 密钥文件以及 Slack、MiNATTO 的设置不包含在内，请另行保管。
 - `data-dir` 以及 `files/`、`projects/` 下存在符号链接时，不会创建备份。找不到附件时，会在创建备份后显示列表。失败的备份不会保留。
 - `restore` 会验证备份（manifest 与 sha256、数据库是否损坏、是否存在 trigger 和 view、版本是否过新），如果数据正在使用中则拒绝执行。请先停止常驻服务，并取消自动重启的设置后再执行。
 - 恢复目标（`--data-dir`）只能是不存在或为空的文件夹，或包含 `system.sqlite` 的文件夹。拒绝备份文件夹本身或与备份重叠的位置。不加 `--yes` 运行时，可以先确认恢复目标。
 - 当前数据库损坏、无法打开时，无法确认服务器已停止，需要自行确认停止后，加上 `--yes --force-damaged`。
 - 当前数据不会被删除，而是移到 `<data-dir>/.before-restore-<日期时间>/`。
 - 备份之后的回答会丢失，备份之后删除的设备会恢复。
-- 所有登录状态都会被清除，需要通过通行密钥或 Slack 重新登录（可用 `--keep-sessions` 保留）。未发送的旧通知（包括发往 Slack 的消息及其更新）不会再发送。
+- 所有登录状态都会被清除，需要通过通行密钥或 Slack 重新登录（可用 `--keep-sessions` 保留）。未发送的旧通知（包括发往 Slack 和 MiNATTO 的消息及其更新）不会再发送。
 
 #### 手动恢复原状
 
@@ -573,6 +579,8 @@ npx -y swipe-decision-cards-mcp@latest upgrade --api-key-file api.key --expect-v
 ---
 
 ## 能防住什么，不能防住什么
+
+卡片是与愿意配合的 AI 达成一致的机制，不是沙箱。恶意的 AI 可以不创建卡片就直接执行。重要卡片的定位见[安全策略（英文）](docs/security-policy.md)。
 
 两个监听端口都只接受来自本机（`127.0.0.1`）的连接。页面端口同时监听 `::1`，因此其他程序无法把 `localhost` 从服务器手中抢走。
 

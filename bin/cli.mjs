@@ -88,6 +88,9 @@ const HELP = `Usage: swipe-decision-cards-mcp --api-key-file <path> [options]
   --allow-high-risk-slack  Risky: put Approve and Reject buttons on high-risk cards in Slack
                            (CARDS_ALLOW_HIGH_RISK_SLACK=1). Without it they can still be approved in the
                            Slack form, without a passkey (not with --auth strict)
+  --minatto-url <url>      Show cards in MiNATTO and let listed people answer (CARDS_MINATTO_URL). Also needs
+                           CARDS_MINATTO_TOKEN and --minatto-config. See docs/minatto.md
+  --minatto-config <path>  Projects, channels and approvers for MiNATTO (CARDS_MINATTO_CONFIG)
   --answer-webhook-url <url>
                            POST a signed event when an answer is final, https or http on this computer; prefer the
                            variable (CARDS_ANSWER_WEBHOOK_URL). Also needs CARDS_ANSWER_WEBHOOK_SECRET
@@ -138,6 +141,8 @@ try {
       'allow-embeds': { type: 'boolean' },
       't3-cli': { type: 'string' },
       'slack-config': { type: 'string' },
+      'minatto-url': { type: 'string' },
+      'minatto-config': { type: 'string' },
       'wait-command': { type: 'boolean' },
       out: { type: 'string' },
       // ask では Yes のラベル、restore では確認
@@ -413,6 +418,11 @@ const app = await startApp({
     configPath: values['slack-config'] ?? env.CARDS_SLACK_CONFIG,
   },
   allowHighRiskSlack: values['allow-high-risk-slack'] ?? env.CARDS_ALLOW_HIGH_RISK_SLACK === '1',
+  minatto: {
+    url: values['minatto-url'] ?? env.CARDS_MINATTO_URL,
+    token: env.CARDS_MINATTO_TOKEN,
+    configPath: values['minatto-config'] ?? env.CARDS_MINATTO_CONFIG,
+  },
   allowEmbeds: values['allow-embeds'] ?? env.CARDS_ALLOW_EMBEDS === '1',
   t3Cli: values['t3-cli'] ?? env.CARDS_T3_CLI,
   // 秘密は、プロセス一覧に出ないように、環境変数だけで受け取る

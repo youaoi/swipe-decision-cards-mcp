@@ -234,12 +234,12 @@ npx -y swipe-decision-cards-mcp auth code    # --data-dir を指定して起動�
 
 - `approved` が true でも `modified` が true なら、予想ではなく `value` か `selected` に従います
 - `command` は原文のまま保存します。削除・上書き、Git やデータベースの破壊的な操作、`sudo`、`curl … | sh`、見えない文字（`⟨U+202E⟩` のように表示）に印を付けます。**印は目安で、印がなくても安全とは限りません**。`risk` は自動では変わりません
-- `diff` と、印のある `command` は、スワイプと通知のボタンでは承認できず、Slack からは否認や差し戻しもできません（サーバー側で拒否します）。`--auth strict` では、この2つの承認にもパスキーの確認が必要です
-- `risk` が `high` の `command` は、印がなくても詳細シートだけで承認します。`--allow-high-risk-swipe` や `--allow-high-risk-slack` を指定していても同じです
+- `diff` と、印のある `command` は、スワイプと通知のボタンでは承認できず、Slack と Minatto からは否認や差し戻しもできません（サーバー側で拒否します）。`--auth strict` では、この2つの承認にもパスキーの確認が必要です
+- `risk` が `high` の `command` は、印がなくても詳細シートだけで承認します。`--allow-high-risk-swipe`、`--allow-high-risk-slack` を指定していても同じです
 - 印には、取得して実行・Git の履歴の書き換え・上書き・消去のほか、`eval`、`base64 -d`、語の途中の引用符や `\` などの読みにくい書き方も含みます。CR（改行コードの違い）も見えない文字として表示します
 - `diff` は、削除・名前変更・権限の変更・バイナリ（中身は表示できません）を閉じた状態の見出しにも出し、開いていないファイルの件数を承認ボタンの上に出します
 - 更新前から開いたままの画面からは、`command`・`diff`・`number`・`datetime`・`rank` を承認できません。画面を読み込み直してください
-- 通知のボタンは `yesno` だけです。Slack では `number`・`datetime` を入力画面で変えられ、`rank` は予想の順での承認だけです。3,000字を超える `command` は Slack から回答できません
+- 通知のボタンは `yesno` だけです。Slack では `number`・`datetime` を入力画面で変えられ、`rank` は予想の順での承認だけです。3,000字を超える `command` は Slack と Minatto から回答できません
 - **0.12.0 以前に戻す前に、新しい種類の開いているカードは終了してください。** 古い版は中身を出さない `yesno` のように表示し、承認できてしまいます
 
 ## プロジェクトの設定
@@ -265,7 +265,7 @@ npx -y swipe-decision-cards-mcp auth code    # --data-dir を指定して起動�
 | `create_upload` | 添付用の使い捨て URL（10分間有効）。画像20MB、動画95MB、音声（wav・mp3・m4a・ogg）とその他は50MBまで。`upload_id` は `attachments`、または `kind: "compare"` の `options[].upload_id` / `references[].upload_id` に渡す（最大12件） |
 | `create_card` | カードを作る（`kind`: `"yesno"` / `"choice"` / `"compare"` / `"command"` / `"number"` / `"datetime"` / `"rank"` / `"diff"`）。`guidelines_rev` が古いと拒否するので、AI は方針を読んでから作る |
 | `create_cards` | 1〜20枚をまとめて作る。全部作るか、1枚も作らない。`asker` と `tag` は共通の値（カードごとに上書き可） |
-| `get_card` / `list_cards` | 回答を読む（`choice` / `compare` は `verdict.selected`、`compare` は `selected_labels` / `selected_meta`、`number` / `datetime` は `verdict.value`、`diff` は `verdict.comments`、Slack 回答時は回答者 `verdict.by` も返す）。回答に添えた画像（`verdict.attachments`）は `get_card` が返す。`get_card` は設定の変更リクエストの状態も返す |
+| `get_card` / `list_cards` | 回答を読む（`choice` / `compare` は `verdict.selected`、`compare` は `selected_labels` / `selected_meta`、`number` / `datetime` は `verdict.value`、`diff` は `verdict.comments`、Slack・Minatto で回答したときは回答者 `verdict.by` も返す）。回答に添えた画像（`verdict.attachments`）は `get_card` が返す。`get_card` は設定の変更リクエストの状態も返す |
 | `search_cards` | カードを作る前に、承認・否認が確定した過去のカードを探す（[過去の判断を探す](#過去の判断を探す)） |
 | `update_card` | 直す（`rev` が上がり、前の回答は無効）／終了にする |
 | `reply_card` | 差し戻されたカードに返事をする |
@@ -355,7 +355,7 @@ swipe-decision-cards-mcp gate --project my-app --api-key-file ./api.key -- git p
 - `gate` は接続先のサーバーを認証しません。本物のサーバーが止まっている間に、別のプロセスが 8792 番（`--url` の接続先）を使うと、そのプロセスに API キーが送られ、承認したという応答も信じます。サーバーと別の OS ユーザーが使うコンピューターでは使わないでください。
 - カードを作る要求の応答が失われた場合（通信断など）は、`gate` は実行せずに終わりますが、そのカードの ID がわからないため閉じられません。後から承認しても何も実行されないので、回答画面で不要なカードを確認してください。
 - 承認の対象はコマンドの文字列です。実行するスクリプトの中身、環境変数、`PATH` の先の内容は確かめません。
-- コマンドはカードに保存し、Slack を使うプロジェクトでは Slack にも表示します（Slack からは回答できません）。引数に秘密を書かないでください。
+- コマンドはカードに保存し、Slack や Minatto を使うプロジェクトではそこにも表示します（そこからは回答できません）。引数に秘密を書かないでください。
 - git の pre-push フックでは、push の内容は標準入力で渡るため、カードに出ません。使う場合は `--supplement` に SHA を入れるか、上の例のように push 自体を `gate` で実行してください。
 
 ## 回答時の Webhook
@@ -442,6 +442,10 @@ MCP ツール `search_cards` は、承認・否認が確定したカード（対
 
 選んだプロジェクトのカードを Slack のチャンネルに出し、指定した人（管理者、重要承認者、通常承認者）だけが回答できるようにできます。サーバーから Slack へ接続するので、インターネットに公開する必要はありません。手順は [docs/slack.ja.md](docs/slack.ja.md) にあります。Web にも Slack でログインさせる場合は `--auth slack` を使います。
 
+## Minatto で回答する
+
+選んだプロジェクトのカードを、MiNATTO（エージェントと人のチャット。開発中）のチャンネルにも出せます。指定した人が、パスキーでログインしてその場で回答します。サーバーから Minatto へ接続するので、インターネットに公開する必要はありません。手順は [docs/minatto.ja.md](docs/minatto.ja.md) にあります。
+
 ## 設定
 
 | 引数 | 環境変数 | 既定値 |
@@ -462,6 +466,8 @@ MCP ツール `search_cards` は、承認・否認が確定したカード（対
 | `--t3-cli` | `CARDS_T3_CLI` | なし（無効）。T3 Code の `t3` コマンド（[危険なオプション](#危険なオプション)） |
 | `--slack-config` | `CARDS_SLACK_CONFIG` | なし。`CARDS_SLACK_BOT_TOKEN` と `CARDS_SLACK_APP_TOKEN` も必要（[Slack で回答する](#slack-で回答するチーム向け)） |
 | — | `CARDS_SLACK_CLIENT_ID`、`CARDS_SLACK_CLIENT_SECRET` | なし。`--auth slack` で必要。環境変数のみ（[docs/slack.ja.md](docs/slack.ja.md#6-web-にも-slack-でログインする--auth-slack)） |
+| `--minatto-url` | `CARDS_MINATTO_URL` | なし。`CARDS_MINATTO_TOKEN` と `--minatto-config` も必要（[Minatto で回答する](#minatto-で回答する)） |
+| `--minatto-config` | `CARDS_MINATTO_CONFIG` | なし。プロジェクト、チャンネル、承認者（[docs/minatto.ja.md](docs/minatto.ja.md#2-設定ファイル)） |
 
 ## 危険なオプション
 
@@ -490,14 +496,14 @@ npx -y swipe-decision-cards-mcp restore <控えのフォルダ> --yes # 復元�
 ```
 
 - 控えは `<data-dir>-backups/cards-backup-YYYYMMDD-HHMMSS/` に作ります（`--out` で控えのフォルダを指定できます）。カード、添付、設定、登録端末を含みます。圧縮しないフォルダで、古い控えは自動では消しません。
-- 控えには **秘密（Push の鍵と購読など）が入る** ので、人に見せないでください。API キーのファイルと Slack の設定は入らないので、別に保管してください。
+- 控えには **秘密（Push の鍵と購読など）が入る** ので、人に見せないでください。API キーのファイルと、Slack・Minatto の設定は入らないので、別に保管してください。
 - `data-dir` と `files/`・`projects/` の下にシンボリックリンクがあると、控えは作りません。添付ファイルが見つからない場合は、控えを作ったうえで一覧を表示します。失敗した控えは残しません。
 - `restore` は、控えを検証し（manifest と sha256、データベースの破損と trigger・view の有無、版が新しすぎないか）、データが使われていれば拒否します。常駐を停止し、自動で起動し直す設定は解除してから実行してください。
 - 復元先（`--data-dir`）は、存在しないか空のフォルダ、または `system.sqlite` があるフォルダだけです。控えのフォルダや、控えと重なる場所は拒否します。`--yes` なしで実行すると、復元先を確認できます。
 - 今のデータベースが壊れていて開けない場合は、サーバーの停止を確認できないので、自分で停止を確かめて `--yes --force-damaged` を付けます。
 - 今のデータは削除せず、`<data-dir>/.before-restore-<日時>/` に退避します。
 - 控えより後の回答は失われ、控えの後に削除した端末は復活します。
-- ログインはすべて消えるので、パスキーまたは Slack でログインし直します（`--keep-sessions` で残せます）。未送信の古い通知（Slack への投稿と更新を含む）は送りません。
+- ログインはすべて消えるので、パスキーまたは Slack でログインし直します（`--keep-sessions` で残せます）。未送信の古い通知（Slack・Minatto への投稿と更新を含む）は送りません。
 
 #### 手で元に戻す
 
@@ -573,6 +579,8 @@ npx -y swipe-decision-cards-mcp@latest upgrade --api-key-file api.key --expect-v
 ---
 
 ## 守れること・守れないこと
+
+カードは、協力的な AI との合意の仕組みで、サンドボックスではありません。悪意のある AI は、カードを作らずに実行できます。重要カードの位置づけは[セキュリティの考え方](docs/security-policy.ja.md)にあります。
 
 どちらの待受口も、このコンピューターの中（`127.0.0.1`）からの接続だけを受けます。画面のポートは `::1` でも待ち受けるので、別のプログラムに `localhost` を取られません。
 

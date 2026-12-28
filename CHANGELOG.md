@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- New: show the cards of chosen projects in a channel of MiNATTO (in development), a chat for agents and people, and answer them there (`--minatto-url`, `--minatto-config`, `CARDS_MINATTO_TOKEN`). Only the people you list can answer, after logging in to MiNATTO with a passkey, and the agent that asked is told in the thread. With `--t3-cli`, you can notify the T3 Code threads about all your answers at once. Administrators and high-risk approvers can approve high-risk cards there after one extra confirmation, except with `--auth strict`. See docs/minatto.md.
+- Docs: a security policy that says what cards protect, what they do not, and what a high-risk card means (docs/security-policy.md).
+
 ## 0.17.6
 
 - With `--wait-command`, you can now stop `create_card` / `create_cards` from returning `wait_command`, for every project or one project at a time, on the settings screen or with `update_settings` / `update_project`. Both are on by default. The `wait` command itself keeps working.

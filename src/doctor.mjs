@@ -11,6 +11,7 @@ import { readKeys } from './mcp.mjs';
 import { notifyRequest } from './notify.mjs';
 import { WAIT_COMMAND_FORMATS } from './wait.mjs';
 import { interruptedRestore } from './restore-marker.mjs';
+import { readMinattoConfig } from './minatto.mjs';
 import { readSlackConfig } from './slack.mjs';
 import { checkWebhook } from './webhook.mjs';
 
@@ -114,6 +115,13 @@ export async function diagnose({ values, env = process.env, fetchImpl = fetch })
   if (auth === 'slack' && !(slackConfigured && env.CARDS_SLACK_CLIENT_ID && env.CARDS_SLACK_CLIENT_SECRET)) {
     add('NG', 'cli.doctor.slackLoginBad', {}, 'cli.doctor.slackLoginFix');
   }
+  let minattoConfigured = false;
+  if (!valid(() => {
+    minattoConfigured = Boolean(readMinattoConfig({
+      url: values['minatto-url'] ?? env.CARDS_MINATTO_URL, token: env.CARDS_MINATTO_TOKEN,
+      configPath: values['minatto-config'] ?? env.CARDS_MINATTO_CONFIG,
+    }));
+  }) || (minattoConfigured && auth === 'off')) add('NG', 'cli.doctor.minattoBad', {}, 'cli.doctor.minattoFix');
   // URL と秘密は表示しない
   let webhook = null;
   const webhookInput = { url: values['answer-webhook-url'] ?? env.CARDS_ANSWER_WEBHOOK_URL, secret: env.CARDS_ANSWER_WEBHOOK_SECRET };
@@ -169,6 +177,7 @@ export async function diagnose({ values, env = process.env, fetchImpl = fetch })
           kinds.push(hostname === 'hooks.slack.com' ? 'Slack webhook' : /(^|\.)discord(app)?\.com$/.test(hostname) ? 'Discord' : 'ntfy');
         }
         if (slackConfigured) kinds.push('Slack');
+        if (minattoConfigured) kinds.push('MiNATTO');
         const push = count('push_subscriptions');
         if (kinds.length || push) ok('cli.doctor.notify', { kinds: kinds.join(', ') || '-', push });
         else add('WARN', 'cli.doctor.notifyNone', {}, 'cli.doctor.notifyNoneFix');

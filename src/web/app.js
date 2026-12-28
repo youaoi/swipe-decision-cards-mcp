@@ -2655,13 +2655,16 @@ function compareView(card, sheet, onChange) {
   return box;
 }
 
+// 回答した人。Web の回答に by が付くのは、Slack でログインしているとき
+const answeredBy = ({ via, by }) => `${via === 'minatto' ? 'Minatto' : 'Slack'}: ${by.name}`;
+
 function verdictText(card, response) {
   const parts = [t('sheet.version', { rev: response.rev, decision: t(`decision.${response.decision}`) })];
   if (response.selected.length) parts.push(pickedText(card, response.selected));
   for (const c of response.comments ?? []) parts.push(`${visible(c.file)}:${c.line} ${c.text}`);
   if (response.reasons.length) parts.push(response.reasons.join(t('listSeparator')));
   if (response.note) parts.push(t('sheet.quote', { text: response.note }));
-  if (response.by) parts.push(`Slack: ${response.by.name}`);
+  if (response.by) parts.push(answeredBy(response));
   return parts.join(' ／ ');
 }
 
@@ -2871,7 +2874,7 @@ function verdictBanner(card, tone) {
   const details = [
     card.verdict?.reasons?.length ? card.verdict.reasons.join(t('listSeparator')) : '',
     card.verdict?.note ? t('sheet.quote', { text: card.verdict.note }) : '',
-    card.verdict?.by ? `Slack: ${card.verdict.by.name}` : '',
+    card.verdict?.by ? answeredBy(card.verdict) : '',
     card.status === 'closed' && card.closed_reason ? card.closed_reason : '',
     card.verdict?.answered_at ? dateText(card.verdict.answered_at) : '',
     receiptText(card),

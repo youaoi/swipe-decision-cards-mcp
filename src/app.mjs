@@ -6,6 +6,7 @@ import path from 'node:path';
 import { AUTH_MODES, createAuth } from './auth.mjs';
 import { createChanges } from './changes.mjs';
 import { createMcpHttpServer, readKeys } from './mcp.mjs';
+import { createMinatto, readMinattoConfig } from './minatto.mjs';
 import { createNotifier } from './notify.mjs';
 import { createNudger, createThreadCheck } from './nudge.mjs';
 import { createPush } from './push.mjs';
@@ -132,6 +133,9 @@ export async function startApp(options) {
   }
   // Slack にはパスキーの確認がないので、strict では重要カードを承認できない
   const allowHighRiskSlack = Boolean(slackConfig && config.allowHighRiskSlack) && !strict;
+  const minattoConfig = readMinattoConfig(config.minatto);
+  if (minattoConfig && config.auth === 'off') throw new Error('Not starting: MiNATTO needs --auth on, strict or slack');
+
   const lang = startLanguage(config.lang);
   const store = createStore({
     dataDir: config.dataDir, undoSeconds: config.undoSeconds, allowHighRiskSwipe, allowHighRiskSlack, strict, lang,
@@ -143,6 +147,13 @@ export async function startApp(options) {
   const push = createPush({ store });
   const slack = slackConfig
     ? createSlack({ store, config: slackConfig, webUrl, allowHighRisk: allowHighRiskSlack, strict, ...config.slackIo }) // slackIo はテスト用
+    : null;
+  const nudger = t3Cli ? createNudger({ store, command: t3Cli, ...config.nudgeIo }) : null; // nudgeIo はテスト用
+  const minatto = minattoConfig
+    ? createMinatto({
+      store, config: minattoConfig, webUrl, strict,
+      nudge: nudger ? (cards, options) => nudger.notify(cards, options) : null, ...config.minattoIo, // minattoIo はテスト用
+    })
     : null;
   const sso = slackLogin ? createSlackAuth({ store, slack, clientId, clientSecret, webUrl }) : null;
   // Slack ログインでは、役割のあるプロジェクトの通知だけを、ログインした人の端末に送る
@@ -169,6 +180,7 @@ export async function startApp(options) {
     ...(t3Cli ? { t3_notify_available: true } : {}),
     ...(webhook ? { answer_webhook_configured: true } : {}),
     ...(slack ? { slack_configured: true, high_risk_slack_available: allowHighRiskSlack } : {}),
+    ...(minatto ? { minatto_configured: true, high_risk_minatto_available: !strict } : {}),
   };
   const mcp = createMcpHttpServer({
     store, notifier, changes, serverInfo, apiKeyFile: config.apiKeyFile, webUrl,
@@ -176,11 +188,11 @@ export async function startApp(options) {
     waitCommand: waitFormat ? (cardIds) => waitCommandFor({ cardIds, dataDir: config.dataDir, format: waitFormat, version }) : null,
     needsDevice: () => Boolean(auth) && !sso && auth.count() === 0,
     sharedToSlack: (project) => Boolean(slack?.shares(project)),
+    sharedToMinatto: (project) => Boolean(minatto?.shares(project)),
     embeds,
     t3: Boolean(t3Cli),
     threadMissing: t3Cli ? createThreadCheck({ command: t3Cli, run: config.nudgeIo?.run }) : null,
   });
-  const nudger = t3Cli ? createNudger({ store, command: t3Cli, ...config.nudgeIo }) : null; // nudgeIo はテスト用
   const web = createWebHttpServer({ store, notifier, push, auth, sso, changes, strict, webUrl, serverInfo, nudger });
   let mcpPort;
   let webPort;
@@ -206,10 +218,12 @@ export async function startApp(options) {
     void notifier.flush();
     void webhook?.flush();
     void slack?.tick();
+    void minatto?.tick();
   }, 60_000);
   timer.unref();
   // Slack につながらなくても、サーバーは起動する（接続はやり直し続ける）
   slack?.start();
+  minatto?.start();
   // 前回の起動で送れなかった分
   void webhook?.flush();
 
@@ -221,6 +235,7 @@ export async function startApp(options) {
     async close() {
       clearInterval(timer);
       await slack?.stop();
+      await minatto?.stop();
       await webhook?.close();
       for (const server of [mcp, web]) server.closeAllConnections();
       for (const server of [mcp, web, web6]) {

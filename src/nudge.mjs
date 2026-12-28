@@ -44,30 +44,39 @@ export function createNudger({ store, command, run = runFile, log = console.erro
     return shown.pendingRequestCount > 0 ? 'waiting' : null;
   }
 
-  async function sendAll(cards) {
+  async function sendAll(cards, signal) {
     const sent = [];
     const skipped = [];
     const threads = new Map();
     // 送る前に、待たずにまとめて予約する。権限の確認の間に読まれたり変わったりするので、ここで読み直す
-    for (const { id } of cards) {
-      const card = store.getCard(id, 'human');
-      if (!card.t3_thread || !card.receipt?.unread || card.receipt.ready_at) {
-        skipped.push({ card_id: id, reason: 'not_target' });
-        continue;
+    for (const { id, verdict } of cards) {
+      try {
+        const card = store.getCard(id, 'human');
+        // 待っている間に別の回答に変わったものは、頼まれた回答ではない
+        if (!card.t3_thread || !card.receipt?.unread || card.receipt.ready_at || card.verdict.response_id !== verdict?.response_id) {
+          skipped.push({ card_id: id, reason: 'not_target' });
+          continue;
+        }
+        const reservation = store.reserveNudge(id, card.verdict.response_id, NUDGE_COOLDOWN_MS);
+        if (!reservation) {
+          skipped.push({ card_id: id, reason: 'cooldown' });
+          continue;
+        }
+        if (!threads.has(card.t3_thread)) threads.set(card.t3_thread, []);
+        threads.get(card.t3_thread).push({ id, reservation });
+      } catch (error) {
+        // 1枚を読めなくても、ほかのカードは送る
+        log(`[swipe-decision-cards] cannot notify about ${id}: ${error.message}`);
+        skipped.push({ card_id: id, reason: 'failed' });
       }
-      const reservation = store.reserveNudge(id, card.verdict.response_id, NUDGE_COOLDOWN_MS);
-      if (!reservation) {
-        skipped.push({ card_id: id, reason: 'cooldown' });
-        continue;
-      }
-      if (!threads.has(card.t3_thread)) threads.set(card.t3_thread, []);
-      threads.get(card.t3_thread).push({ id, reservation });
     }
 
     async function send([thread, list]) {
       let reason = null;
       try {
-        reason = await blocked(thread);
+        // 止め始めたら、残りのスレッドには送らず、予約を戻す
+        reason = signal?.aborted ? 'stopped' : await blocked(thread);
+        if (!reason && signal?.aborted) reason = 'stopped';
         if (!reason) {
           const message = translator(store.language())('nudge.message', { ids: list.map((c) => c.id).join(', ') });
           await run(command, ['thread', 'send', thread, message]);
@@ -97,11 +106,11 @@ export function createNudger({ store, command, run = runFile, log = console.erro
   }
 
   // cards は、呼び出し側で閲覧できることを確かめたもの。送っている間の次の依頼は受けない（連打で t3 を増やさない）
-  async function notify(cards) {
+  async function notify(cards, { signal } = {}) {
     if (busy) return { sent: [], skipped: cards.map((card) => ({ card_id: card.id, reason: 'busy' })) };
     busy = true;
     try {
-      return await sendAll(cards);
+      return await sendAll(cards, signal);
     } finally {
       busy = false;
     }

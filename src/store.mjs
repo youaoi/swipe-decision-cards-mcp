@@ -44,6 +44,9 @@ CREATE TABLE IF NOT EXISTS push_subscriptions(
 CREATE TABLE IF NOT EXISTS slack_posts(
   card_id TEXT PRIMARY KEY, channel TEXT, ts TEXT, rev INTEGER NOT NULL DEFAULT 0, detail TEXT NOT NULL DEFAULT '',
   msg_count INTEGER NOT NULL DEFAULT 0, dirty INTEGER NOT NULL DEFAULT 1, due_at INTEGER NOT NULL DEFAULT 0, attempts INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS minatto_posts(
+  card_id TEXT PRIMARY KEY, channel TEXT, message_id INTEGER, seq INTEGER NOT NULL DEFAULT 0,
+  result TEXT, replied INTEGER, dirty INTEGER NOT NULL DEFAULT 1, due_at INTEGER NOT NULL DEFAULT 0, attempts INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS notices(
   id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, params TEXT NOT NULL, at TEXT NOT NULL,
   due_at INTEGER NOT NULL, sent_at INTEGER, error TEXT, attempts INTEGER NOT NULL DEFAULT 0);
@@ -1192,10 +1195,11 @@ export function createStore({
       }));
   }
 
-  // ---- 人間の回答（Web と Slack からだけ呼ぶ。MCP には出さない） ----
+  // ---- 人間の回答（Web・Slack・Minatto からだけ呼ぶ。MCP には出さない） ----
 
-  // expected は、答える人が見ていた回答の id（未回答なら null）。違えば、先に別の回答があったので断る
+  // expected は、答える人が見ていた回答の id（未回答なら null）。違えば、先に別の回答があったので断る。
   function answer(cardId, input, via = 'web', { actor, expected } = {}) {
+    const chat = via === 'slack' || via === 'minatto';
     const { slug, db, row } = locate(cardId);
     if (row.closed) fail('error.cardClosed', {}, 409);
     if (input.rev !== row.rev) fail('error.cardUpdated', {}, 409);
@@ -1235,13 +1239,13 @@ export function createStore({
       if (data.kind === 'command') {
         if (commandWarnings(data).length && !onSheet) fail('error.dangerNeedsSheet', {}, 403);
         // 重要なコマンドは、スワイプや Slack を許可する設定があっても、詳細シートだけで承認する
-        if (data.risk === 'high' && !onSheet) fail(via === 'slack' ? 'error.commandSlack' : 'error.highRisk', {}, 403);
-        if (via === 'slack' && !slackApprovable(data)) fail('error.commandSlack', {}, 403);
+        if (data.risk === 'high' && !onSheet) fail(chat ? 'error.commandSlack' : 'error.highRisk', {}, 403);
+        if (chat && !slackApprovable(data)) fail('error.commandSlack', {}, 403);
       }
       if (VALUE_KINDS.includes(data.kind)) selected = answeredValue(data, input.selected, now());
     }
-    // 中身を判断できないカードは、否認や差し戻しも Slack では受けない
-    if (via === 'slack' && !slackApprovable(data)) fail('slack.webOnlyContent', {}, 403);
+    // 中身を判断できないカードは、否認や差し戻しも Slack や Minatto では受けない
+    if (chat && !slackApprovable(data)) fail('slack.webOnlyContent', {}, 403);
     if (data.kind === 'choice' && decision === 'approve') {
       selected = input.selected === undefined ? data.predicted : stringList(input.selected, 'selected', 6, MAX_LIMITS.shortText);
       const values = data.options.map((o) => o.value);
@@ -1257,16 +1261,18 @@ export function createStore({
       if (!data.multi && selected.length > 1) fail('error.chooseOne');
     }
     if (data.risk === 'high' && decision === 'approve') {
-      // Slack にはパスキーの確認がないので、strict では承認できない。直接のボタンでの承認は起動オプションが必要
+      // Slack と Minatto では、承認のたびのパスキーの確認ができないので、strict では承認できない。Slack の直接のボタンでの承認は起動オプションが必要
       if (via === 'slack') {
         if (strict || (!allowHighRiskSlack && method !== 'sheet')) fail('error.highRiskSlack', {}, 403);
+      } else if (via === 'minatto') {
+        if (strict) fail('slack.webOnly', {}, 403);
       } else if (method !== 'sheet' && !project.allow_swipe_high_risk) {
         fail('error.highRisk', {}, 403);
       }
     }
     const at = now();
-    // Slack には取り消しの秒読みがないので、回答はその場で確定する
-    const effectiveAt = via === 'slack' ? at : at + undoSeconds * 1000;
+    // Slack には取り消しの秒読みがなく、Minatto は秒読みが終わってから届くので、回答はその場で確定する
+    const effectiveAt = chat ? at : at + undoSeconds * 1000;
     const dir = path.join(filesDir, slug, cardId);
     const moved = [];
     let result;
@@ -1287,7 +1293,7 @@ export function createStore({
     }
     for (const id of moved) system.prepare('DELETE FROM uploads WHERE id = ?').run(id);
     changed(cardId);
-    return { response_id: Number(result.lastInsertRowid), undo_seconds: via === 'slack' ? 0 : undoSeconds, card: getCard(cardId, 'human') };
+    return { response_id: Number(result.lastInsertRowid), undo_seconds: chat ? 0 : undoSeconds, card: getCard(cardId, 'human') };
   }
 
   function undo(cardId, responseId) {
@@ -1338,6 +1344,43 @@ export function createStore({
   const slackDrop = (cardId) => system.prepare('DELETE FROM slack_posts WHERE card_id = ?').run(cardId);
   // 一度も出せなかったカードは、起動し直したときにもう一度試す
   const slackForgetFailed = () => system.prepare('DELETE FROM slack_posts WHERE ts IS NULL').run();
+
+  // ---- Minatto に出したカード ----
+
+  const minattoPost = (cardId) => system.prepare('SELECT * FROM minatto_posts WHERE card_id = ?').get(cardId);
+  const minattoPosts = () => system.prepare('SELECT * FROM minatto_posts').all();
+  const minattoTouch = (cardId) => system.prepare(`INSERT INTO minatto_posts(card_id) VALUES(?)
+    ON CONFLICT(card_id) DO UPDATE SET dirty = dirty + 1, due_at = CASE WHEN attempts = 0 THEN 0 ELSE due_at END`).run(cardId);
+  const minattoDue = () => system.prepare('SELECT * FROM minatto_posts WHERE dirty > 0 AND due_at <= ? ORDER BY rowid').all(now());
+  // 送るたびに増える番号。控えから戻しても戻らないように、時刻を元にする
+  const minattoSeq = (cardId) => system.prepare('UPDATE minatto_posts SET seq = MAX(seq + 1, ?) WHERE card_id = ? RETURNING seq')
+    .get(now(), cardId).seq;
+  const minattoSeqAtLeast = (cardId, seq) => system.prepare('UPDATE minatto_posts SET seq = MAX(seq, ?) WHERE card_id = ?').run(seq, cardId);
+  const minattoPosted = (cardId, channel, messageId) =>
+    system.prepare('UPDATE minatto_posts SET channel = ?, message_id = ? WHERE card_id = ?').run(channel, messageId, cardId);
+  // dirty と result は、送っている間に変わっていなければ消す。
+  // laterAt があれば、変わらない限り、その時刻にもう一度だけ扱う（それまでは送り直さない）
+  function minattoSent(cardId, { dirty, result }, laterAt) {
+    system.prepare('UPDATE minatto_posts SET attempts = 0, due_at = CASE WHEN dirty = ? THEN ? ELSE 0 END WHERE card_id = ?').run(dirty, laterAt ?? 0, cardId);
+    system.prepare('UPDATE minatto_posts SET result = NULL WHERE card_id = ? AND result IS ?').run(cardId, result);
+    if (!laterAt) system.prepare('UPDATE minatto_posts SET dirty = 0 WHERE card_id = ? AND dirty = ?').run(cardId, dirty);
+  }
+  const minattoRetry = (cardId, dueAt) =>
+    system.prepare('UPDATE minatto_posts SET attempts = attempts + 1, due_at = ? WHERE card_id = ?').run(dueAt, cardId);
+  // つながり直したら、待たずに送る
+  const minattoResume = () => system.prepare('UPDATE minatto_posts SET attempts = 0, due_at = 0 WHERE dirty > 0').run();
+  // 送っている間に変わったカードは、もう一度送る
+  function minattoGiveUp(cardId, { dirty, result }) {
+    system.prepare('UPDATE minatto_posts SET result = NULL WHERE card_id = ? AND result IS ?').run(cardId, result);
+    system.prepare('UPDATE minatto_posts SET dirty = 0 WHERE card_id = ? AND dirty = ?').run(cardId, dirty);
+  }
+  const minattoDrop = (cardId) => system.prepare('DELETE FROM minatto_posts WHERE card_id = ?').run(cardId);
+  const minattoForgetFailed = () => system.prepare('DELETE FROM minatto_posts WHERE message_id IS NULL AND result IS NULL').run();
+  const minattoReplied = (cardId, responseId) =>
+    system.prepare('UPDATE minatto_posts SET replied = ? WHERE card_id = ?').run(responseId, cardId);
+  // 初めての結果はすぐに送る。送れずに同じ申し込みが返り続けている間は、次の回まで待つ
+  const minattoResult = (cardId, result, fresh) =>
+    system.prepare(`UPDATE minatto_posts SET result = ?, dirty = dirty + 1${fresh ? ', due_at = 0' : ''} WHERE card_id = ?`).run(result, cardId);
 
   // ---- 通知の待ち行列 ----
 
@@ -1524,5 +1567,7 @@ export function createStore({
     secret, listPushSubscriptions, getPushSubscription, savePushSubscription, setPushMode,
     deletePushSubscription, deletePushSubscriptions,
     unclosedCardIds, slackPost, slackTouch, slackDue, slackPosted, slackSent, slackRetry, slackGiveUp, slackDrop, slackForgetFailed,
+    minattoPost, minattoPosts, minattoTouch, minattoDue, minattoSeq, minattoSeqAtLeast, minattoPosted, minattoSent, minattoRetry,
+    minattoResume, minattoGiveUp, minattoDrop, minattoForgetFailed, minattoReplied, minattoResult,
   };
 }

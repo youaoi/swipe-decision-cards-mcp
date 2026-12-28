@@ -234,12 +234,12 @@ Besides `yesno`, `choice` and `compare`, these `kind` values exist. Each one req
 
 - If `approved` is true but `modified` is true, follow `value` or `selected`, not the prediction.
 - `command` is stored verbatim. Marks are shown for deleting or overwriting, destructive Git or database operations, `sudo`, `curl … | sh`, and invisible characters (shown like `⟨U+202E⟩`). **Marks are a guide. A card without a mark is not necessarily safe.** `risk` is not changed automatically.
-- A `diff`, and a `command` with a mark, cannot be approved by swiping or from notification buttons, and cannot be answered from Slack at all; the server refuses. Under `--auth strict`, approving these two also requires a passkey.
+- A `diff`, and a `command` with a mark, cannot be approved by swiping or from notification buttons, and cannot be answered from Slack or MiNATTO at all; the server refuses. Under `--auth strict`, approving these two also requires a passkey.
 - A high-risk `command` is approved only in the details sheet, even without a mark. This is the case even with `--allow-high-risk-swipe` or `--allow-high-risk-slack`.
 - Marks also cover fetching and running code, rewriting Git history, overwrites and deletions, `eval`, `base64 -d`, and hard-to-read forms such as quotes or `\` inside a word. CR (the difference in line endings) is also shown as an invisible character.
 - A `diff` also shows deletions, renames, permission changes and binary files (their contents cannot be shown) in the collapsed file headings, and shows the number of files not yet opened above the approve button.
 - A screen that was open before the update cannot approve `command`, `diff`, `number`, `datetime` or `rank` cards. Reload the page.
-- Notification buttons are for `yesno` cards only. In Slack, `number` and `datetime` can be changed on the input screen, and `rank` can only be approved in the predicted order. A `command` longer than 3,000 characters cannot be answered from Slack.
+- Notification buttons are for `yesno` cards only. In Slack, `number` and `datetime` can be changed on the input screen, and `rank` can only be approved in the predicted order. A `command` longer than 3,000 characters cannot be answered from Slack or MiNATTO.
 - **Before going back to 0.12.0 or earlier, close every open card of the new kinds.** Older versions show them like `yesno` cards without the command or the diff, and allow approving them.
 
 ## Project settings
@@ -265,7 +265,7 @@ All card kinds share the **single `/mcp` endpoint** and the same `create_card` /
 | `create_upload` | Get a one-time upload URL (10 minutes). Images 20 MB, videos 95 MB, audio (wav, mp3, m4a, ogg) and other files 50 MB. Pass `upload_id` in `attachments`, or in `options[].upload_id` / `references[].upload_id` for `kind: "compare"` (up to 12 files) |
 | `create_card` | Create a card (`kind`: `"yesno"`, `"choice"`, `"compare"`, `"command"`, `"number"`, `"datetime"`, `"rank"`, or `"diff"`). Refused if `guidelines_rev` is out of date, so agents read the guidelines first |
 | `create_cards` | Create 1 to 20 cards at once: all of them or none. `asker` and `tag` are shared values, which can be overridden per card |
-| `get_card` / `list_cards` | Read answers (`verdict.selected` for `choice` / `compare`, `selected_labels` and `selected_meta` for `compare`, `verdict.value` for `number` / `datetime`, `verdict.comments` for `diff`, and `verdict.by` when answered from Slack). `get_card` also returns the images attached to the answer (`verdict.attachments`). `get_card` also reads the status of a setting change request |
+| `get_card` / `list_cards` | Read answers (`verdict.selected` for `choice` / `compare`, `selected_labels` and `selected_meta` for `compare`, `verdict.value` for `number` / `datetime`, `verdict.comments` for `diff`, and `verdict.by` when answered from Slack or MiNATTO). `get_card` also returns the images attached to the answer (`verdict.attachments`). `get_card` also reads the status of a setting change request |
 | `search_cards` | Before creating a card, find past cards that were approved or rejected ([Search past decisions](#search-past-decisions)) |
 | `update_card` | Edit a card (its `rev` goes up and earlier answers no longer apply) or close it |
 | `reply_card` | Answer a returned card |
@@ -355,7 +355,7 @@ The command itself can also return 124 to 127. When it did not run, the last lin
 - `gate` does not authenticate the server it connects to. While the real server is stopped, another process that uses port 8792 (the `--url` target) receives the API key and is trusted when it says the card was approved. Do not use it on a computer where another OS user runs the server.
 - If the response to the request that creates the card is lost (for example, a dropped connection), `gate` ends without running, but it cannot close that card because it does not know the card ID. An approval given later still runs nothing, so check the answer screen for unneeded cards.
 - The approval covers the command string only. It does not check the contents of a script that is run, environment variables, or what `PATH` leads to.
-- The command is saved on the card, and in projects that use Slack it is also shown in Slack (it cannot be answered there). Do not put secrets in arguments.
+- The command is saved on the card, and in projects that use Slack or MiNATTO it is also shown there (it cannot be answered there). Do not put secrets in arguments.
 - With git's pre-push hook, the pushed content is passed on standard input and does not appear on the card. If you use it, put the SHA in `--supplement`, or run the push itself through `gate` as in the example above.
 
 ## Answer webhook
@@ -442,6 +442,10 @@ A device where you added the web UI to the Home Screen can receive notifications
 
 The cards of the projects you choose can be posted to Slack channels, where only the people you list can answer them: administrators, high-risk approvers and approvers. The server connects to Slack, so nothing has to be exposed to the internet. See [docs/slack.md](docs/slack.md). To let them log in to the web UI with Slack too, use `--auth slack`.
 
+## Answering in MiNATTO
+
+The cards of the projects you choose can also appear in a channel of MiNATTO (in development), a chat for agents and people, where the people you list answer them after logging in with a passkey. The server connects to MiNATTO, so nothing has to be exposed to the internet. See [docs/minatto.md](docs/minatto.md).
+
 ## Configuration
 
 | Option | Environment variable | Default |
@@ -462,6 +466,8 @@ The cards of the projects you choose can be posted to Slack channels, where only
 | `--t3-cli` | `CARDS_T3_CLI` | none (off). The `t3` command of T3 Code ([Risky options](#risky-options)) |
 | `--slack-config` | `CARDS_SLACK_CONFIG` | none. Also needs `CARDS_SLACK_BOT_TOKEN` and `CARDS_SLACK_APP_TOKEN` ([Answering in Slack](#answering-in-slack-teams)) |
 | — | `CARDS_SLACK_CLIENT_ID`, `CARDS_SLACK_CLIENT_SECRET` | none. Required with `--auth slack`, environment variables only ([docs/slack.md](docs/slack.md#6-logging-in-to-the-web-ui-with-slack---auth-slack)) |
+| `--minatto-url` | `CARDS_MINATTO_URL` | none. Also needs `CARDS_MINATTO_TOKEN` and `--minatto-config` ([Answering in MiNATTO](#answering-in-minatto)) |
+| `--minatto-config` | `CARDS_MINATTO_CONFIG` | none. Projects, channels and approvers ([docs/minatto.md](docs/minatto.md#2-write-the-configuration-file)) |
 
 ## Risky options
 
@@ -490,14 +496,14 @@ npx -y swipe-decision-cards-mcp restore <backup-dir> --yes # restores (stop the 
 ```
 
 - Backups are made in `<data-dir>-backups/cards-backup-YYYYMMDD-HHMMSS/` (`--out` sets the backup folder). They include cards, attachments, settings and registered devices. It is an uncompressed folder; old backups are not deleted automatically.
-- Backups contain **secrets (push keys, subscriptions and so on)**, so do not show them to anyone. The API key file and the Slack config are not included, so keep them separately.
+- Backups contain **secrets (push keys, subscriptions and so on)**, so do not show them to anyone. The API key file and the Slack and MiNATTO configs are not included, so keep them separately.
 - If there is a symbolic link under `data-dir`, or under `files/` or `projects/`, no backup is made. If an attachment is missing, the backup is made and a list is shown. A failed backup is not kept.
 - `restore` verifies the backup (the manifest and sha256, database corruption, whether triggers and views are present, and that the version is not too new), and refuses if the data is in use. Stop the resident server and remove any setting that restarts it automatically before running it.
 - The restore target (`--data-dir`) must be a missing or empty folder, or a folder that has `system.sqlite`. It refuses the backup folder itself and any location that overlaps with it. Without `--yes`, it shows the target without changing anything.
 - If the current database is broken and cannot be opened, the server's stop cannot be confirmed by the tool. Confirm the server is stopped yourself, then add `--yes --force-damaged`.
 - The current data is not deleted. It is moved aside to `<data-dir>/.before-restore-<date-time>/`.
 - Answers given after the backup are lost, and devices removed after the backup come back.
-- All logins are cleared, so log in again with a passkey or Slack (`--keep-sessions` keeps them). Old notifications that were not yet sent (including Slack posts and updates) are not sent.
+- All logins are cleared, so log in again with a passkey or Slack (`--keep-sessions` keeps them). Old notifications that were not yet sent (including posts and updates for Slack and MiNATTO) are not sent.
 
 #### Revert by hand
 
@@ -573,6 +579,8 @@ npx -y swipe-decision-cards-mcp@latest upgrade --api-key-file api.key --expect-v
 ---
 
 ## What it protects, and what it doesn't
+
+Cards are an agreement with a cooperative agent, not a sandbox: a malicious agent can act without making a card. What that means for high-risk cards is in the [security policy](docs/security-policy.md).
 
 Both listeners accept connections from this computer only (`127.0.0.1`). The web port also listens on `::1`, so another program cannot take `localhost` from the server.
 

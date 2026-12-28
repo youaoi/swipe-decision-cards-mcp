@@ -198,7 +198,7 @@ function toolsFor(lang, guarded, waitCommand = false, embeds = false, t3 = false
     },
     {
       name: 'get_card',
-      description: 'Read a card and its answer. status open means unanswered. verdict is the answer (for choice/compare/rank, check verdict.selected, plus selected_labels (compare, rank) and selected_meta (compare); for number/datetime use verdict.value; verdict.modified means the approved value differs from your prediction, so follow the approved one; for diff read verdict.comments (file, line, side, code, text); images the user attached are listed in verdict.attachments and follow the JSON as image content, so look at them before acting; when answered from Slack, verdict.by holds the responder { id, name }). While verdict.changing is true, the user is changing the answer: do not act on it, read the card again. An id starting with r_ is a setting change request (status pending, approved, rejected, stale or replaced).',
+      description: 'Read a card and its answer. status open means unanswered. verdict is the answer (for choice/compare/rank, check verdict.selected, plus selected_labels (compare, rank) and selected_meta (compare); for number/datetime use verdict.value; verdict.modified means the approved value differs from your prediction, so follow the approved one; for diff read verdict.comments (file, line, side, code, text); images the user attached are listed in verdict.attachments and follow the JSON as image content, so look at them before acting; when answered from Slack or MiNATTO, verdict.by holds the responder { id, name }). While verdict.changing is true, the user is changing the answer: do not act on it, read the card again. An id starting with r_ is a setting change request (status pending, approved, rejected, stale or replaced).',
       inputSchema: object({ card_id: str('Card ID') }, ['card_id']),
     },
     {
@@ -323,7 +323,7 @@ const summary = (c) => ({
 });
 
 // changes があれば（認証が有効なら）、安全に関わる設定の変更は承認待ちにする
-export function createToolHandler({ store, notifier, changes, webUrl, serverInfo, dataId, needsDevice = () => false, sharedToSlack = () => false, waitCommand = null, embeds = false, t3 = false, threadMissing = null }) {
+export function createToolHandler({ store, notifier, changes, webUrl, serverInfo, dataId, needsDevice = () => false, sharedToSlack = () => false, sharedToMinatto = () => false, waitCommand = null, embeds = false, t3 = false, threadMissing = null }) {
   const cardUrl = (id) => (webUrl ? `${webUrl}/#card=${id}` : undefined);
   const t = (key, params) => translator(store.language())(key, params);
   // カードを書く言語、その言語の固定ルールと文字数の上限
@@ -386,6 +386,7 @@ export function createToolHandler({ store, notifier, changes, webUrl, serverInfo
         project: store.getProject(project),
         ...writing(project),
         ...(sharedToSlack(project) ? { slack_notice: t('notice.slackShared') } : {}),
+        ...(sharedToMinatto(project) ? { minatto_notice: t('notice.minattoShared') } : {}),
         ...setup(),
       }
       : { projects: store.listProjects().map(({ slug, name, emoji, guidelines_rev, paused }) => ({ project: slug, name, emoji, guidelines_rev, paused })), ...setup() }),
@@ -577,9 +578,9 @@ export function baseUrlFrom(headers, publicUrl) {
   return `${local ? 'http' : 'https'}://${host}`;
 }
 
-export function createMcpHttpServer({ store, notifier, changes, serverInfo, apiKeyFile, webUrl, publicMcpUrl, needsDevice, sharedToSlack, waitCommand, version, dataId, embeds = false, t3 = false, threadMissing = null, log = console.error }) {
+export function createMcpHttpServer({ store, notifier, changes, serverInfo, apiKeyFile, webUrl, publicMcpUrl, needsDevice, sharedToSlack, sharedToMinatto, waitCommand, version, dataId, embeds = false, t3 = false, threadMissing = null, log = console.error }) {
   const verify = createKeyVerifier(apiKeyFile);
-  const handle = createToolHandler({ store, notifier, changes, webUrl, serverInfo, dataId, needsDevice, sharedToSlack, waitCommand, embeds, t3, threadMissing });
+  const handle = createToolHandler({ store, notifier, changes, webUrl, serverInfo, dataId, needsDevice, sharedToSlack, sharedToMinatto, waitCommand, embeds, t3, threadMissing });
 
   function createServer() {
     const server = new Server(

@@ -378,6 +378,9 @@ function cleanUp(staging, { keepSessions }) {
       // 一度も出していない行は、起動時に消されて出し直される（ts が NULL）ので、空文字にする
       db.exec("UPDATE slack_posts SET ts = '' WHERE ts IS NULL; UPDATE slack_posts SET dirty = 0, attempts = 0, due_at = 0");
     }
+    if (hasTable(db, 'minatto_posts')) {
+      db.exec('UPDATE minatto_posts SET message_id = COALESCE(message_id, 0), result = NULL, dirty = 0, attempts = 0, due_at = 0');
+    }
   } finally {
     db.close();
   }

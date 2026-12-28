@@ -234,12 +234,12 @@ npx -y swipe-decision-cards-mcp auth code    # --data-dir을 지정해 시작했
 
 - `approved`가 true여도 `modified`가 true이면 예상이 아니라 `value` 또는 `selected`를 따릅니다
 - `command`는 원문 그대로 저장합니다. 삭제・덮어쓰기, Git이나 데이터베이스의 파괴적 작업, `sudo`, `curl … | sh`, 보이지 않는 문자(`⟨U+202E⟩`처럼 표시)에 표시를 붙입니다. **표시는 참고용이며, 표시가 없다고 안전한 것은 아닙니다.** `risk`는 자동으로 바뀌지 않습니다
-- `diff`와 표시가 있는 `command`는 스와이프・알림 버튼으로 승인할 수 없고, Slack에서는 거부나 반려도 할 수 없습니다(서버에서 거부합니다). `--auth strict`에서는 이 두 가지 승인에도 패스키 확인이 필요합니다
-- `risk`가 `high`인 `command`는 표시가 없어도 상세 시트에서만 승인합니다. `--allow-high-risk-swipe`나 `--allow-high-risk-slack`을 지정해도 마찬가지입니다
+- `diff`와 표시가 있는 `command`는 스와이프・알림 버튼으로 승인할 수 없고, Slack과 MiNATTO에서는 거부나 반려도 할 수 없습니다(서버에서 거부합니다). `--auth strict`에서는 이 두 가지 승인에도 패스키 확인이 필요합니다
+- `risk`가 `high`인 `command`는 표시가 없어도 상세 시트에서만 승인합니다. `--allow-high-risk-swipe`, `--allow-high-risk-slack`를 지정해도 마찬가지입니다
 - 표시 대상에는 실행을 위한 내려받기, Git 이력의 재작성・덮어쓰기・삭제 외에도 `eval`, `base64 -d`, 단어 중간의 따옴표나 `\` 등 읽기 어려운 표기가 포함됩니다. CR(줄바꿈 코드의 차이)도 보이지 않는 문자로 표시합니다
 - `diff`는 삭제・이름 변경・권한 변경・바이너리(내용은 표시할 수 없음)에 대해서도 접힌 상태의 제목을 표시하고, 열지 않은 파일 수를 승인 버튼 위에 나타냅니다
 - 업데이트 전부터 열어 둔 화면에서는 `command`・`diff`・`number`・`datetime`・`rank`를 승인할 수 없습니다. 화면을 다시 불러오세요
-- 알림 버튼은 `yesno`에만 있습니다. Slack에서는 `number`・`datetime`을 입력 화면에서 바꿀 수 있고, `rank`는 예상 순서로만 승인할 수 있습니다. 3,000자를 넘는 `command`는 Slack에서 답변할 수 없습니다
+- 알림 버튼은 `yesno`에만 있습니다. Slack에서는 `number`・`datetime`을 입력 화면에서 바꿀 수 있고, `rank`는 예상 순서로만 승인할 수 있습니다. 3,000자를 넘는 `command`는 Slack과 MiNATTO에서 답변할 수 없습니다
 - **0.12.0 이전 버전으로 되돌리기 전에, 열려 있는 새 종류의 카드는 종료하세요.** 이전 버전은 내용을 보여 주지 않고 `yesno`처럼 표시하므로 승인이 가능해집니다
 
 ## 프로젝트 설정
@@ -265,7 +265,7 @@ npx -y swipe-decision-cards-mcp auth code    # --data-dir을 지정해 시작했
 | `create_upload` | 일회용 업로드 URL(10분). 이미지 20MB, 동영상 95MB, 오디오(wav, mp3, m4a, ogg)와 기타 50MB. `upload_id`는 `attachments` 또는 `kind: "compare"`의 `options[].upload_id` / `references[].upload_id`에 전달(최대 12개) |
 | `create_card` | 카드 만들기(`kind`: `"yesno"`, `"choice"`, `"compare"`, `"command"`, `"number"`, `"datetime"`, `"rank"`, `"diff"`). `guidelines_rev`가 오래되면 거절하므로 AI는 먼저 방침을 읽습니다 |
 | `create_cards` | 1~20장을 한꺼번에 만듭니다. 전부 만들거나, 한 장도 만들지 않습니다. `asker`와 `tag`는 공통 값이며 카드마다 덮어쓸 수 있습니다 |
-| `get_card` / `list_cards` | 답 읽기(`choice` / `compare`는 `verdict.selected`, `compare`는 `selected_labels` / `selected_meta`, `number` / `datetime`은 `verdict.value`, `diff`는 `verdict.comments`, Slack 답변 시 답변자 `verdict.by` 포함). 답에 붙인 이미지(`verdict.attachments`)는 `get_card`가 반환합니다. `get_card`는 설정 변경 요청의 상태도 읽습니다 |
+| `get_card` / `list_cards` | 답 읽기(`choice` / `compare`는 `verdict.selected`, `compare`는 `selected_labels` / `selected_meta`, `number` / `datetime`은 `verdict.value`, `diff`는 `verdict.comments`, Slack・MiNATTO 답변 시 답변자 `verdict.by` 포함). 답에 붙인 이미지(`verdict.attachments`)는 `get_card`가 반환합니다. `get_card`는 설정 변경 요청의 상태도 읽습니다 |
 | `search_cards` | 카드를 만들기 전에, 승인・반려가 확정된 과거 카드를 찾습니다([과거 판단 찾기](#과거-판단-찾기)) |
 | `update_card` | 카드 수정(`rev`가 올라가고 이전 답은 무효) 또는 종료 |
 | `reply_card` | 되돌아온 카드에 답장 |
@@ -355,7 +355,7 @@ swipe-decision-cards-mcp gate --project my-app --api-key-file ./api.key -- git p
 - `gate`는 연결 대상 서버를 인증하지 않습니다. 진짜 서버가 멈춰 있는 동안 다른 프로세스가 8792번 포트(`--url`의 연결 대상)를 쓰면, 그 프로세스에 API 키가 전송되고 승인되었다는 응답도 믿게 됩니다. 서버와 다른 OS 사용자가 쓰는 컴퓨터에서는 사용하지 마세요.
 - 카드를 만드는 요청의 응답이 유실된 경우(통신 끊김 등) `gate`는 실행하지 않고 끝나지만, 그 카드의 ID를 알 수 없어 닫을 수 없습니다. 나중에 승인해도 아무것도 실행되지 않으므로, 답변 화면에서 불필요한 카드를 확인하세요.
 - 승인의 대상은 명령 문자열입니다. 실행되는 스크립트의 내용, 환경 변수, `PATH`의 끝에 있는 것은 확인하지 않습니다.
-- 명령은 카드에 저장되며, Slack을 쓰는 프로젝트에서는 Slack에도 표시됩니다(Slack에서는 답변할 수 없습니다). 인수에 비밀 정보를 쓰지 마세요.
+- 명령은 카드에 저장되며, Slack이나 MiNATTO를 쓰는 프로젝트에서는 그곳에도 표시됩니다(그곳에서는 답변할 수 없습니다). 인수에 비밀 정보를 쓰지 마세요.
 - git의 pre-push 훅에서는 push 내용이 표준 입력으로 전달되므로 카드에 나타나지 않습니다. 사용하려면 `--supplement`에 SHA를 넣거나, 위 예시처럼 push 자체를 `gate`로 실행하세요.
 
 ## 답변 시 Webhook
@@ -442,6 +442,10 @@ MCP 도구 `search_cards`는 승인・반려가 확정된 카드(대응 후에 �
 
 선택한 프로젝트의 카드를 Slack 채널에 올리고, 지정한 사람(관리자, 고위험 승인자, 일반 승인자)만 답할 수 있게 할 수 있습니다. 서버가 Slack에 접속하므로 인터넷에 공개할 필요가 없습니다. 절차는 [docs/slack.md(영어)](docs/slack.md)에 있습니다. 웹 화면에도 Slack으로 로그인하게 하려면 `--auth slack`을 사용하세요.
 
+## MiNATTO에서 답하기
+
+선택한 프로젝트의 카드를 MiNATTO(에이전트와 사람의 채팅, 개발 중) 채널에도 표시할 수 있습니다. 지정한 사람이 패스키로 로그인해 그 자리에서 답합니다. 서버가 MiNATTO에 접속하므로 인터넷에 공개할 필요가 없습니다. 절차는 [docs/minatto.md(영어)](docs/minatto.md)에 있습니다.
+
 ## 구성
 
 | 옵션 | 환경 변수 | 기본값 |
@@ -462,6 +466,8 @@ MCP 도구 `search_cards`는 승인・반려가 확정된 카드(대응 후에 �
 | `--t3-cli` | `CARDS_T3_CLI` | 없음(꺼짐). T3 Code의 `t3` 명령([위험한 옵션](#위험한-옵션)) |
 | `--slack-config` | `CARDS_SLACK_CONFIG` | 없음. `CARDS_SLACK_BOT_TOKEN`과 `CARDS_SLACK_APP_TOKEN`도 필요([Slack에서 답하기](#slack에서-답하기-팀)) |
 | — | `CARDS_SLACK_CLIENT_ID`, `CARDS_SLACK_CLIENT_SECRET` | 없음. `--auth slack` 에 필요하며 환경 변수로만 지정합니다([docs/slack.md(영어)](docs/slack.md#6-logging-in-to-the-web-ui-with-slack---auth-slack)) |
+| `--minatto-url` | `CARDS_MINATTO_URL` | 없음. `CARDS_MINATTO_TOKEN`과 `--minatto-config`도 필요([MiNATTO에서 답하기](#minatto에서-답하기)) |
+| `--minatto-config` | `CARDS_MINATTO_CONFIG` | 없음. 프로젝트, 채널, 승인자([docs/minatto.md(영어)](docs/minatto.md#2-write-the-configuration-file)) |
 
 ## 위험한 옵션
 
@@ -490,14 +496,14 @@ npx -y swipe-decision-cards-mcp restore <백업 폴더> --yes # 복원(먼저 �
 ```
 
 - 백업은 `<data-dir>-backups/cards-backup-YYYYMMDD-HHMMSS/`에 만듭니다(`--out`으로 백업 폴더를 지정할 수 있습니다). 카드, 첨부, 설정, 등록 기기를 포함합니다. 압축하지 않은 폴더이며, 오래된 백업은 자동으로 삭제하지 않습니다.
-- 백업에는 **비밀 정보(푸시 키와 구독 등)가 들어 있으므로** 남에게 보여 주지 마세요. API 키 파일과 Slack 설정은 포함되지 않으니 따로 보관하세요.
+- 백업에는 **비밀 정보(푸시 키와 구독 등)가 들어 있으므로** 남에게 보여 주지 마세요. API 키 파일과 Slack・MiNATTO 설정은 포함되지 않으니 따로 보관하세요.
 - `data-dir`과 `files/`・`projects/` 아래에 심볼릭 링크가 있으면 백업을 만들지 않습니다. 첨부 파일을 찾지 못한 경우에는 백업을 만든 뒤 목록을 표시합니다. 실패한 백업은 남기지 않습니다.
 - `restore`는 백업을 검증하며(manifest와 sha256, 데이터베이스 손상과 trigger・view 유무, 버전이 너무 새롭지 않은지), 데이터가 사용 중이면 거부합니다. 상주 프로세스를 중지하고, 자동으로 다시 시작하는 설정을 해제한 뒤 실행하세요.
 - 복원 대상(`--data-dir`)은 존재하지 않거나 빈 폴더, 또는 `system.sqlite`가 있는 폴더만 가능합니다. 백업 폴더나 백업과 겹치는 위치는 거부합니다. `--yes` 없이 실행하면 복원 대상을 확인만 합니다.
 - 현재 데이터베이스가 손상되어 열 수 없는 경우에는 서버 중지를 확인할 수 없으므로, 직접 중지를 확인한 뒤 `--yes --force-damaged`를 붙이세요.
 - 현재 데이터는 삭제하지 않고 `<data-dir>/.before-restore-<일시>/`로 옮겨 둡니다.
 - 백업 이후의 답변은 사라지며, 백업 후에 삭제한 기기는 다시 살아납니다.
-- 로그인은 모두 지워지므로 패스키 또는 Slack으로 다시 로그인해야 합니다(`--keep-sessions`로 유지할 수 있습니다). 보내지 않은 오래된 알림(Slack 게시와 업데이트 포함)은 보내지 않습니다.
+- 로그인은 모두 지워지므로 패스키 또는 Slack으로 다시 로그인해야 합니다(`--keep-sessions`로 유지할 수 있습니다). 보내지 않은 오래된 알림(Slack・MiNATTO 게시와 업데이트 포함)은 보내지 않습니다.
 
 #### 수동으로 되돌리기
 
@@ -573,6 +579,8 @@ npx -y swipe-decision-cards-mcp@latest upgrade --api-key-file api.key --expect-v
 ---
 
 ## 지키는 것과 지키지 못하는 것
+
+카드는 협조적인 AI와의 합의 수단이며 샌드박스가 아닙니다. 악의적인 AI는 카드를 만들지 않고 실행할 수 있습니다. 중요 카드의 의미는 [보안 정책(영어)](docs/security-policy.md)에 있습니다.
 
 두 대기 포트 모두 이 컴퓨터(`127.0.0.1`)에서 오는 연결만 받습니다. 화면 포트는 `::1`에서도 대기하므로 다른 프로그램이 `localhost`를 가로챌 수 없습니다.
 
