@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.18.0
 
 - New: show the cards of chosen projects in a channel of MiNATTO (in development), a chat for agents and people, and answer them there (`--minatto-url`, `--minatto-config`, `CARDS_MINATTO_TOKEN`). Only the people you list can answer, after logging in to MiNATTO with a passkey, and the agent that asked is told in the thread. With `--t3-cli`, you can notify the T3 Code threads about all your answers at once. Administrators and high-risk approvers can approve high-risk cards there after one extra confirmation, except with `--auth strict`. See docs/minatto.md.
 - Docs: a security policy that says what cards protect, what they do not, and what a high-risk card means (docs/security-policy.md).
