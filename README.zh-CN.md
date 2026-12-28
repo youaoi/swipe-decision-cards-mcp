@@ -503,7 +503,7 @@ npx -y swipe-decision-cards-mcp restore <备份文件夹> --yes # 执行恢复�
 - 当前数据库损坏、无法打开时，无法确认服务器已停止，需要自行确认停止后，加上 `--yes --force-damaged`。
 - 当前数据不会被删除，而是移到 `<data-dir>/.before-restore-<日期时间>/`。
 - 备份之后的回答会丢失，备份之后删除的设备会恢复。
-- 所有登录状态都会被清除，需要通过通行密钥或 Slack 重新登录（可用 `--keep-sessions` 保留）。未发送的旧通知（包括发往 Slack 和 MiNATTO 的消息及其更新）不会再发送。
+- 所有登录状态都会被清除，需要通过通行密钥或 Slack 重新登录（可用 `--keep-sessions` 保留）。未发送的旧通知（包括发往 Slack 和 MiNATTO 的消息及其更新）不会再发送。仍在等待回答的卡片会在服务器启动时重新显示在 MiNATTO 中。
 
 #### 手动恢复原状
 

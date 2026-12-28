@@ -503,7 +503,7 @@ npx -y swipe-decision-cards-mcp restore <backup-dir> --yes # restores (stop the 
 - If the current database is broken and cannot be opened, the server's stop cannot be confirmed by the tool. Confirm the server is stopped yourself, then add `--yes --force-damaged`.
 - The current data is not deleted. It is moved aside to `<data-dir>/.before-restore-<date-time>/`.
 - Answers given after the backup are lost, and devices removed after the backup come back.
-- All logins are cleared, so log in again with a passkey or Slack (`--keep-sessions` keeps them). Old notifications that were not yet sent (including posts and updates for Slack and MiNATTO) are not sent.
+- All logins are cleared, so log in again with a passkey or Slack (`--keep-sessions` keeps them). Old notifications that were not yet sent (including posts and updates for Slack and MiNATTO) are not sent. Cards that are still waiting are shown in MiNATTO again when the server starts.
 
 #### Revert by hand
 

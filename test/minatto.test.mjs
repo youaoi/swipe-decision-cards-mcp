@@ -504,7 +504,15 @@ test('もう一度届いた申し込みでは、後から変わった回答を�
 
 test('違うプロジェクトの回答を、続けて頼んでも取り違えない', async (t) => {
   const t3 = fakeT3();
-  const { store, minatto, create, answer } = await setup(t, { nudge: t3.nudge, projects: { game: PROJECT, other: PROJECT } });
+  let finish = () => {};
+  const { store, minatto, create, answer } = await setup(t, {
+    nudge: async (cards, options) => {
+      const result = await t3.nudge(cards, options);
+      if (t3.calls.length === 1) await new Promise((resolve) => { finish = resolve; });
+      return result;
+    },
+    projects: { game: PROJECT, other: PROJECT },
+  });
   t3.store = store;
   store.updateProject({ project: 'other' });
   const ids = [await create({ t3_thread: 'thread-1' }), await create({ t3_thread: 'thread-2', project: 'other' })];
@@ -512,11 +520,16 @@ test('違うプロジェクトの回答を、続けて頼んでも取り違え�
   for (const id of ids) items.push(asked(id, (await answer(id)).answer_id));
   assert.equal(store.getCard(ids[0], 'human').verdict.response_id, store.getCard(ids[1], 'human').verdict.response_id);
   minatto.notifyLater(items[0]);
-  minatto.notifyLater(items[1]);
-  await until(() => t3.sent.length === 2);
-  minatto.notifyLater(...items);
+  await until(() => t3.sent.length === 1);
+  // 1件目の連絡の途中に、同じ依頼と、別のプロジェクトの依頼が届く
+  minatto.notifyLater(items[0]);
   await settle();
-  assert.equal(t3.sent.length, 2);
+  minatto.notifyLater(items[1]);
+  await settle();
+  finish();
+  await until(() => t3.sent.length === 2);
+  await settle();
+  assert.deepEqual(t3.calls, [[ids[0]], [ids[1]]]);
 });
 
 test('足した承認者は、起動し直すと待っているカードにも反映する', async (t) => {
