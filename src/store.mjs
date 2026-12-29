@@ -21,6 +21,9 @@ import { parseEmbed } from './web/embeds.js';
 import { hasInvisible } from './web/danger.js';
 import { COMMAND_MAX, KINDS, VALUE_KINDS, commandWarnings, dateTimeProblem, needsDetail, parseDateTime, parseNumber, slackApprovable } from './web/kinds.js';
 
+// 承認も否認もしていない回答の状態
+const UNDECIDED = ['hold', 'returned'];
+
 const SYSTEM_SCHEMA = `
 CREATE TABLE IF NOT EXISTS projects(
   slug TEXT PRIMARY KEY, name TEXT NOT NULL, color TEXT NOT NULL, emoji TEXT NOT NULL,
@@ -923,13 +926,10 @@ export function createStore({
         created_at: r.created_at,
       }));
     const current = responses.filter((r) => r.rev === row.rev).at(-1);
-    let status = 'open';
-    if (row.closed) status = 'closed';
-    else if (current) {
-      status = current.decision === 'other'
-        ? (current.reasons.some((r) => HOLD_REASONS.includes(r)) ? 'hold' : 'returned')
-        : 'answered';
-    }
+    const answered = current && (current.decision === 'other'
+      ? (current.reasons.some((r) => HOLD_REASONS.includes(r)) ? 'hold' : 'returned')
+      : 'answered');
+    const status = row.closed ? 'closed' : answered ?? 'open';
     const verdict = current && {
       approved: current.decision === 'approve',
       decision: current.decision,
@@ -982,6 +982,8 @@ export function createStore({
       status,
       ...(receipt ? { receipt } : {}),
       closed_reason: row.closed ?? undefined,
+      // 保留や差し戻しのまま終わったカードは、画面から元の状態に戻せる
+      ...(viewer === 'human' && row.closed && UNDECIDED.includes(answered) ? { closed_from: answered } : {}),
       ...data,
       options: normalizedOptions,
       ...(normalizedReferences ? { references: normalizedReferences } : {}),
@@ -1320,6 +1322,38 @@ export function createStore({
     if (result.changes) changed(cardId);
   }
 
+  // 画面で見ていた回答（expected）が、今の版の一番新しい回答のままかを確かめる
+  function expectLatest(db, row, expected) {
+    const latest = db.prepare('SELECT id FROM responses WHERE card_id = ? AND card_rev = ? AND undone_at IS NULL ORDER BY id DESC')
+      .get(row.id, row.rev);
+    if (!latest || latest.id !== expected) fail('error.answeredByOther', {}, 409);
+  }
+
+  // 保留・差し戻しのカードを、人が終わらせる。回答は変えないので、承認にも否認にもならない
+  function finish(cardId, expected, { actor } = {}) {
+    const { db, row } = locate(cardId);
+    if (row.closed) fail('error.cardClosed', {}, 409);
+    expectLatest(db, row, expected);
+    if (!UNDECIDED.includes(getCard(cardId, 'human').status)) fail('error.finishUndecided', {}, 409);
+    // 取り消せる時間内でも、先に回答を確定する（閉じた後に回答だけが取り消されないように）
+    settle(cardId, expected);
+    db.prepare('UPDATE cards SET closed = ?, updated_at = ? WHERE id = ?')
+      .run(actor?.name ? t('closed.byName', { name: actor.name }) : t('closed.byUser'), nowIso(), cardId);
+    changed(cardId);
+    return { card: getCard(cardId, 'human') };
+  }
+
+  // 終わらせたカードを、保留・差し戻しに戻す。承認や否認の後に閉じたカードには使えない
+  function reopen(cardId, expected) {
+    const { db, row } = locate(cardId);
+    if (!row.closed) fail('error.cardNotClosed', {}, 409);
+    expectLatest(db, row, expected);
+    if (!getCard(cardId, 'human').closed_from) fail('error.finishUndecided', {}, 409);
+    db.prepare('UPDATE cards SET closed = NULL, updated_at = ? WHERE id = ?').run(nowIso(), cardId);
+    changed(cardId);
+    return { card: getCard(cardId, 'human') };
+  }
+
   // ---- Slack に出したメッセージ ----
 
   // 閉じていないカードの id。Slack にまだ出していないものを探す
@@ -1561,7 +1595,7 @@ export function createStore({
     language, listProjects, getProject, updateProject, getSettings, updateSettings, pendingNotifications, postpone,
     createUpload, claimUpload, finishUpload, attachmentFile, addAnswerImage,
     getCard, markRead, reserveNudge, listCards, createCard, createCards, updateCard, replyCard, answeredSince, now, repairCardIndex,
-    answer, undo, settle, subscribe,
+    answer, undo, settle, finish, reopen, subscribe,
     queueAnswerEvent, dueAnswerEvents, markAnswerEvent, postponeAnswerEvent, retryAnswerEvent, expireAnswerEvents,
     enqueue, dueNotifications, markNotified, retryNotification, sweepUploads, sweepHistory, close,
     secret, listPushSubscriptions, getPushSubscription, savePushSubscription, setPushMode,

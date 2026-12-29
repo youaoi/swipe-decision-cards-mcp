@@ -279,6 +279,7 @@ function verdictTone(card) {
   if (card.status === 'open') return null;
   if (card.status === 'hold') return 'hold';
   if (card.status === 'returned') return 'other';
+  if (card.closed_from) return 'closed';
   if (card.verdict?.decision === 'approve') return 'approve';
   if (card.verdict?.decision === 'reject') return 'reject';
   if (card.verdict?.decision === 'other') return 'other';
@@ -287,6 +288,7 @@ function verdictTone(card) {
 
 function verdictLabel(card) {
   if (card.status === 'answered' && card.verdict) return t(`decision.${card.verdict.decision}`);
+  if (card.closed_from) return `${t('status.closed')} · ${t(`status.${card.closed_from}`)}`;
   if (card.status === 'closed' && card.verdict) return `${t('status.closed')} · ${t(`decision.${card.verdict.decision}`)}`;
   return t(`status.${card.status}`);
 }
@@ -792,12 +794,15 @@ function dismiss(box) {
 }
 
 let noticeTimer;
-function notify(message) {
+function notify(message, action) {
   dismiss($('toast').querySelector('.notice'));
-  const box = h('div', { class: 'toast notice' }, message);
+  const box = h('div', { class: 'toast notice' }, action
+    ? [h('span', { class: 'grow' }, message),
+      h('button', { onclick: () => { dismiss(box); action.run(); } }, action.label)]
+    : message);
   $('toast').append(box);
   clearTimeout(noticeTimer);
-  noticeTimer = setTimeout(() => dismiss(box), 4000);
+  noticeTimer = setTimeout(() => dismiss(box), action ? 8000 : 4000);
 }
 
 // final は、取り消せる時間が 0 秒の回答。お知らせ（理由の追加）だけを出し、元に戻すことはできない
@@ -872,6 +877,32 @@ async function undo(entry = latestUndo()) {
   render();
   tickUndo();
 }
+
+// 保留・差し戻しのカードを終わらせる（finish）、元に戻す（reopen）。回答は変えない
+const canFinish = (card) => ['hold', 'returned'].includes(card.status) && canAnswer(card);
+async function setFinished(card, action) {
+  if (state.pending.has(card.id)) return;
+  state.pending.add(card.id);
+  try {
+    const res = await api(`/api/cards/${card.id}/${action}`, { response_id: card.verdict.response_id });
+    replaceCard(res.card);
+    // 終わらせると回答が確定するので、回答の取り消しは出さない
+    state.undo = state.undo.filter((u) => u.cardId !== card.id);
+    closeSheet();
+    if (action === 'finish') notify(t('toast.finished', { title: titleText(card) }), { label: t('undo'), run: () => setFinished(res.card, 'reopen') });
+    else notify(t('toast.reopened', { status: t(`status.${res.card.status}`) }));
+  } catch (error) {
+    notify(error.message);
+    await refresh();
+  } finally {
+    state.pending.delete(card.id);
+    render();
+    tickUndo();
+  }
+}
+const finishButton = (card, className) => h('button', {
+  class: `button ${className}`, 'data-key': `finish-${card.id}`, disabled: state.pending.has(card.id), onclick: () => setFinished(card, 'finish'),
+}, t('finish'));
 
 let acting = false;
 
@@ -1730,8 +1761,10 @@ function listView() {
       return h('li', {}, h('button', { accent: project.color, onclick: () => openSheet(c.id, c.verdict?.decision ?? 'other') },
         h('span', { class: 'dot', 'aria-label': project.name }, project.emoji),
         h('span', { class: 'row-main' }, h('strong', {}, titleText(c)), h('small', {}, meta)),
-        tone && h('span', { class: 'verdict-pill', 'data-verdict': tone },
-          icon(verdictIcon(tone), 'inline'), verdictLabel(c))));
+        // 保留のタブでは、どれも保留なので印を省いて、件名を広く出す
+        tone && state.listTab !== 'hold' && h('span', { class: 'verdict-pill', 'data-verdict': tone },
+          icon(verdictIcon(tone), 'inline'), verdictLabel(c))),
+      canFinish(c) && finishButton(c, 'row-finish'));
     })),
     !rows.length && h('p', { class: 'empty' }, t('noCards')),
   ];
@@ -2870,6 +2903,7 @@ function verdictBanner(card, tone) {
     ? `${t('status.answered')} · ${t(`decision.${card.verdict.decision}`)}${picked ? ` — ${picked}` : ''}`
     : card.status === 'hold' || card.status === 'returned'
       ? t(`status.${card.status}`)
+      : card.closed_from ? verdictLabel(card)
       : `${t('status.closed')}${card.verdict ? ` · ${t(`decision.${card.verdict.decision}`)}${picked ? ` — ${picked}` : ''}` : ''}`;
   const details = [
     card.verdict?.reasons?.length ? card.verdict.reasons.join(t('listSeparator')) : '',
@@ -2981,8 +3015,12 @@ function openSheet(cardId, decision, draft = '', forceEdit = false) {
             footEl.replaceWith(next);
             footEl = next;
           },
-        }, t('sheet.changeAnswer')));
+        }, t('sheet.changeAnswer')),
+        canFinish(card) && finishButton(card, 'wide'));
     }
+  } else if (card.closed_from && canAnswer(card)) {
+    footEl = h('div', { class: 'panel answered-foot' },
+      h('button', { class: 'button wide', onclick: () => setFinished(card, 'reopen') }, t('reopen', { status: t(`status.${card.closed_from}`) })));
   }
   const dialog = h('div', {
     class: `dialog${card.kind === 'compare' ? ' compare-dialog' : ''}`,

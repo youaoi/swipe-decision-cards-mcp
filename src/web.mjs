@@ -368,6 +368,15 @@ export function createWebHttpServer({ store, notifier, push, auth, sso = null, c
       }
       return sendJson(res, 200, answered(store.undo(undo[1], responseId)));
     }
+    const closing = pathname.match(/^\/api\/cards\/(c_[a-f0-9]+)\/(finish|reopen)$/);
+    if (closing) {
+      const { response_id: responseId } = await readJson(req);
+      const card = await cardOf(closing[1]);
+      // 終わらせる・戻すのは、そのカードに回答できる人だけ。取り消せる時間内は、回答した本人と管理者だけ
+      const actor = await sso.checkAnswer(current, card, 'other');
+      if (card.receipt?.ready_at && !mayChange(card, responseId)) fail('error.adminOnly', {}, 403);
+      return sendJson(res, 200, answered(store[closing[2]](card.id, responseId, { actor })));
+    }
     const image = pathname.match(/^\/api\/cards\/(c_[a-f0-9]+)\/uploads$/);
     if (image) {
       // 画像を足せるのは、そのカードに回答できる人だけ（重要カードは重要承認者と管理者）
@@ -432,6 +441,8 @@ export function createWebHttpServer({ store, notifier, push, auth, sso = null, c
     if (pathname === '/api/notify-unread') return notifyUnread(req, res, (id) => store.getCard(id, 'human'));
     const undo = pathname.match(/^\/api\/cards\/(c_[a-f0-9]+)\/undo$/);
     if (undo) return sendJson(res, 200, answered(store.undo(undo[1], (await readJson(req)).response_id)));
+    const closing = pathname.match(/^\/api\/cards\/(c_[a-f0-9]+)\/(finish|reopen)$/);
+    if (closing) return sendJson(res, 200, answered(store[closing[2]](closing[1], (await readJson(req)).response_id)));
     const image = pathname.match(/^\/api\/cards\/(c_[a-f0-9]+)\/uploads$/);
     if (image) return sendJson(res, 200, store.addAnswerImage(image[1], await readBytes(req, ANSWER_IMAGE_MAX_BYTES)));
     const project = pathname.match(/^\/api\/projects\/([a-z0-9-]+)$/);

@@ -223,7 +223,7 @@ function toolsFor(lang, guarded, waitCommand = false, embeds = false, t3 = false
     },
     {
       name: 'update_card',
-      description: 'Fix a card (rev goes up and the previous answer is void). Give close_reason to close it.',
+      description: 'Fix a card (rev goes up and the previous answer is void). Give close_reason to close it, also a card on hold once the matter is settled.',
       inputSchema: object({
         card_id: str('Card ID'),
         patch: object(cardProperties),

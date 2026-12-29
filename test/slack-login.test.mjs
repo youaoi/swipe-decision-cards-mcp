@@ -190,7 +190,8 @@ const PASSKEY_ROUTES = [
   '/api/auth/nonce', '/api/auth/code', '/api/auth/code/cancel', '/api/auth/devices/abc/remove', '/api/auth/seen',
 ];
 const KNOWN_ROUTES = [
-  '/api/cards/c_0a/answer', '/api/cards/c_0a/undo', '/api/cards/c_0a/uploads', '/api/projects/game', '/api/settings',
+  '/api/cards/c_0a/answer', '/api/cards/c_0a/undo', '/api/cards/c_0a/uploads',
+  '/api/cards/c_0a/finish', '/api/cards/c_0a/reopen', '/api/projects/game', '/api/settings',
   '/api/notifications/test', '/api/requests/r_0a', '/api/push/subscribe', '/api/push/settings', '/api/push/unsubscribe',
   '/api/push/test', '/api/push/act', '/api/notify-unread', '/api/auth/slack/session', '/api/auth/logout', ...PASSKEY_ROUTES,
 ];
@@ -229,6 +230,23 @@ test('全 POST ルート × 役割：許可された役割だけが通る', asyn
     const answered = await as('UADMIN', `/api/cards/${target.id}/answer`, { rev: 1, decision: 'approve', expected: null });
     return as(role, `/api/cards/${target.id}/undo`, { response_id: answered.body.response_id });
   });
+  // 保留のカードを終わらせる・戻す。管理者が回答し、settled なら取り消せる時間は過ぎている
+  const held = async (settled, extra) => {
+    const target = make(extra);
+    const { body } = await as('UADMIN', `/api/cards/${target.id}/answer`, { rev: 1, decision: 'other', reasons: ['保留'], expected: null });
+    if (settled) app.store.settle(target.id, body.response_id);
+    return [target.id, { response_id: body.response_id }];
+  };
+  const closing = (action, settled, extra) => async (role) => {
+    const [id, body] = await held(settled, extra);
+    if (action === 'reopen') app.store.finish(id, body.response_id);
+    return as(role, `/api/cards/${id}/${action}`, body);
+  };
+  await check('保留を終わらせる', [200, 200, 200, 404, 401], closing('finish', true));
+  await check('終わらせた保留を戻す', [200, 200, 200, 404, 401], closing('reopen', true));
+  await check('重要カードの保留を終わらせる', [200, 200, 403, 404, 401], closing('finish', true, { risk: 'high' }));
+  await check('重要カードの保留を戻す', [200, 200, 403, 404, 401], closing('reopen', true, { risk: 'high' }));
+  await check('ほかの人が取り消せる間の保留を終わらせる', [200, 403, 403, 404, 401], closing('finish', false));
 
   await check('プロジェクトの設定', [200, 403, 403, 403, 401], (role) => as(role, '/api/projects/game', { name: 'ゲーム' }));
   await check('全体の設定', [200, 403, 403, 403, 401], (role) => as(role, '/api/settings', { language: 'ja' }));
@@ -272,7 +290,8 @@ test('役割のない人には、カードがあるかどうかも版の違い�
   const { post, login, make } = await ssoApp(t);
   const hidden = make({ project: 'secretproj' });
   const token = await login('UNORMAL');
-  for (const [action, body] of [['answer', { rev: 99, decision: 'approve' }], ['undo', { response_id: 1 }], ['uploads', PNG]]) {
+  for (const [action, body] of [['answer', { rev: 99, decision: 'approve' }], ['undo', { response_id: 1 }], ['uploads', PNG],
+    ['finish', { response_id: 1 }], ['reopen', { response_id: 1 }]]) {
     const real = await post(`/api/cards/${hidden.id}/${action}`, body, { token });
     const missing = await post(`/api/cards/c_00ff/${action}`, body, { token });
     assert.deepEqual([real.status, missing.status], [404, 404], action);

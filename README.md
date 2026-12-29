@@ -108,7 +108,7 @@ Check with `list_cards` between tasks and when you start again, not in a tight l
 - With conditions (`has_conditions`): read them with `get_card` and follow them
 - Selection/compare (`choice` / `compare`): read `verdict.selected` (plus `selected_labels` and `selected_meta` for `compare`)
 - Sent back (`returned`): answer with `reply_card`
-- On hold (`hold`): do not go ahead
+- On hold (`hold`): do not go ahead. Close it once the matter is settled or no longer needed
 - Once you have acted on an answer, close the card (`close_reason` of `update_card`)
 ```
 
@@ -144,7 +144,7 @@ Check this project with `list_cards` between tasks and when you start again, not
 - With conditions (`has_conditions`): read them with `get_card` and follow them
 - Selection/compare (`choice` / `compare`): read `verdict.selected` (plus `selected_labels` and `selected_meta` for `compare`)
 - Sent back (`returned`): answer with `reply_card`
-- On hold (`hold`): do not go ahead
+- On hold (`hold`): do not go ahead. Close it once the matter is settled or no longer needed
 - Once you have acted on an answer, close the card (`close_reason` of `update_card`)
 ```
 
@@ -219,6 +219,7 @@ As soon as you start swiping, the card is covered by a color with the label of t
 - Approving with a reason or a note sets `has_conditions: true`.
 - Up to 4 images (PNG, JPEG, GIF, WebP) can be attached to an answer with the button next to "Send". The browser scales them to 1024px on the long side (`--answer-image-edge`), which drops EXIF data such as the location. `get_card` returns them to the agent as MCP image content, not while an answer is being changed. An approval with an image counts as conditional (`has_conditions`), so `gate` does not run the command. Images can be attached on the web screen only, not from Slack.
 - "Other" sends the card back to the agent (`returned`), or holds it (`hold`).
+- Cards that are on hold or sent back can be ended with **Close card** in the list or the details. The answer does not change, so this neither approves nor rejects (agents see `status: closed` and `approved: false`). Undo it right away, or later from the details. Closing within the undo time makes the answer final at that moment. A closed card is no longer included when you tell the AI about unread answers.
 
 ## Card kinds (command, number, datetime, rank, diff)
 

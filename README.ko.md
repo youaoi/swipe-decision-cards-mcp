@@ -108,7 +108,7 @@ Bearer 토큰을 쓰는 Streamable HTTP를 지원하는 MCP 클라이언트라�
 - 조건부(`has_conditions`): `get_card`로 조건을 읽고 따른다
 - 선택/비교(`choice` / `compare`): `verdict.selected`(`compare`는 `selected_labels`·`selected_meta` 포함)를 확인한다
 - 반려(`returned`): `reply_card`로 답한다
-- 보류(`hold`): 진행하지 않는다
+- 보류(`hold`): 진행하지 않는다. 용건이 끝났거나 필요 없어지면 닫는다
 - 답변에 대한 처리가 끝나면 카드를 닫는다(`update_card`의 `close_reason`)
 ```
 
@@ -144,7 +144,7 @@ Bearer 토큰을 쓰는 Streamable HTTP를 지원하는 MCP 클라이언트라�
 - 조건부(`has_conditions`): `get_card`로 조건을 읽고 따른다
 - 선택/비교(`choice` / `compare`): `verdict.selected`(`compare`는 `selected_labels`·`selected_meta` 포함)를 확인한다
 - 반려(`returned`): `reply_card`로 답한다
-- 보류(`hold`): 진행하지 않는다
+- 보류(`hold`): 진행하지 않는다. 용건이 끝났거나 필요 없어지면 닫는다
 - 답변에 대한 처리가 끝나면 카드를 닫는다(`update_card`의 `close_reason`)
 ```
 
@@ -219,6 +219,7 @@ npx -y swipe-decision-cards-mcp auth code    # --data-dir을 지정해 시작했
 - 이유나 메모를 붙인 승인은 `has_conditions: true`가 됩니다
 - “보내기” 왼쪽 버튼으로 답에 이미지(PNG, JPEG, GIF, WebP)를 4장까지 붙일 수 있습니다. 브라우저가 긴 변을 1024px(`--answer-image-edge`로 변경 가능)로 줄이므로 위치 정보 같은 EXIF는 남지 않습니다. `get_card`는 이미지를 MCP image 콘텐츠로 AI에게 전달합니다(답을 바꾸는 동안에는 전달하지 않습니다). 이미지를 붙인 승인은 조건부(`has_conditions`)가 되어 `gate`는 명령을 실행하지 않습니다. 첨부는 웹 화면에서만 할 수 있고 Slack에서는 할 수 없습니다
 - “기타”는 카드를 AI에게 되돌리거나(`returned`) 보류합니다(`hold`)
+- 보류하거나 되돌린 카드는 목록이나 상세 화면의 “**종료하기**”로 끝낼 수 있습니다. 답은 바뀌지 않으므로 승인도 거절도 아닙니다(AI에게는 `status: closed`, `approved: false`로 보입니다). 누른 직후에 되돌리거나, 나중에 상세 화면에서 되돌릴 수 있습니다. 답을 취소할 수 있는 시간 안에 누르면 답이 그 시점에 확정됩니다. 종료한 카드는 읽지 않은 답변 알림에서 제외됩니다
 
 ## 카드 종류 (명령·수치·날짜·순위·차이)
 

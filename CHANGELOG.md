@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- New: you can close cards that are on hold or sent back yourself, with "Close card" in the list and the details. The answer stays as it was, so closing neither approves nor rejects. You can undo it right away or later from the details. Until now only the agent could close a card, so finished ones stayed on hold.
+- The rules for agents now say to close a held card once the matter is settled.
+
 ## 0.18.0
 
 - New: show the cards of chosen projects in a channel of MiNATTO (in development), a chat for agents and people, and answer them there (`--minatto-url`, `--minatto-config`, `CARDS_MINATTO_TOKEN`). Only the people you list can answer, after logging in to MiNATTO with a passkey, and the agent that asked is told in the thread. With `--t3-cli`, you can notify the T3 Code threads about all your answers at once. Administrators and high-risk approvers can approve high-risk cards there after one extra confirmation, except with `--auth strict`. See docs/minatto.md.

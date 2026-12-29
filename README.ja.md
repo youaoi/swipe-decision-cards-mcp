@@ -108,7 +108,7 @@ Streamable HTTP と Bearer トークンに対応した MCP クライアントな
 - 条件付き（`has_conditions`）: `get_card` で条件を読んで従う
 - 選択式・比較（`choice` / `compare`）: `verdict.selected`（`compare` は `selected_labels`・`selected_meta` も）を読む
 - 差し戻し（`returned`）: `reply_card` で返答する
-- 保留（`hold`）: 進めない
+- 保留（`hold`）: 進めない。用件が済んだか不要になったら閉じる
 - 回答への対応が済んだら、カードを閉じる（`update_card` の `close_reason`）
 ```
 
@@ -144,7 +144,7 @@ Streamable HTTP と Bearer トークンに対応した MCP クライアントな
 - 条件付き（`has_conditions`）: `get_card` で条件を読んで従う
 - 選択式・比較（`choice` / `compare`）: `verdict.selected`（`compare` は `selected_labels`・`selected_meta` も）を読む
 - 差し戻し（`returned`）: `reply_card` で返答する
-- 保留（`hold`）: 進めない
+- 保留（`hold`）: 進めない。用件が済んだか不要になったら閉じる
 - 回答への対応が済んだら、カードを閉じる（`update_card` の `close_reason`）
 ```
 
@@ -219,6 +219,7 @@ npx -y swipe-decision-cards-mcp auth code    # --data-dir を指定して起動�
 - 理由や入力つきの承認は `has_conditions: true`（条件つき承認）になります
 - 送信ボタンの左のボタンで、回答に画像（PNG・JPEG・GIF・WebP）を4枚まで添付できます。画面側で長辺1024px（`--answer-image-edge` で変更可）に縮めるため、位置情報などの EXIF は残りません。`get_card` は画像そのものを MCP の image として AI に渡します（答え直し中は渡しません）。画像つきの承認は条件つき（`has_conditions`）になり、`gate` はコマンドを実行しません。添付できるのは画面からだけで、Slack からはできません
 - 「その他」は差し戻し（`returned`）、理由が「保留」なら `hold` です
+- 保留と差し戻しのカードは、一覧と詳細の「**終わらせる**」で終了にできます。回答は変わらないので、承認にも否認にもなりません（AI には `status: closed`、`approved: false` と見えます）。押した直後の「元に戻す」か、後から詳細の「保留に戻す」で戻せます。取り消し可能な時間内に押すと、回答はその時点で確定します。終わらせたカードは未読の連絡の対象から外れます
 
 ## カードの種類（コマンド・数値・日時・順位・差分）
 

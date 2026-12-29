@@ -729,6 +729,18 @@ test('重要カードは、管理者と重要承認者が確認を挟んで承�
   assert.equal((await strict.answer(other, { decision: 'reject' })).ok, true);
 });
 
+test('画面で終わらせた保留は Minatto でも終了になり、戻すと保留に戻る', async (t) => {
+  const { store, minatto, create } = await setup(t);
+  const id = await create();
+  const { response_id: response } = store.answer(id, { rev: 1, decision: 'other', reasons: ['保留'] });
+  await until(() => minatto.puts.at(-1).state === 'hold');
+  store.finish(id, response);
+  await until(() => minatto.puts.at(-1).state === 'closed');
+  assert.equal(minatto.puts.at(-1).rev, 1);
+  store.reopen(id, response);
+  await until(() => minatto.puts.at(-1).state === 'hold');
+});
+
 test('長い文が多いカードも、送れる大きさに収める', async (t) => {
   const { store, create } = await setup(t);
   const long = '長い文。'.repeat(2400);

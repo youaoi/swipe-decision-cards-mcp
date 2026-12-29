@@ -108,7 +108,7 @@ claude mcp add --transport http swipe-decision-cards http://127.0.0.1:8792/mcp \
 - 带条件（`has_conditions`）：用 `get_card` 读取条件并遵守
 - 选择/对比（`choice` / `compare`）：读取 `verdict.selected`（`compare` 同时查看 `selected_labels` 和 `selected_meta`）
 - 退回（`returned`）：用 `reply_card` 回复
-- 搁置（`hold`）：不要推进
+- 搁置（`hold`）：不要推进。事情已处理完或不再需要时关闭
 - 按回答处理完后，关闭卡片（`update_card` 的 `close_reason`）
 ```
 
@@ -144,7 +144,7 @@ claude mcp add --transport http swipe-decision-cards http://127.0.0.1:8792/mcp \
 - 带条件（`has_conditions`）：用 `get_card` 读取条件并遵守
 - 选择/对比（`choice` / `compare`）：读取 `verdict.selected`（`compare` 同时查看 `selected_labels` 和 `selected_meta`）
 - 退回（`returned`）：用 `reply_card` 回复
-- 搁置（`hold`）：不要推进
+- 搁置（`hold`）：不要推进。事情已处理完或不再需要时关闭
 - 按回答处理完后，关闭卡片（`update_card` 的 `close_reason`）
 ```
 
@@ -219,6 +219,7 @@ npx -y swipe-decision-cards-mcp auth code    # 如果启动时指定了 --data-d
 - 附理由或备注的批准会标记 `has_conditions: true`
 - 用“发送”左侧的按钮，每次回答最多可附 4 张图片（PNG、JPEG、GIF、WebP）。浏览器会将长边缩小到 1024px（可用 `--answer-image-edge` 修改），位置信息等 EXIF 会被去除。`get_card` 以 MCP image 的形式把图片交给 AI（修改回答期间不提供）。附图片的批准视为有条件（`has_conditions`），`gate` 不会执行命令。只能在网页界面附图，不能从 Slack 附图
 - “其他”会把卡片退回给 AI（`returned`），或搁置（`hold`）
+- 搁置或退回的卡片，可以在列表或详情中用“**关闭卡片**”结束。回答不会改变，因此既不是批准也不是拒绝（AI 看到的是 `status: closed`、`approved: false`）。可以在按下后立即撤销，也可以之后在详情中恢复。在可撤销时间内关闭时，回答会立即生效。已关闭的卡片不再包含在未读回答的通知中
 
 ## 卡片类型（命令、数值、日期时间、排序、差异）
 
