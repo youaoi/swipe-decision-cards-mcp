@@ -883,12 +883,15 @@ const canFinish = (card) => ['hold', 'returned'].includes(card.status) && canAns
 async function setFinished(card, action) {
   if (state.pending.has(card.id)) return;
   state.pending.add(card.id);
+  // 押したボタンは行ごと消えるので、キーボードでは同じ位置の行（なければタブ）に移す
+  const position = [...document.querySelectorAll('.rows li')].findIndex((li) => li.contains(document.activeElement));
   try {
     const res = await api(`/api/cards/${card.id}/${action}`, { response_id: card.verdict.response_id });
     replaceCard(res.card);
     // 終わらせると回答が確定するので、回答の取り消しは出さない
     state.undo = state.undo.filter((u) => u.cardId !== card.id);
-    closeSheet();
+    // 待っている間に開いた、ほかのカードの詳細は閉じない
+    if (state.sheet?.cardId === card.id) closeSheet();
     if (action === 'finish') notify(t('toast.finished', { title: titleText(card) }), { label: t('undo'), run: () => setFinished(res.card, 'reopen') });
     else notify(t('toast.reopened', { status: t(`status.${res.card.status}`) }));
   } catch (error) {
@@ -898,10 +901,15 @@ async function setFinished(card, action) {
     state.pending.delete(card.id);
     render();
     tickUndo();
+    if (position >= 0 && !state.sheet && [document.body, null].includes(document.activeElement)) {
+      const rows = document.querySelectorAll('.rows li');
+      (rows[Math.min(position, rows.length - 1)]?.querySelector('button') ?? document.querySelector('[role=tab][aria-selected=true]'))
+        ?.focus({ preventScroll: true });
+    }
   }
 }
 const finishButton = (card, className) => h('button', {
-  class: `button ${className}`, 'data-key': `finish-${card.id}`, disabled: state.pending.has(card.id), onclick: () => setFinished(card, 'finish'),
+  class: `button ${className}`, 'data-key': `finish-${card.id}`, 'aria-label': `${t('finish')}: ${titleText(card)}`, disabled: state.pending.has(card.id), onclick: () => setFinished(card, 'finish'),
 }, t('finish'));
 
 let acting = false;
@@ -3018,7 +3026,7 @@ function openSheet(cardId, decision, draft = '', forceEdit = false) {
         }, t('sheet.changeAnswer')),
         canFinish(card) && finishButton(card, 'wide'));
     }
-  } else if (card.closed_from && canAnswer(card)) {
+  } else if (card.can_reopen && canAnswer(card)) {
     footEl = h('div', { class: 'panel answered-foot' },
       h('button', { class: 'button wide', onclick: () => setFinished(card, 'reopen') }, t('reopen', { status: t(`status.${card.closed_from}`) })));
   }

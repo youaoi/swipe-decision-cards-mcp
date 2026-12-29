@@ -13,7 +13,7 @@ Cards of the projects you choose appear in a channel of MiNATTO, a chat for agen
 3. Add the agent to the channels that will show cards. The people who answer must be members who can write
 4. The people who answer log in to MiNATTO with a passkey. A login with a token cannot answer
 
-If the AI that made a card is in the same channel under the same name as the card's `asker`, it gets a reply in the thread once the answer is final, which wakes it if it is waiting.
+If the AI that made a card is in the same channel under the same name as the card's `asker`, it gets a reply in the thread once the answer is final, which wakes it if it is waiting. There is no reply if you close the card in the web UI while the answer can still be undone.
 
 ## 2. Write the configuration file
 

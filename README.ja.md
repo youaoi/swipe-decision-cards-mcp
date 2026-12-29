@@ -375,7 +375,7 @@ export CARDS_ANSWER_WEBHOOK_SECRET="whsec_$(openssl rand -base64 32)"
 {"type":"card.answered","timestamp":"2026-01-01T00:00:00.000Z","data":{"card_id":"c_…","project":"my-app","rev":1,"response_id":12,"status":"answered"}}
 ```
 
-- `status` は `answered`・`hold`・`returned` です。取り消した回答、答え直した前の回答、内容が更新された・閉じたカードは送りません。
+- `status` は `answered`・`hold`・`returned` です。取り消した回答、答え直した前の回答、内容が更新されたカードと、確定する前に閉じたカードの回答は送りません。
 - 2xx 以外は 1・2・4・8 分後に再送し、5回で諦めます。リダイレクトは追わず、10秒で打ち切ります。停止などで24時間以上遅れた分は、起動時に捨てます。まれに取りこぼすことがあるため、重要な流れでは `list_cards` や `wait` でも確認してください。
 
 形式は [Standard Webhooks](https://www.standardwebhooks.com/) です。受け取る側は、署名を定数時間で比較し、時刻のずれを5分以内にして、`webhook-id`（再送でも同じ）で重複を除いてください。

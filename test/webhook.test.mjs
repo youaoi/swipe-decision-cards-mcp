@@ -114,6 +114,18 @@ test('早く確定した回答は、取り消しの時間を待たずに送る',
   assert.equal(sent.length, 1);
 });
 
+test('取り消しの時間内に人が終わらせた保留は、1回だけ送る', async (t) => {
+  const { store, sent, create, later } = setup(t);
+  const card = create();
+  const { response_id: response } = store.answer(card.id, { rev: 1, decision: 'other', reasons: ['On hold'] });
+  store.finish(card.id, response);
+  await later(0);
+  assert.equal(sent.length, 1);
+  store.reopen(card.id, response);
+  await later(10_000);
+  assert.equal(sent.length, 1);
+});
+
 test('失敗は同じ id で5回まで送り、URL をログに出さない', async (t) => {
   const { store, sent, logs, create, later } = setup(t, () => 500);
   const card = create();

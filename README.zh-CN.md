@@ -375,7 +375,7 @@ export CARDS_ANSWER_WEBHOOK_SECRET="whsec_$(openssl rand -base64 32)"
 {"type":"card.answered","timestamp":"2026-01-01T00:00:00.000Z","data":{"card_id":"c_…","project":"my-app","rev":1,"response_id":12,"status":"answered"}}
 ```
 
-- `status` 为 `answered`、`hold` 或 `returned`。已撤销的回答、被修改前的旧回答、内容已更新或已关闭的卡片不会发送。
+- `status` 为 `answered`、`hold` 或 `returned`。已撤销的回答、被修改前的旧回答、内容已更新的卡片，以及在回答生效前已关闭的卡片的回答，都不会发送。
 - 非 2xx 响应会在 1、2、4、8 分钟后重发，5 次后放弃。不跟随重定向，10 秒后中断。因停止等原因延迟 24 小时以上的内容，会在启动时丢弃。偶尔可能遗漏，因此重要流程中请同时通过 `list_cards` 或 `wait` 确认。
 
 格式遵循 [Standard Webhooks](https://www.standardwebhooks.com/)。接收方请以常数时间比较签名，将时间偏差限制在 5 分钟以内，并用 `webhook-id`（重发时不变）去除重复。

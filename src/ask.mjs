@@ -224,9 +224,10 @@ export async function runGate(values, argv, { url, apiKeyFile, timeoutMs }) {
   let conn;
   let t;
   let created;
-  // 実行しないまま終わったカードは閉じる（後から承認されて、実行されたと誤解されないように）
+  // 実行しないまま終わったカードは閉じる（後から承認されて、実行されたと誤解されないように）。
+  // 人が先に終わらせたカードも閉じ直す（そのままだと、画面から戻して承認できる）
   const close = async (reason) => {
-    if (!created || reason === 'closed') return;
+    if (!created) return;
     try {
       await callTool(conn, 'update_card', { card_id: created.card_id, close_reason: t('gate.closeReason', { reason }) });
     } catch (error) {

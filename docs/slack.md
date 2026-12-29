@@ -161,10 +161,12 @@ Roles are per project, as in section 3. Administrators have every project.
 | Reject or send back a high-risk card | yes | yes | no | no |
 | Approve a high-risk card, or a `command` with a highlighted operation | yes | yes | no | no |
 | Undo an answer | any | their own | their own | no |
+| Close cards on hold or sent back, and undo that | yes | yes | except high-risk cards | no |
 | Settings, projects, test notification, setting change requests | yes | no | no | no |
 | Push notifications on their own devices | yes | yes | yes | no |
 
 - Approving in the web UI follows the same conditions as with a passkey login (for example, a `diff` is approved from the details sheet). There is **no passkey check**, so whoever controls a Slack account with a role can use that role.
+- While an answer can still be undone, only the person who answered and administrators can close the card.
 - Slack follows the same roles: see High-risk cards in section 5.
 - Passkeys and device registration are not used. Registered passkeys are kept, so you can go back to `--auth on`. Security notices are not shown.
 - A login lasts 24 hours. `auth reset` and `restore` end Slack logins too (`restore --keep-sessions` keeps them).

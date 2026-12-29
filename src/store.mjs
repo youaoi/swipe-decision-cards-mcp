@@ -56,6 +56,7 @@ CREATE TABLE IF NOT EXISTS notices(
 CREATE TABLE IF NOT EXISTS receipts(
   card_id TEXT NOT NULL, response_id INTEGER NOT NULL, read_at TEXT, nudged_at INTEGER,
   PRIMARY KEY(card_id, response_id));
+CREATE TABLE IF NOT EXISTS finished(card_id TEXT PRIMARY KEY, response_id INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS answer_events(
   id TEXT PRIMARY KEY, card_id TEXT NOT NULL, rev INTEGER NOT NULL, response_id INTEGER NOT NULL,
   due_at INTEGER NOT NULL, sent_at INTEGER, attempts INTEGER NOT NULL DEFAULT 0, error TEXT,
@@ -982,8 +983,9 @@ export function createStore({
       status,
       ...(receipt ? { receipt } : {}),
       closed_reason: row.closed ?? undefined,
-      // 保留や差し戻しのまま終わったカードは、画面から元の状態に戻せる
-      ...(viewer === 'human' && row.closed && UNDECIDED.includes(answered) ? { closed_from: answered } : {}),
+      // 保留や差し戻しのまま終わったカードの、元の状態。画面から戻せるのは、人が終わらせたものだけ
+      ...(viewer === 'human' && row.closed && UNDECIDED.includes(answered)
+        ? { closed_from: answered, can_reopen: finishedByUser(row.id, current.id) } : {}),
       ...data,
       options: normalizedOptions,
       ...(normalizedReferences ? { references: normalizedReferences } : {}),
@@ -998,6 +1000,10 @@ export function createStore({
       attachments: db.prepare('SELECT id, name, mime, kind, size, caption FROM attachments WHERE card_id = ? ORDER BY position').all(row.id),
     };
   }
+
+  // 人が画面から終わらせたカードか。AI や gate が閉じたカードは、理由があって閉じているので戻させない
+  const finishedByUser = (cardId, responseId) => !readOnly
+    && Boolean(system.prepare('SELECT 1 FROM finished WHERE card_id = ? AND response_id = ?').get(cardId, responseId));
 
   // 回答を AI が読んだかどうか。待ち受け用の読み取り専用では使わない
   function receiptOf(row, status, current, rows) {
@@ -1150,6 +1156,7 @@ export function createStore({
     const { slug, db, row } = locate(card_id);
     if (close_reason !== undefined) {
       const reason = text(close_reason, 'close_reason', limitsFor(language()).yesReason, { required: true });
+      system.prepare('DELETE FROM finished WHERE card_id = ?').run(card_id);
       db.prepare('UPDATE cards SET closed = ?, updated_at = ? WHERE id = ?').run(reason, nowIso(), card_id);
       changed(card_id);
       return getCard(card_id);
@@ -1337,19 +1344,21 @@ export function createStore({
     if (!UNDECIDED.includes(getCard(cardId, 'human').status)) fail('error.finishUndecided', {}, 409);
     // 取り消せる時間内でも、先に回答を確定する（閉じた後に回答だけが取り消されないように）
     settle(cardId, expected);
+    system.prepare('INSERT OR REPLACE INTO finished VALUES(?,?)').run(cardId, expected);
     db.prepare('UPDATE cards SET closed = ?, updated_at = ? WHERE id = ?')
       .run(actor?.name ? t('closed.byName', { name: actor.name }) : t('closed.byUser'), nowIso(), cardId);
     changed(cardId);
     return { card: getCard(cardId, 'human') };
   }
 
-  // 終わらせたカードを、保留・差し戻しに戻す。承認や否認の後に閉じたカードには使えない
+  // 人が終わらせたカードを、保留・差し戻しに戻す。AI が閉じたカードには使えない
   function reopen(cardId, expected) {
     const { db, row } = locate(cardId);
     if (!row.closed) fail('error.cardNotClosed', {}, 409);
     expectLatest(db, row, expected);
-    if (!getCard(cardId, 'human').closed_from) fail('error.finishUndecided', {}, 409);
+    if (!getCard(cardId, 'human').can_reopen) fail('error.finishUndecided', {}, 409);
     db.prepare('UPDATE cards SET closed = NULL, updated_at = ? WHERE id = ?').run(nowIso(), cardId);
+    system.prepare('DELETE FROM finished WHERE card_id = ?').run(cardId);
     changed(cardId);
     return { card: getCard(cardId, 'human') };
   }

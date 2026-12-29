@@ -375,7 +375,7 @@ export CARDS_ANSWER_WEBHOOK_SECRET="whsec_$(openssl rand -base64 32)"
 {"type":"card.answered","timestamp":"2026-01-01T00:00:00.000Z","data":{"card_id":"c_…","project":"my-app","rev":1,"response_id":12,"status":"answered"}}
 ```
 
-- `status` is `answered`, `hold` or `returned`. Cancelled answers, answers replaced by a new answer, and cards whose content was updated or that were closed are not sent.
+- `status` is `answered`, `hold` or `returned`. Cancelled answers, answers replaced by a new answer, and answers to cards whose content was updated, or that were closed before the answer became final, are not sent.
 - A response other than 2xx is retried after 1, 2, 4 and 8 minutes, and given up after 5 tries. Redirects are not followed, and the request is cut off after 10 seconds. Deliveries delayed by 24 hours or more, for example by a stop, are discarded at startup. Occasionally a delivery can be missed, so for important flows also check with `list_cards` or `wait`.
 
 The format is [Standard Webhooks](https://www.standardwebhooks.com/). The receiver should compare the signature in constant time, accept timestamps within 5 minutes of its clock, and drop duplicates by `webhook-id` (it is the same on retries).

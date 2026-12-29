@@ -4,6 +4,7 @@
 
 - New: you can close cards that are on hold or sent back yourself, with "Close card" in the list and the details. The answer stays as it was, so closing neither approves nor rejects. You can undo it right away or later from the details. Until now only the agent could close a card, so finished ones stayed on hold.
 - The rules for agents now say to close a held card once the matter is settled.
+- `gate` now also closes its card with its own reason when you closed the card first, so it cannot be put back and approved after the command was not run.
 
 ## 0.18.0
 

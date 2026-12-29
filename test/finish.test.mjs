@@ -105,17 +105,25 @@ test('closing within the undo time makes the answer final first', (t) => {
   assert.equal(store.reopen(id, response).card.status, 'hold');
 });
 
-test('a card the agent closed after a hold can be put back, and an update still asks again', (t) => {
+test('a card the agent closed cannot be put back, and an update still asks again', (t) => {
   const { store, answered, later } = setup(t, 'ja');
   const { id, response } = answered(['保留']);
   later(6000);
-  store.updateCard({ card_id: id, close_reason: '不要になった' });
+  store.updateCard({ card_id: id, close_reason: '実行せずに終了' });
   assert.equal(store.getCard(id, 'human').closed_from, 'hold');
-  assert.equal(store.reopen(id, response).card.status, 'hold');
-  store.finish(id, response);
-  assert.equal(store.getCard(id).closed_reason, 'ユーザーが終わらせました');
-  store.updateCard({ card_id: id, patch: { title: '新しい件名' } });
-  assert.equal(store.getCard(id).status, 'open');
+  assert.equal(store.getCard(id, 'human').can_reopen, false);
+  assert.throws(() => store.reopen(id, response), fails(409));
+  assert.equal(store.getCard(id).closed_reason, '実行せずに終了');
+
+  // 人が終わらせた後に AI が閉じ直した場合も、AI の理由を残す
+  const other = answered(['保留']);
+  later(6000);
+  assert.equal(store.finish(other.id, other.response).card.can_reopen, true);
+  assert.equal(store.getCard(other.id).closed_reason, 'ユーザーが終わらせました');
+  store.updateCard({ card_id: other.id, close_reason: '対応済み' });
+  assert.throws(() => store.reopen(other.id, other.response), fails(409));
+  store.updateCard({ card_id: other.id, patch: { title: '新しい件名' } });
+  assert.equal(store.getCard(other.id).status, 'open');
 });
 
 test('the screen can close and reopen, the agent sees it closed, and other origins are refused', async (t) => {

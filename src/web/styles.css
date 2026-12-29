@@ -206,7 +206,11 @@ nav svg { width: 20px; height: 20px; stroke-width: 2; }
 .rows { list-style: none; background: var(--surface); }
 .rows li { display: flex; align-items: center; border-bottom: 1px solid var(--border); }
 .rows li > button:first-child { display: flex; flex: 1; align-items: center; gap: 12px; min-width: 0; padding: 12px 16px; text-align: left; transition: background-color .15s ease; }
-.rows .row-finish { flex: none; margin-right: 16px; }
+/* 件名が入りきらない幅では、ボタンを次の段に送る */
+.rows li:has(> .row-finish) { flex-wrap: wrap; justify-content: flex-end; }
+.rows li:has(> .row-finish) > button:first-child { flex-basis: 0; min-width: min-content; }
+.rows li:has(> .row-finish) .row-main { width: 0; min-width: 72px; }
+.rows .row-finish { flex: none; margin: 8px 16px 8px 0; }
 .rows li > button:first-child:active { background: var(--sunken); }
 .rows strong { display: block; font-size: calc(15px * var(--text-scale)); }
 .rows small { display: block; font-size: calc(11px * var(--text-scale)); color: var(--muted); }

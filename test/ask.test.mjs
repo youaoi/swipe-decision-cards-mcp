@@ -145,6 +145,8 @@ test('gate は条件なしの承認だけ実行し、終了コードを引き継
     ['conditions', (c) => answer(c, 'approve', { note: 'later' })],
     ['hold', (c) => answer(c, 'other', { reasons: ['On hold'] })],
     ['closed', (c) => app.store.updateCard({ card_id: c.id, close_reason: 'gone' })],
+    // 人が保留にしてすぐ終わらせた場合。下で、戻して承認できないことも確かめる
+    ['closed', (c) => app.store.finish(c.id, answer(c, 'other', { reasons: ['On hold'] }).response_id)],
     // 承認の直後に内容を差し替えても、返事で説明を足しても、実行しない
     ['changed', (c) => { answer(c, 'approve'); app.store.updateCard({ card_id: c.id, patch: { title: 'x' } }); }],
     ['message', (c) => { answer(c, 'approve'); app.store.replyCard({ card_id: c.id, text: 'also this', reopen: false }); }],
@@ -155,7 +157,10 @@ test('gate は条件なしの承認だけ実行し、終了コードを引き継
     act(next);
     assert.equal(await out.exited, 125, `${reason}: ${out.stderr}`);
     assert.deepEqual(lastLine(out.stderr), { gate: 'swipe-decision-cards', ran: false, reason, card_id: next.id });
-    assert.equal(app.store.getCard(next.id).status, 'closed');
+    const left = app.store.getCard(next.id, 'human');
+    assert.equal(left.status, 'closed');
+    assert.match(left.closed_reason, /gate/);
+    assert.throws(() => app.store.reopen(next.id, left.verdict?.response_id), (error) => error.status === 409);
     assert.ok(!fs.existsSync(marker), reason);
   }
 });
