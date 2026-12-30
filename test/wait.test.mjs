@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
+import diagnostics from 'node:diagnostics_channel';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
@@ -350,9 +351,15 @@ test('wait --url：別プロセスで待ち、サーバーの再起動をまた�
   const port = app.mcpPort;
   const url = `http://127.0.0.1:${port}/mcp`;
 
+  // 両方が待ち始めたのを確かめてから止める。プロジェクトは、起点の cursor を受け取った後の2回目の接続
+  const seen = [];
+  const onRequest = ({ request }) => seen.push(request.url);
+  diagnostics.subscribe('http.server.request.start', onRequest);
+  t.after(() => diagnostics.unsubscribe('http.server.request.start', onRequest));
   const single = runCli(['wait', '--card', a], { CARDS_URL: url, CARDS_API_KEY_FILE: apiKeyFile });
   const project = runCli(['wait', '--url', url, '--api-key-file', apiKeyFile, '--project', 'game']);
-  await pause(1000);
+  for (let i = 0; i < 400 && !(seen.some((u) => u.includes(`card=${a}`)) && seen.some((u) => u.includes('since='))); i += 1) await pause(50);
+  assert.ok(seen.some((u) => u.includes(`card=${a}`)) && seen.some((u) => u.includes('since=')), single.stderr + project.stderr);
   await app.close();
   app = await startApp({ ...options, mcpPort: port });
   app.store.answer(a, { rev: 1, decision: 'approve' });

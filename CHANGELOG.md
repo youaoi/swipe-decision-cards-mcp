@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Fix: when you ask MiNATTO to notify the agents while another notification is still running, cards that the agent has already read or that are closed no longer wait for it, and no longer show a wrong "could not notify" notice.
+
 ## 0.19.0
 
 - New: you can close cards that are on hold or sent back yourself, with "Close card" in the list and the details. The answer stays as it was, so closing neither approves nor rejects. You can undo it right away or later from the details. Until now only the agent could close a card, so finished ones stayed on hold.

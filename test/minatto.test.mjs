@@ -456,8 +456,33 @@ test('待っている間に別の回答に変わったカードは連絡しな�
   };
   minatto.notifyLater(...answers);
   await until(() => t3.sent.length === 1);
-  assert.deepEqual(t3.calls, [ids]);
+  assert.deepEqual(t3.calls, [[ids[1]]]);
   assert.ok(t3.sent[0].text.includes(ids[1]) && !t3.sent[0].text.includes(ids[0]));
+});
+
+test('AI がもう読んだカードと閉じたカードは、別の連絡が続いていても待たず、失敗と出さない', async (t) => {
+  const calls = [];
+  let change = () => {};
+  const { store, minatto, create, answer } = await setup(t, {
+    nudge: async (cards) => {
+      calls.push(cards.map((c) => c.id));
+      change();
+      return { sent: [], skipped: cards.map((c) => ({ card_id: c.id, reason: 'busy' })) }; // ずっと終わらない
+    },
+  });
+  const [read, closed, readLater] = [await create({ t3_thread: 'thread-1' }), await create({ t3_thread: 'thread-1' }), await create({ t3_thread: 'thread-1' })];
+  const answers = [];
+  for (const id of [read, closed, readLater]) answers.push(asked(id, (await answer(id)).answer_id));
+  const markRead = (id) => store.markRead(id, store.getCard(id).verdict.response_id);
+  markRead(read);
+  store.updateCard({ card_id: closed, close_reason: '対応済み' });
+  // 順番を待っている間に読まれたものも、そこでやめる
+  change = () => { if (calls.length === 2) markRead(readLater); };
+  minatto.notifyLater(...answers);
+  await until(() => calls.length === 2);
+  await new Promise((resolve) => setTimeout(resolve, 100)); // 送り直しの間隔（5ミリ秒）より十分長い
+  assert.deepEqual(calls, [[readLater], [readLater]]);
+  for (const id of [read, closed, readLater]) assert.equal(minatto.cards.get(id).card.result?.notice, undefined);
 });
 
 test('連絡に失敗した後に頼み直せば、もう一度連絡する。連絡の処理が例外でも知らせを出す', async (t) => {

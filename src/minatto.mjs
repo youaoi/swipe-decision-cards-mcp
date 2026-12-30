@@ -312,6 +312,16 @@ export function createMinatto({
   // 回答の番号はプロジェクトごとなので、カードの ID と組にする
   const answerKey = (card) => `${card.id} ${card.verdict.response_id}`;
 
+  // まだ連絡が要るか。順番を待つ間に、AI が読んだり、閉じたり、別の回答に変わったりする
+  function stillNeeded({ id, verdict }) {
+    try {
+      const card = store.getCard(id, 'human');
+      return Boolean(card.receipt?.unread) && card.verdict?.response_id === verdict.response_id;
+    } catch {
+      return true; // 読めないカードは、送る側が失敗として返す
+    }
+  }
+
   // 連絡には時間がかかるので、回答の結果を先に返す。連絡は同時に1つしかできないので、順に行う
   function tellAgent(asked) {
     const cards = asked.filter((card) => !telling.has(answerKey(card)));
@@ -320,11 +330,14 @@ export function createMinatto({
     nudging = nudging.then(async () => {
       let skipped = [];
       for (let i = 0; i < 60 && !stopped; i += 1) {
+        const needed = cards.filter(stillNeeded);
+        skipped = [];
+        if (!needed.length) break;
         try {
-          ({ skipped } = await nudge(cards, { signal: stopping.signal }));
+          ({ skipped } = await nudge(needed, { signal: stopping.signal }));
         } catch (error) {
           report('notifying the agent failed', error);
-          skipped = cards.map((card) => ({ card_id: card.id, reason: 'failed' }));
+          skipped = needed.map((card) => ({ card_id: card.id, reason: 'failed' }));
         }
         if (skipped[0]?.reason !== 'busy') break; // Web のボタンからの連絡が終わるのを待つ
         await wait(retryWait);
