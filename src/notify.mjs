@@ -123,8 +123,9 @@ export function createNotifier({ store, ntfyUrl, webUrl, push, audience = DEFAUL
   }
 
   // まとめ通知の時刻を計算し直す。slug があれば、そのプロジェクトの間隔か「毎時何分」が変わった場合。
-  // なければ時間帯の変更で、今の予定より遅くしない（1枚ずつ受ける端末の分はすぐ見直す）
-  function reschedule(slug) {
+  // なければ全体の設定の変更で、今の予定より遅くしない（1枚ずつ受ける端末の分はすぐ見直す）。
+  // digest は全体の間隔が変わったとき。全体に合わせるプロジェクトの分は、新しい区切りにする
+  function reschedule(slug, { digest = false } = {}) {
     const modes = new Map(subscriptions().map((sub) => [pushChannel(sub), sub.normal_mode]));
     let immediate = false;
     for (const item of store.pendingNotifications()) {
@@ -139,8 +140,9 @@ export function createNotifier({ store, ntfyUrl, webUrl, push, audience = DEFAUL
         continue;
       }
       if (slug && card.project !== slug) continue;
-      const next = digestTime(store.getProject(card.project));
-      store.postpone(item.id, slug ? next : Math.min(item.due_at, next));
+      const project = store.getProject(card.project);
+      const next = digestTime(project);
+      store.postpone(item.id, slug || (digest && project.digest_inherit) ? next : Math.min(item.due_at, next));
     }
     if (immediate) void flush();
   }

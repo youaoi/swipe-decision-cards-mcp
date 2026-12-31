@@ -247,8 +247,8 @@ npx -y swipe-decision-cards-mcp auth code    # 如果启动时指定了 --data-d
 
 可在“设置”页面修改，也可以让 AI 通过 MCP 修改。
 
-- 每个项目：暂停、排序、名称、图标、颜色、汇总与紧急通知、汇总间隔和发送分钟、重要卡片的滑动批准、创建方针、理由选项、是否返回等待命令（`wait_command`）
-- 全局：语言、项目排序（最近添加卡片的优先、手动、按名称）、免打扰时段、是否返回等待命令、测试通知
+- 每个项目：暂停、排序、名称、图标、颜色、汇总与紧急通知、汇总间隔和发送分钟（默认与全局相同）、重要卡片的滑动批准、创建方针、理由选项、是否返回等待命令（`wait_command`）
+- 全局：语言、项目排序（最近添加卡片的优先、手动、按名称）、是否返回等待命令、通知（汇总间隔和发送分钟、免打扰时段、测试通知）
 
 只有使用启动选项 `--wait-command` 时才会显示 `wait_command` 设置。默认开启。关闭全局设置后，任何项目都不再返回。关闭后仍可使用 `wait` 命令。
 
@@ -262,7 +262,7 @@ npx -y swipe-decision-cards-mcp auth code    # 如果启动时指定了 --data-d
 | --- | --- |
 | `get_project` | 读取项目的创建方针和版本号（`guidelines_rev`）、卡片语言、固定规则和字数上限；不带参数时返回项目列表 |
 | `update_project` | 创建或修改项目：名称、颜色、图标、排序、暂停、通知、创建方针、理由选项 |
-| `get_settings` / `update_settings` | 读取全部设置／修改全局设置（语言、免打扰时段） |
+| `get_settings` / `update_settings` | 读取全部设置／修改全局设置（语言、免打扰时段、汇总间隔） |
 | `create_upload` | 获取一次性上传 URL（10 分钟）。图片 20 MB，视频 95 MB，音频（wav、mp3、m4a、ogg）和其他文件 50 MB。`upload_id` 可传入 `attachments`，或 `kind: "compare"` 的 `options[].upload_id` / `references[].upload_id`（最多 12 个） |
 | `create_card` | 创建卡片（`kind`：`"yesno"`、`"choice"`、`"compare"`、`"command"`、`"number"`、`"datetime"`、`"rank"` 或 `"diff"`）。`guidelines_rev` 过期时会拒绝，因此 AI 会先读方针 |
 | `create_cards` | 一次创建 1–20 张卡片。要么全部创建，要么一张都不创建。`asker` 和 `tag` 为共用值（可按卡片覆盖） |
@@ -417,7 +417,7 @@ MCP 工具 `search_cards` 会从已确定批准或否决的卡片（包括之后
 | 带 `?format=json` 的 URL | JSON（`title`、`message`、`url`、`text`、`content`） |
 | 其他 | [ntfy](https://ntfy.sh/) 主题（包括自建服务器） |
 
-`urgent` 立即通知，`normal` 每 30 分钟汇总发送（整点和半点，可用项目的 `digest_minutes` 修改），`low` 不通知。通知附带打开卡片的链接。
+`urgent` 立即通知，`normal` 每 30 分钟汇总发送（整点和半点；可在设置的“通知”中统一修改，也可按项目单独修改），`low` 不通知。通知附带打开卡片的链接。
 
 已暂停的项目，以及关闭了该类通知的项目不会收到通知。免打扰时段内的 `normal` 会等到时段结束（`urgent` 立即发送）。
 
@@ -425,7 +425,7 @@ MCP 工具 `search_cards` 会从已确定批准或否决的卡片（包括之后
 
 ### 推送通知（此设备）
 
-已将回答界面添加到主屏幕的设备，可以不经过 ntfy 直接收到通知。请在“设置”的“推送通知（此设备）”中允许通知。在 iPhone（iOS 16.4 及以上）上，只有从主屏幕打开的界面才能使用。
+已将回答界面添加到主屏幕的设备，可以不经过 ntfy 直接收到通知。请在“设置”的“通知”中的“此设备（推送通知）”里允许通知。在 iPhone（iOS 16.4 及以上）上，只有从主屏幕打开的界面才能使用。
 
 - **与 `CARDS_NTFY_URL` 相互独立**：可以只用其中一个，也可以两个都用。设置按设备分别保存。
 - `urgent` 一定会送达。`normal` 可按设备选择**逐张**、**汇总**（间隔同上）或**不接收**。暂停、各项目的通知设置和免打扰时段的效果与 ntfy 相同。

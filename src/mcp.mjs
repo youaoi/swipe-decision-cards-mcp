@@ -139,8 +139,8 @@ function toolsFor(lang, guarded, waitCommand = false, embeds = false, t3 = false
         color: str('Accent color #rrggbb (avoid green, red, blue and orange, which mean answers)'),
         card_guidelines: str('How to write cards for this project'),
         reasons: reasonsSchema,
-        digest_minutes: { type: 'integer', description: 'Interval for digest notifications of normal cards (minutes, 5 to 1440, default 30)' },
-        digest_offset: { type: 'integer', description: 'Minute past the hour to align digests to (0 to 59, default 0)' },
+        digest_minutes: { type: 'integer', description: 'Interval for digest notifications of normal cards (minutes, 5 to 1440). Projects follow the global interval by default; 0 goes back to it (digest_offset too)' },
+        digest_offset: { type: 'integer', description: 'Minute past the hour to align digests to (0 to 59). Setting it stops following the global interval' },
         notify_normal: { type: 'boolean', description: 'Notify normal cards (default true). Change only when the user asks' },
         notify_urgent: { type: 'boolean', description: 'Notify urgent cards (default true). Change only when the user asks' },
         paused: { type: 'boolean', description: 'Pause: hide from the screen and stop notifications (default false). Change only when the user asks' },
@@ -151,7 +151,7 @@ function toolsFor(lang, guarded, waitCommand = false, embeds = false, t3 = false
     },
     {
       name: 'get_settings',
-      description: 'All settings: global settings (quiet hours, language), every project, and what the server allows.',
+      description: 'All settings: global settings (quiet hours, digest interval, language), every project, and what the server allows.',
       inputSchema: object({}),
     },
     {
@@ -160,6 +160,8 @@ function toolsFor(lang, guarded, waitCommand = false, embeds = false, t3 = false
       inputSchema: object({
         quiet_start: str('Start of quiet hours (HH:MM). To turn off, send empty strings for both'),
         quiet_end: str('End of quiet hours (HH:MM)'),
+        digest_minutes: { type: 'integer', description: 'Interval for digest notifications of normal cards, for projects that follow the global one (minutes, 5 to 1440, default 30)' },
+        digest_offset: { type: 'integer', description: 'Minute past the hour to align digests to (0 to 59, default 0)' },
         language: str('Display language. Empty string follows the server default', { enum: ['', ...Object.keys(LANGUAGES)] }),
         ...(waitCommand ? { wait_command: { type: 'boolean', description: 'Return wait_command from create_card (default true). false turns it off for every project. Change only when the user asks' } } : {}),
       }),
@@ -398,7 +400,7 @@ export function createToolHandler({ store, notifier, changes, webUrl, serverInfo
     get_settings: () => ({ settings: store.getSettings(), server: { ...serverInfo, data_id: dataId }, projects: store.listProjects() }),
     update_settings: (args) => {
       const { settings, requests } = changes ? changes.updateSettings(args) : { settings: store.updateSettings(args), requests: [] };
-      notifier.reschedule();
+      notifier.reschedule(undefined, { digest: args.digest_minutes !== undefined || args.digest_offset !== undefined });
       return { settings, ...waiting(requests) };
     },
     create_upload: (args, { baseUrl }) => {

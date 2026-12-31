@@ -316,6 +316,12 @@ test('画面からの設定変更は、許可した項目と同じオリジン�
   assert.equal((await post('/api/settings', { quiet_start: '23:00', quiet_end: '07:00' })).status, 200);
   assert.equal((await call('get_settings')).settings.quiet_end, '07:00');
   assert.equal((await call('update_settings', { quiet_start: '', quiet_end: '' })).settings.quiet_start, '');
+  // game は個別の設定（毎時15分）、site は全体に合わせている
+  assert.equal((await post('/api/settings', { digest_minutes: 3 })).status, 400);
+  assert.equal((await post('/api/settings', { digest_minutes: 60 })).body.settings.digest_minutes, 60);
+  assert.equal((await call('update_settings', { digest_offset: 5 })).settings.digest_offset, 5);
+  assert.deepEqual((await call('get_settings')).projects.map((p) => [p.digest_minutes, p.digest_offset]), [[60, 5], [30, 15]]);
+  assert.equal((await post(url, { digest_minutes: 0 })).body.project.digest_minutes, 60, '0 で全体に合わせる');
   assert.equal((await post('/api/notifications/test', {})).status, 400, '通知先がない');
 
   assert.equal((await (await fetch(`${webBase}/api/state`)).json()).settings.project_order, 'recent', '既定は最近カードが追加された順');

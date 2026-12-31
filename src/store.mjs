@@ -98,14 +98,17 @@ const PROJECT_COLUMNS = {
   digest_offset: 'INTEGER NOT NULL DEFAULT 0',
   position: 'INTEGER NOT NULL DEFAULT 0',
   wait_command: 'INTEGER NOT NULL DEFAULT 1',
+  // まとめ通知の間隔を、全体の設定に合わせるか
+  digest_inherit: 'INTEGER NOT NULL DEFAULT 1',
 };
+// 読み取り専用の wait では使わないので、この列がないデータ（古い版）でも開く
+const OPTIONAL_COLUMNS = ['wait_command', 'digest_inherit'];
 // 画面上部のプロジェクト一覧の並び順。recent = 最近カードが追加されたプロジェクトが先頭
 const PROJECT_ORDERS = ['recent', 'manual', 'name'];
 const DEFAULT_PROJECT_ORDER = 'recent';
 // 読み取り専用では移行できないので、今の形かどうかだけを確かめる
 const REQUIRED_COLUMNS = {
-  // wait_command は読み取り専用の wait では使わないので、ない形（古い版のデータ）でも開く
-  projects: ['slug', 'digest_minutes', ...Object.keys(PROJECT_COLUMNS).filter((name) => name !== 'wait_command')],
+  projects: ['slug', 'digest_minutes', ...Object.keys(PROJECT_COLUMNS).filter((name) => !OPTIONAL_COLUMNS.includes(name))],
   settings: ['key', 'value'],
   card_index: ['card_id', 'project'],
 };
@@ -517,12 +520,19 @@ export function createStore({
     const columns = system.prepare('PRAGMA table_info(projects)').all().map((c) => c.name);
     for (const [name, type] of Object.entries(PROJECT_COLUMNS)) {
       if (columns.includes(name)) continue;
+      // 列の追加と引き継ぎは、途中で止まっても片方だけにならないようにする
+      system.exec('BEGIN IMMEDIATE');
       system.exec(`ALTER TABLE projects ADD COLUMN ${name} ${type}`);
       // 並び順は、それまでの表示順（作成順）を引き継ぐ
       if (name === 'position') {
         system.prepare('SELECT slug FROM projects ORDER BY created_at').all()
           .forEach((row, i) => system.prepare('UPDATE projects SET position = ? WHERE slug = ?').run(i + 1, row.slug));
       }
+      // 間隔を変えてあったプロジェクトは、その値のまま個別の設定にする
+      if (name === 'digest_inherit') {
+        system.prepare('UPDATE projects SET digest_inherit = 0 WHERE digest_minutes <> ? OR digest_offset <> 0').run(DEFAULT_DIGEST_MINUTES);
+      }
+      system.exec('COMMIT');
     }
   }
 
@@ -587,7 +597,8 @@ export function createStore({
   const localizedReasons = (stored) => Object.fromEntries(['approve', 'reject', 'other']
     .map((key) => [key, localized(stored[key], (locale) => locale['defaults.reasons'][key])]));
 
-  const toProject = (row) => row && {
+  // digest は全体の間隔。全体に合わせるプロジェクトには、その値を返す
+  const toProject = (row, digest = getSettings()) => row && {
     slug: row.slug,
     name: row.name,
     color: row.color,
@@ -595,8 +606,9 @@ export function createStore({
     card_guidelines: localized(row.guidelines, (locale) => locale['defaults.guidelines']),
     guidelines_rev: row.guidelines_rev,
     reasons: localizedReasons(JSON.parse(row.reasons)),
-    digest_minutes: row.digest_minutes,
-    digest_offset: row.digest_offset,
+    digest_inherit: row.digest_inherit !== 0,
+    digest_minutes: row.digest_inherit !== 0 ? digest.digest_minutes : row.digest_minutes,
+    digest_offset: row.digest_inherit !== 0 ? digest.digest_offset : row.digest_offset,
     paused: Boolean(row.paused),
     notify_normal: Boolean(row.notify_normal),
     notify_urgent: Boolean(row.notify_urgent),
@@ -605,8 +617,10 @@ export function createStore({
     allow_swipe_high_risk: allowHighRiskSwipe && Boolean(row.allow_swipe_high_risk),
   };
 
-  const listProjects = () =>
-    system.prepare('SELECT * FROM projects ORDER BY position, created_at').all().map(toProject);
+  const listProjects = () => {
+    const digest = getSettings();
+    return system.prepare('SELECT * FROM projects ORDER BY position, created_at').all().map((row) => toProject(row, digest));
+  };
 
   // position は 1 始まりの表示順
   function moveProject(slug, position) {
@@ -625,6 +639,8 @@ export function createStore({
       language: saved.language ?? '',
       project_order: saved.project_order ?? DEFAULT_PROJECT_ORDER,
       wait_command: saved.wait_command !== '0',
+      digest_minutes: Number(saved.digest_minutes ?? DEFAULT_DIGEST_MINUTES),
+      digest_offset: Number(saved.digest_offset ?? 0),
     };
   }
 
@@ -650,11 +666,13 @@ export function createStore({
       next.project_order = input.project_order;
     }
     next.wait_command = bool(input.wait_command, 'wait_command', next.wait_command);
+    if (input.digest_minutes !== undefined) next.digest_minutes = integer(input.digest_minutes, 'digest_minutes', 5, 1440);
+    if (input.digest_offset !== undefined) next.digest_offset = integer(input.digest_offset, 'digest_offset', 0, 59);
     if (dryRun) return { current: getSettings(), next };
     const before = language();
     for (const [key, value] of Object.entries(next)) {
       system.prepare('INSERT INTO settings(key, value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value')
-        .run(key, typeof value === 'boolean' ? String(Number(value)) : value);
+        .run(key, String(typeof value === 'boolean' ? Number(value) : value));
     }
     if (language() !== before) system.prepare('UPDATE projects SET guidelines_rev = guidelines_rev + 1').run();
     return next;
@@ -672,7 +690,8 @@ export function createStore({
     const slug = String(input.project ?? '');
     if (!SLUG_RE.test(slug)) fail('error.slug');
     const limits = limitsFor(language());
-    const existing = toProject(system.prepare('SELECT * FROM projects WHERE slug = ?').get(slug));
+    const settings = getSettings();
+    const existing = toProject(system.prepare('SELECT * FROM projects WHERE slug = ?').get(slug), settings);
     const count = system.prepare('SELECT COUNT(*) AS n FROM projects').get().n;
     const base = existing ?? {
       name: slug,
@@ -681,8 +700,9 @@ export function createStore({
       card_guidelines: t('defaults.guidelines'),
       guidelines_rev: 1,
       reasons: t('defaults.reasons'),
-      digest_minutes: DEFAULT_DIGEST_MINUTES,
-      digest_offset: 0,
+      digest_inherit: true,
+      digest_minutes: settings.digest_minutes,
+      digest_offset: settings.digest_offset,
       paused: false,
       notify_normal: true,
       notify_urgent: true,
@@ -700,8 +720,14 @@ export function createStore({
       next.card_guidelines = text(input.card_guidelines, 'card_guidelines', limits.guidelines, { required: true, multiline: true });
     }
     next.reasons = normalizeReasons(input.reasons, base.reasons);
-    if (input.digest_minutes !== undefined) next.digest_minutes = integer(input.digest_minutes, 'digest_minutes', 5, 1440);
     if (input.digest_offset !== undefined) next.digest_offset = integer(input.digest_offset, 'digest_offset', 0, 59);
+    if (input.digest_minutes === 0) {
+      // 0 は全体の設定に合わせる
+      Object.assign(next, { digest_inherit: true, digest_minutes: settings.digest_minutes, digest_offset: settings.digest_offset });
+    } else if (input.digest_minutes !== undefined || input.digest_offset !== undefined) {
+      if (input.digest_minutes !== undefined) next.digest_minutes = integer(input.digest_minutes, 'digest_minutes', 5, 1440);
+      next.digest_inherit = false;
+    }
     for (const key of ['paused', 'notify_normal', 'notify_urgent', 'wait_command']) {
       if (input[key] !== undefined) next[key] = bool(input[key], key, base[key]);
     }
@@ -727,8 +753,8 @@ export function createStore({
       digest_minutes=excluded.digest_minutes, updated_at=excluded.updated_at`)
       .run(slug, next.name, next.color, next.emoji, next.card_guidelines, next.guidelines_rev,
         JSON.stringify(next.reasons), next.digest_minutes, next.allow_swipe_high_risk ? 1 : 0, at, at);
-    system.prepare('UPDATE projects SET digest_offset = ?, paused = ?, notify_normal = ?, notify_urgent = ?, wait_command = ? WHERE slug = ?')
-      .run(next.digest_offset, Number(next.paused), Number(next.notify_normal), Number(next.notify_urgent), Number(next.wait_command), slug);
+    system.prepare('UPDATE projects SET digest_inherit = ?, digest_offset = ?, paused = ?, notify_normal = ?, notify_urgent = ?, wait_command = ? WHERE slug = ?')
+      .run(Number(next.digest_inherit), next.digest_offset, Number(next.paused), Number(next.notify_normal), Number(next.notify_urgent), Number(next.wait_command), slug);
     // 起動オプションなしでは常に false として扱うので、指定があるときだけ書き換える（保存済みの値を消さない）
     if (input.allow_swipe_high_risk !== undefined) {
       system.prepare('UPDATE projects SET allow_swipe_high_risk = ? WHERE slug = ?').run(Number(next.allow_swipe_high_risk), slug);
@@ -736,7 +762,7 @@ export function createStore({
     if (position !== null) moveProject(slug, position);
     // 知らない項目は残さない。値は確認と整形を済ませたもの
     const changes = Object.fromEntries(HISTORY_FIELDS.filter((key) => input[key] !== undefined)
-      .map((key) => [key, key === 'position' ? position : next[key]]));
+      .map((key) => [key, key === 'position' ? position : key === 'digest_minutes' && next.digest_inherit ? 0 : next[key]]));
     system.prepare('INSERT INTO project_history(slug, changes, at) VALUES(?,?,?)').run(slug, JSON.stringify(changes), at);
     return getProject(slug);
   }

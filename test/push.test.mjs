@@ -304,3 +304,62 @@ test('検索用のインデックスを作る（system・プロジェクト DB�
   proj.close();
   for (const name of ['responses_card', 'messages_card', 'attachments_card']) assert.ok(projIdx.includes(name), name);
 });
+
+test('まとめ通知の間隔：全体の設定は、合わせているプロジェクトだけに効く', (t) => {
+  const clock = new Date(2026, 0, 1, 10, 10).getTime();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cards-interval-'));
+  const store = createStore({ dataDir: dir, lang: 'ja', now: () => clock });
+  t.after(() => {
+    store.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const notifier = createNotifier({ store, ntfyUrl: 'http://ntfy.invalid/t', now: () => clock });
+  const at = (h, m) => new Date(2026, 0, 1, h, m).getTime();
+  const digest = (slug) => {
+    const p = store.getProject(slug);
+    return [p.digest_inherit, p.digest_minutes, p.digest_offset];
+  };
+  const change = (settings) => {
+    store.updateSettings(settings);
+    notifier.reschedule(undefined, { digest: true });
+    return store.pendingNotifications().map((n) => n.due_at);
+  };
+  const create = (project) => notifier.schedule(store.createCard(card({ project })));
+  store.updateProject({ project: 'game' });
+  store.updateProject({ project: 'site', digest_offset: 20 });
+  assert.deepEqual([digest('game'), digest('site')], [[true, 30, 0], [false, 30, 20]]);
+  create('game');
+  create('site');
+  assert.deepEqual(change({ digest_minutes: 120, digest_offset: 15 }), [at(10, 15), at(10, 20)]);
+  assert.deepEqual(change({ digest_offset: 0 }), [at(12, 0), at(10, 20)], '長くすると後ろへ動く');
+  assert.deepEqual(change({ digest_minutes: 15 }), [at(10, 15), at(10, 20)]);
+  assert.deepEqual(store.listProjects().map((p) => p.digest_minutes), [15, 30]);
+
+  assert.deepEqual([store.updateProject({ project: 'site', digest_minutes: 0 }), digest('site')][1], [true, 15, 0]);
+  store.updateProject({ project: 'site', name: '別の項目' });
+  assert.deepEqual(digest('site'), [true, 15, 0], 'ほかの項目を変えても、全体に合わせたまま');
+  store.updateProject({ project: 'site', digest_minutes: 15 });
+  assert.equal(digest('site')[0], false, '全体と同じ値でも、選んだら個別の設定');
+  for (const bad of [{ digest_minutes: 0 }, { digest_minutes: 1441 }, { digest_minutes: '30' }, { digest_offset: 60 }]) {
+    assert.throws(() => store.updateSettings(bad), { key: 'error.integer' });
+  }
+  assert.throws(() => store.updateProject({ project: 'site', digest_minutes: 4 }), { key: 'error.integer' });
+});
+
+test('まとめ通知の間隔：古いデータは、既定のままなら全体に合わせ、変えてあればその値を引き継ぐ', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cards-interval-old-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const store = createStore({ dataDir: dir, lang: 'en' });
+  store.updateProject({ project: 'plain' });
+  store.updateProject({ project: 'hourly', digest_minutes: 60 });
+  store.updateProject({ project: 'shifted', digest_offset: 10 });
+  store.close();
+  const db = new DatabaseSync(path.join(dir, 'system.sqlite'));
+  db.exec("ALTER TABLE projects DROP COLUMN digest_inherit; DELETE FROM settings WHERE key LIKE 'digest%'");
+  db.close();
+  createStore({ dataDir: dir, readOnly: true }).close();
+  const moved = createStore({ dataDir: dir, lang: 'en' });
+  t.after(() => moved.close());
+  assert.deepEqual(moved.listProjects().map((p) => [p.slug, p.digest_inherit, p.digest_minutes, p.digest_offset]),
+    [['plain', true, 30, 0], ['hourly', false, 60, 0], ['shifted', false, 30, 10]]);
+});

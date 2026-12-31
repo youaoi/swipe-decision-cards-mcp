@@ -57,7 +57,7 @@ const state = {
   rendered: '',
   loaded: false,
   lang: null,
-  settings: { quiet_start: '', quiet_end: '', language: '', wait_command: true },
+  settings: { quiet_start: '', quiet_end: '', language: '', wait_command: true, digest_minutes: 30, digest_offset: 0 },
   server: {},
   open: new Set(), // 設定画面で開いているプロジェクト
   drafts: new Map(), // 保存していない入力
@@ -609,6 +609,19 @@ async function pushRequest(url, body, done) {
   }
   return refresh();
 }
+
+// まとめ通知の「毎時何分」と、実際に送る時刻
+function digestTiming(key, { digest_minutes: minutes, digest_offset: offset }, set) {
+  const offsets = [...new Set([...Array.from({ length: 12 }, (_, i) => i * 5), offset])].sort((x, y) => x - y);
+  const times = [0, 1, 2].map((i) => (offset % minutes) + i * minutes).filter((m) => m < 1440).map(clock).join(t('listSeparator'))
+    + (minutes < 1440 ? ' …' : '');
+  return [
+    choose(`${key}offset`, t('project.offset'), offset, offsets.map((m) => [m, t('project.minute', { n: m })]), (v) => set({ digest_offset: v })),
+    h('small', {}, t('project.times', { times })),
+  ];
+}
+
+const intervalOptions = (current) => [...new Set([...INTERVALS, current])].sort((x, y) => x - y).map((m) => [m, intervalText(m)]);
 
 function pushSettings() {
   const mine = state.push.find((p) => p.id === state.pushId);
@@ -1825,8 +1838,46 @@ function timeField(key, label, value, onsave) {
 
 const group = (title, ...content) => h('div', { class: 'group' }, h('h3', {}, title), content);
 
+// 通知の設定は、ここに集める。manage は、全体の設定を変えられる人だけ
+function notificationSettings(manage) {
+  const { quiet_start: start, quiet_end: end, digest_minutes: minutes } = state.settings;
+  const save = (patch) => saveSettings('/api/settings', patch);
+  return h('div', { class: 'box notifications' },
+    h('h2', {}, t('settings.notifications')),
+    pushSettings(),
+    manage && [
+      group(t('settings.digest'),
+        choose('interval', t('settings.interval'), minutes, intervalOptions(minutes), (v) => save({ digest_minutes: v })),
+        digestTiming('', state.settings, save),
+        h('small', {}, t('settings.digestNote'))),
+      h('div', { class: 'group' },
+        toggle('quiet', t('settings.quiet'), Boolean(start), (on) => save(on ? { quiet_start: '23:00', quiet_end: '07:00' } : { quiet_start: '', quiet_end: '' }),
+          { note: t('settings.quietNote') }),
+        start && [
+          timeField('quiet_start', t('settings.start'), start, (v) => save({ quiet_start: v })),
+          timeField('quiet_end', t('settings.end'), end, (v) => save({ quiet_end: v })),
+        ]),
+      h('div', { class: 'group' },
+        h('div', { class: 'field' },
+          h('div', { class: 'row' },
+            h('span', {}, t('settings.test')),
+            h('button', {
+              class: 'button', 'data-key': 'test', disabled: !state.server.notify_configured,
+              onclick: async () => {
+                try {
+                  await api('/api/notifications/test', {});
+                  notify(t('settings.testSent'));
+                } catch (error) {
+                  notify(error.message);
+                }
+              },
+            }, t('settings.send'))),
+          !state.server.notify_configured && h('small', {}, t('settings.noNtfy')))),
+    ]);
+}
+
 function globalSettings() {
-  const { quiet_start: start, quiet_end: end, language, project_order: order } = state.settings;
+  const { language, project_order: order } = state.settings;
   const save = (patch) => saveSettings('/api/settings', patch);
   return h('div', { class: 'box' },
     group(t('settings.global'),
@@ -1835,29 +1886,8 @@ function globalSettings() {
         (v) => save({ language: v })),
       choose('project_order', t('settings.projectOrder'), order,
         ['recent', 'manual', 'name'].map((v) => [v, t(`settings.order.${v}`)]), (v) => save({ project_order: v })),
-      toggle('quiet', t('settings.quiet'), Boolean(start), (on) => save(on ? { quiet_start: '23:00', quiet_end: '07:00' } : { quiet_start: '', quiet_end: '' }),
-        { note: t('settings.quietNote') }),
-      start && [
-        timeField('quiet_start', t('settings.start'), start, (v) => save({ quiet_start: v })),
-        timeField('quiet_end', t('settings.end'), end, (v) => save({ quiet_end: v })),
-      ],
       state.server.wait_command_available && toggle('wait_command', t('settings.waitCommand'), state.settings.wait_command, (on) => save({ wait_command: on }),
-        { note: t('settings.waitCommandNote') }),
-      h('div', { class: 'field' },
-        h('div', { class: 'row' },
-          h('span', {}, t('settings.test')),
-          h('button', {
-            class: 'button', 'data-key': 'test', disabled: !state.server.notify_configured,
-            onclick: async () => {
-              try {
-                await api('/api/notifications/test', {});
-                notify(t('settings.testSent'));
-              } catch (error) {
-                notify(error.message);
-              }
-            },
-          }, t('settings.send'))),
-        !state.server.notify_configured && h('small', {}, t('settings.noNtfy')))));
+        { note: t('settings.waitCommandNote') })));
 }
 
 function reasonsText(project, key) {
@@ -1913,10 +1943,6 @@ function instructionForm(project) {
 
 function projectPanel(p, index) {
   const set = (patch) => saveProject(p.slug, patch);
-  const offsets = [...new Set([...Array.from({ length: 12 }, (_, i) => i * 5), p.digest_offset])].sort((x, y) => x - y);
-  const first = p.digest_offset % p.digest_minutes;
-  const times = [0, 1, 2].map((i) => first + i * p.digest_minutes).filter((m) => m < 1440).map(clock).join(t('listSeparator'))
-    + (p.digest_minutes < 1440 ? ' …' : '');
   const colors = COLORS.includes(p.color) ? COLORS : [p.color, ...COLORS];
   const name = h('input', { type: 'text', maxlength: '60', 'data-key': `${p.slug}.name`, onchange: () => { name.blur(); set({ name: name.value }); } });
   name.value = p.name;
@@ -1948,10 +1974,11 @@ function projectPanel(p, index) {
     group(t('project.notifications'),
       toggle(`${p.slug}.normal`, t('project.notifyNormal'), p.notify_normal, (on) => set({ notify_normal: on })),
       toggle(`${p.slug}.urgent`, t('project.notifyUrgent'), p.notify_urgent, (on) => set({ notify_urgent: on })),
-      choose(`${p.slug}.interval`, t('project.interval'), p.digest_minutes,
-        [...new Set([...INTERVALS, p.digest_minutes])].sort((x, y) => x - y).map((m) => [m, intervalText(m)]), (v) => set({ digest_minutes: v })),
-      choose(`${p.slug}.offset`, t('project.offset'), p.digest_offset, offsets.map((m) => [m, t('project.minute', { n: m })]), (v) => set({ digest_offset: v })),
-      h('small', {}, t('project.times', { times }))),
+      // 0 は「全体と同じ」
+      choose(`${p.slug}.interval`, t('project.interval'), p.digest_inherit ? 0 : p.digest_minutes,
+        [[0, t('project.sameInterval', { interval: intervalText(state.settings.digest_minutes) })], ...intervalOptions(p.digest_minutes)],
+        (v) => set({ digest_minutes: v })),
+      !p.digest_inherit && digestTiming(`${p.slug}.`, p, set)),
     state.server.wait_command_available && group(t('project.agent'),
       toggle(`${p.slug}.wait`, t('settings.waitCommand'), state.settings.wait_command && p.wait_command, (on) => set({ wait_command: on }), {
         disabled: !state.settings.wait_command,
@@ -2230,11 +2257,11 @@ async function logOut() {
 
 function settingsView() {
   // Slack ログインで管理者でなければ、自分の名前とログアウト、この端末の通知と表示だけ
-  if (state.me && !state.me.admin) return [accountSettings(), h('div', { class: 'box' }, pushSettings()), appearanceSettings()];
+  if (state.me && !state.me.admin) return [accountSettings(), notificationSettings(false), appearanceSettings()];
   return [
     h('p', { class: 'hint' }, t('settings.hint')),
     state.me ? accountSettings() : state.server.auth !== 'off' && deviceSettings(),
-    h('div', { class: 'box' }, pushSettings()),
+    notificationSettings(true),
     appearanceSettings(),
     globalSettings(),
     h('div', { class: 'box' }, h('small', {}, t('settings.fixedRuleTitle')), h('p', {}, t('settings.fixedRule'))),

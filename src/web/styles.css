@@ -241,6 +241,9 @@ nav svg { width: 20px; height: 20px; stroke-width: 2; }
 .project[open]:not(.closing) .chevron { transform: rotate(180deg); }
 .project-body { display: flow-root; }
 .group { display: flex; flex-direction: column; gap: 8px; }
+.notifications h2 { font-size: calc(15px * var(--text-scale)); }
+.notifications .group { margin-top: 12px; }
+.notifications .group + .group { padding-top: 12px; border-top: 1px solid var(--border); }
 .group h3 { font-size: calc(13px * var(--text-scale)); color: var(--muted); }
 .project .group { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
 .field { display: flex; flex-direction: column; gap: 4px; font-size: calc(13px * var(--text-scale)); }

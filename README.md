@@ -247,8 +247,8 @@ Besides `yesno`, `choice` and `compare`, these `kind` values exist. Each one req
 
 Change these on the Settings screen, or ask your agent to do it over MCP.
 
-- Per project: pause, order, name, icon, color, normal and urgent notifications, digest interval and minute of the hour, swipe approval of high-risk cards, writing guidelines, reason choices, whether to return the wait command (`wait_command`)
-- Global: language, project order (latest card first, manual, by name), quiet hours, whether to return the wait command, test notification
+- Per project: pause, order, name, icon, color, normal and urgent notifications, digest interval and minute of the hour (same as global by default), swipe approval of high-risk cards, writing guidelines, reason choices, whether to return the wait command (`wait_command`)
+- Global: language, project order (latest card first, manual, by name), whether to return the wait command, and notifications (digest interval and minute of the hour, quiet hours, test notification)
 
 The `wait_command` settings appear only with the `--wait-command` startup option. They are on by default. Turning the global one off stops it for every project. The `wait` command still works when they are off.
 
@@ -262,7 +262,7 @@ All card kinds share the **single `/mcp` endpoint** and the same `create_card` /
 | --- | --- |
 | `get_project` | Read a project's writing guidelines and their revision (`guidelines_rev`), with the card language, fixed rules and length limits, or list projects |
 | `update_project` | Create or change a project: name, color, icon, order, pause, notifications, guidelines, reason choices |
-| `get_settings` / `update_settings` | Read all settings / change global settings (language, quiet hours) |
+| `get_settings` / `update_settings` | Read all settings / change global settings (language, quiet hours, digest interval) |
 | `create_upload` | Get a one-time upload URL (10 minutes). Images 20 MB, videos 95 MB, audio (wav, mp3, m4a, ogg) and other files 50 MB. Pass `upload_id` in `attachments`, or in `options[].upload_id` / `references[].upload_id` for `kind: "compare"` (up to 12 files) |
 | `create_card` | Create a card (`kind`: `"yesno"`, `"choice"`, `"compare"`, `"command"`, `"number"`, `"datetime"`, `"rank"`, or `"diff"`). Refused if `guidelines_rev` is out of date, so agents read the guidelines first |
 | `create_cards` | Create 1 to 20 cards at once: all of them or none. `asker` and `tag` are shared values, which can be overridden per card |
@@ -417,7 +417,7 @@ Set `CARDS_NTFY_URL` to where the notifications should go. The format follows th
 | Any URL with `?format=json` | JSON: `title`, `message`, `url`, `text`, `content` |
 | Anything else | [ntfy](https://ntfy.sh/) topic, including a self-hosted server |
 
-`urgent` cards notify at once, `normal` cards are collected and sent every 30 minutes (on the hour and half hour, configurable per project with `digest_minutes`), `low` cards are silent. The notification carries a link that opens the card.
+`urgent` cards notify at once, `normal` cards are collected and sent every 30 minutes (on the hour and half hour; change it for everything in Settings → "Notifications", or per project), `low` cards are silent. The notification carries a link that opens the card.
 
 Paused projects, and projects with that kind of notification turned off, are not notified. During quiet hours `normal` cards wait until the hours end (`urgent` cards are sent at once).
 
@@ -425,7 +425,7 @@ The notification body contains the question, so it reaches the service you choos
 
 ### Push notifications (this device)
 
-A device where you added the web UI to the Home Screen can receive notifications directly, without ntfy. Open Settings → "Push notifications (this device)" and allow notifications. On iPhone (iOS 16.4 or later) it works only for the web UI opened from the Home Screen.
+A device where you added the web UI to the Home Screen can receive notifications directly, without ntfy. Open Settings → "Notifications" and, under "This device (push)", allow notifications. On iPhone (iOS 16.4 or later) it works only for the web UI opened from the Home Screen.
 
 - It is **independent of `CARDS_NTFY_URL`**: you can use one, the other, or both. The settings are per device.
 - `urgent` cards always arrive. For `normal` cards each device chooses **one by one**, **in a digest** (same schedule as above) or **do not receive**. Paused projects, per-project notification settings and quiet hours apply as they do for ntfy.
