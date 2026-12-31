@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.20.0
 
 - New: set the digest interval for normal cards once for all projects (`digest_minutes` and `digest_offset` in the global settings, every 30 minutes by default). Projects follow it unless they have their own interval. A project whose interval you had changed keeps it; the others start following the global one, so nothing changes until you change it. Over MCP, `digest_minutes: 0` in `update_project` makes a project follow the global interval again.
 - The notification settings are now in one place on the settings screen: this device, the digest interval, quiet hours and the test notification.
