@@ -485,6 +485,30 @@ test('AI がもう読んだカードと閉じたカードは、別の連絡が�
   for (const id of [read, closed, readLater]) assert.equal(minatto.cards.get(id).card.result?.notice, undefined);
 });
 
+test('待ち切ったときに失敗と出すのは、まだ連絡が要るカードだけ', async (t) => {
+  let count = 0;
+  let last = () => {};
+  const { store, minatto, create, answer } = await setup(t, {
+    nudge: async (cards) => {
+      count += 1;
+      if (count === 60) last();
+      return { sent: [], skipped: cards.map((c) => ({ card_id: c.id, reason: 'busy' })) };
+    },
+  });
+  const ids = [];
+  for (let i = 0; i < 3; i += 1) ids.push(await create({ t3_thread: 'thread-1' }));
+  const answers = [];
+  for (const id of ids) answers.push(asked(id, (await answer(id)).answer_id));
+  const [nudged, read, unread] = ids;
+  const response = (id) => store.getCard(id).verdict.response_id;
+  store.reserveNudge(nudged, response(nudged), 600_000);
+  last = () => store.markRead(read, response(read));
+  minatto.notifyLater(...answers);
+  await until(() => minatto.cards.get(unread).card.result?.notice);
+  assert.equal(count, 60);
+  for (const id of [nudged, read]) assert.equal(minatto.cards.get(id).card.result?.notice, undefined);
+});
+
 test('連絡に失敗した後に頼み直せば、もう一度連絡する。連絡の処理が例外でも知らせを出す', async (t) => {
   const t3 = fakeT3();
   let broken = true;
