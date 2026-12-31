@@ -1827,13 +1827,13 @@ function choose(key, label, value, options, onchange) {
   const el = h('select', { 'data-key': key, onchange: (event) => onchange(typeof value === 'number' ? Number(event.target.value) : event.target.value) },
     options.map(([v, text]) => h('option', { value: String(v) }, text)));
   el.value = String(value);
-  return h('label', { class: 'field row' }, h('span', {}, label), el);
+  return h('label', { class: 'field row pick' }, h('span', {}, label), el);
 }
 
 function timeField(key, label, value, onsave) {
   const el = h('input', { type: 'time', 'data-key': key, onblur: () => { if (el.value && el.value !== value) onsave(el.value); } });
   el.value = value;
-  return h('label', { class: 'field row' }, h('span', {}, label), el);
+  return h('label', { class: 'field row pick' }, h('span', {}, label), el);
 }
 
 const group = (title, ...content) => h('div', { class: 'group' }, h('h3', {}, title), content);

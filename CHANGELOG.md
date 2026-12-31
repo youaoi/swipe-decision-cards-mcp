@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Fix: on the settings screen, every select and time field now has the same width and sits on the right. A long option no longer drops to the left of the next line. With larger text or on narrow screens, they all go below their label at full width. Some option labels are shorter so that they fit.
+- Fix: switches that are on are blue instead of nearly white in dark mode. Switches inside a project keep the project's color.
+
 ## 0.20.0
 
 - New: set the digest interval for normal cards once for all projects (`digest_minutes` and `digest_offset` in the global settings, every 30 minutes by default). Projects follow it unless they have their own interval. A project whose interval you had changed keeps it; the others start following the global one, so nothing changes until you change it. Over MCP, `digest_minutes: 0` in `update_project` makes a project follow the global interval again.
