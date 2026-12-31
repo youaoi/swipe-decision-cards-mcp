@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import { LOOPBACK } from './client.mjs';
 import { UserError, fail } from './errors.mjs';
-import { MAX_NUDGE_CARDS, NUDGE_COOLDOWN_MS } from './nudge.mjs';
+import { MAX_NUDGE_CARDS } from './nudge.mjs';
 import { actionsFor, cardFor, resultText } from './minatto-view.mjs';
 import { VALUE_KINDS, titleText } from './web/kinds.js';
 import { translator } from './web/i18n.js';
@@ -322,15 +322,6 @@ export function createMinatto({
     }
   }
 
-  // 連絡したばかりか。送っている途中のカードにも付き、失敗すると消えるので、待つのをやめる理由にはしない
-  function justNudged({ id }) {
-    try {
-      return store.now() - (store.getCard(id, 'human').receipt?.nudged_at ?? -Infinity) < NUDGE_COOLDOWN_MS;
-    } catch {
-      return false;
-    }
-  }
-
   // 連絡には時間がかかるので、回答の結果を先に返す。連絡は同時に1つしかできないので、順に行う
   function tellAgent(asked) {
     const cards = asked.filter((card) => !telling.has(answerKey(card)));
@@ -351,10 +342,10 @@ export function createMinatto({
         if (skipped[0]?.reason !== 'busy') break; // Web のボタンからの連絡が終わるのを待つ
         if (i < 59) await wait(retryWait);
       }
-      // AI がもう読んだときと、連絡したばかりのときは、失敗ではない。待ち切ったときは、ここで確かめる
-      const waiting = new Set(cards.filter((card) => stillNeeded(card) && !justNudged(card)).map((card) => card.id));
-      const failed = new Set(skipped.filter((s) => (s.reason === 'busy' ? waiting.has(s.card_id) : !['not_target', 'cooldown'].includes(s.reason))).map((s) => s.card_id));
       if (stopped) return;
+      // AI がもう読んだときと、連絡したばかりのときは、失敗ではない。待ち切った分は、まだ連絡が要るものだけを失敗とする
+      const waited = (id) => stillNeeded(cards.find((card) => card.id === id));
+      const failed = new Set(skipped.filter((s) => (s.reason === 'busy' ? waited(s.card_id) : !['not_target', 'cooldown'].includes(s.reason))).map((s) => s.card_id));
       for (const card of cards) {
         // 頼み直して届いたら、前の失敗の知らせを消す
         if (failed.has(card.id)) {

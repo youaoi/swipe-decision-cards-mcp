@@ -499,14 +499,14 @@ test('待ち切ったときに失敗と出すのは、まだ連絡が要るカ�
   for (let i = 0; i < 3; i += 1) ids.push(await create({ t3_thread: 'thread-1' }));
   const answers = [];
   for (const id of ids) answers.push(asked(id, (await answer(id)).answer_id));
-  const [nudged, read, unread] = ids;
+  const [sending, read, unread] = ids;
   const response = (id) => store.getCard(id).verdict.response_id;
-  store.reserveNudge(nudged, response(nudged), 600_000);
+  store.reserveNudge(sending, response(sending), 600_000); // 別の連絡が送っている途中。届くかはまだ分からない
   last = () => store.markRead(read, response(read));
   minatto.notifyLater(...answers);
-  await until(() => minatto.cards.get(unread).card.result?.notice);
+  await until(() => [sending, unread].every((id) => minatto.cards.get(id).card.result?.notice));
   assert.equal(count, 60);
-  for (const id of [nudged, read]) assert.equal(minatto.cards.get(id).card.result?.notice, undefined);
+  assert.equal(minatto.cards.get(read).card.result?.notice, undefined);
 });
 
 test('連絡に失敗した後に頼み直せば、もう一度連絡する。連絡の処理が例外でも知らせを出す', async (t) => {
