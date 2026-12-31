@@ -226,7 +226,11 @@ nav svg { width: 20px; height: 20px; stroke-width: 2; }
 .nudge .button.primary { align-self: center; min-height: 48px; padding: 8px 24px; font-size: calc(15px * var(--text-scale)); }
 .nudge .note { margin: 0; }
 @keyframes spin { to { transform: rotate(360deg); } }
-.stack .empty { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: center; }
+/* カードがないときの案内とボタンは、親指が届きやすいように、画面の下から約 1/3 に置く。余白だけで決めるので、狭い画面でも下のボタンと重ならない */
+.stack .empty { position: absolute; inset: 0; display: flex; flex-direction: column; }
+.stack .empty::before { content: ''; flex: 7 1 0; }
+.stack .empty::after { content: ''; flex: 1 1 0; }
+.stack .empty .nudge { margin-top: 12px; }
 .settings { gap: 12px; padding: 0 16px 16px; }
 .settings > * { flex: none; }
 .swatch { flex: none; width: 16px; height: 16px; border-radius: 50%; background: var(--accent); }
