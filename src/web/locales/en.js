@@ -143,7 +143,7 @@ export default {
   'project.notifyNormal': 'Digest notifications',
   'project.notifyUrgent': 'Urgent notifications',
   'project.interval': 'Digest interval',
-  'project.sameInterval': ({ interval }) => `Global (${interval})`,
+  'project.sameInterval': ({ interval }) => `Global (${interval.replace(/^Every (?=\d)/, '')})`,
   'project.offset': 'Minute past the hour',
   'project.minute': ({ n }) => `:${String(n).padStart(2, '0')}`,
   'project.times': ({ times }) => `Sent at ${times}`,

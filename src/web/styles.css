@@ -226,8 +226,9 @@ nav svg { width: 20px; height: 20px; stroke-width: 2; }
 .nudge .button.primary { align-self: center; min-height: 48px; padding: 8px 24px; font-size: calc(15px * var(--text-scale)); }
 .nudge .note { margin: 0; }
 @keyframes spin { to { transform: rotate(360deg); } }
-/* カードがないときの案内とボタンは、親指が届きやすいように、画面の下から約 1/3 に置く。余白だけで決めるので、狭い画面でも下のボタンと重ならない */
-.stack .empty { position: absolute; inset: 0; display: flex; flex-direction: column; }
+/* カードがないときの案内とボタンは、親指が届きやすいように、画面の下から約 1/3 に置く。入りきらない背の低い画面では、下のボタンに重ねずに中でスクロールする */
+.stack .empty { position: absolute; inset: 0; display: flex; flex-direction: column; overflow-y: auto; overscroll-behavior: contain; }
+.stack .empty > * { flex: none; }
 .stack .empty::before { content: ''; flex: 7 1 0; }
 .stack .empty::after { content: ''; flex: 1 1 0; }
 .stack .empty .nudge { margin-top: 12px; }
@@ -254,13 +255,16 @@ nav svg { width: 20px; height: 20px; stroke-width: 2; }
 .row, .field.row { display: flex; flex-direction: row; align-items: center; justify-content: space-between; gap: 12px; min-height: 36px; }
 .row > span + .button:last-child { flex: none; }
 /* 選ぶ欄は、幅をそろえて右に置く。文字が大きいときと狭い画面では、どれも項目名の下に全幅で置く */
-.pick > span { flex: 1; min-width: 0; }
-.pick > select, .pick > input { flex: none; width: 63%; text-overflow: ellipsis; }
+.field.pick > span { flex: 1; min-width: 0; }
+.field.pick > :is(select, input) { flex: none; width: 63%; min-height: 36px; text-overflow: ellipsis; }
+/* iOS の時刻の入力欄は固有の幅と中央寄せを持つので打ち消す */
+.field.pick > input[type='time'] { -webkit-appearance: none; appearance: none; max-width: 100%; text-align: left; }
+.field.pick > input::-webkit-date-and-time-value { text-align: left; margin: 0; }
 :root:is([data-text-size='large'], [data-text-size='xlarge']) .field.pick { flex-direction: column; align-items: stretch; gap: 4px; }
-:root:is([data-text-size='large'], [data-text-size='xlarge']) .pick > :is(select, input) { width: 100%; }
-@media (max-width: 359px) {
+:root:is([data-text-size='large'], [data-text-size='xlarge']) .field.pick > :is(select, input) { width: 100%; }
+@media (max-width: 374px) {
   .field.pick { flex-direction: column; align-items: stretch; gap: 4px; }
-  .pick > :is(select, input) { width: 100%; }
+  .field.pick > :is(select, input) { width: 100%; }
 }
 /* 入力欄は、iPhone が自動で拡大しないように 16px にする */
 .field input, .field textarea, .field select { min-width: 0; padding: 4px 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text); font: inherit; font-size: calc(16px * var(--text-scale)); }

@@ -2,8 +2,8 @@
 
 ## Unreleased
 
-- Fix: on the settings screen, every select and time field now has the same width and sits on the right. A long option no longer drops to the left of the next line. With larger text or on narrow screens, they all go below their label at full width. Some option labels are shorter so that they fit.
-- Fix: switches that are on are blue instead of nearly white in dark mode. Switches inside a project keep the project's color.
+- Fix: on the settings screen, every select and time field now has the same width and sits on the right. A long option no longer drops to the left of the next line. With larger text or on narrow screens, they all go below their label at full width. Some labels and options are shorter so that they fit.
+- Fix: switches that are on are now blue. In dark mode they were nearly white. Switches inside a project keep the project's color.
 - When there are no cards left, the message, the button that tells the AI and the refresh button now sit about a third from the bottom of the screen, within reach of the thumb.
 
 ## 0.20.0

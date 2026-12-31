@@ -102,7 +102,7 @@ export default {
   'push.enable': 'この端末で通知を受け取る',
   'push.disable': 'この端末では止める',
   'push.mode': '通常のカード',
-  'push.mode.each': '1枚ずつ（ボタン）',
+  'push.mode.each': '1枚ずつ・ボタン付き',
   'push.mode.digest': 'まとめて',
   'push.mode.off': '受け取らない',
   'push.note': '送るのは件名だけで、Apple や Google の通知サービスを通ります。緊急は必ず届きます。通知しない時間帯とプロジェクトごとの設定は、ここにも効きます',

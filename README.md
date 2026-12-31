@@ -248,7 +248,7 @@ Besides `yesno`, `choice` and `compare`, these `kind` values exist. Each one req
 Change these on the Settings screen, or ask your agent to do it over MCP.
 
 - Per project: pause, order, name, icon, color, normal and urgent notifications, digest interval and minute of the hour (same as global by default), swipe approval of high-risk cards, writing guidelines, reason choices, whether to return the wait command (`wait_command`)
-- Global: language, project order (latest card first, manual, by name), whether to return the wait command, and notifications (digest interval and minute of the hour, quiet hours, test notification)
+- Global: language, project order (newest card first, manual, by name), whether to return the wait command, and notifications (digest interval and minute of the hour, quiet hours, test notification)
 
 The `wait_command` settings appear only with the `--wait-command` startup option. They are on by default. Turning the global one off stops it for every project. The `wait` command still works when they are off.
 
