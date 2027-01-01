@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.21.0
 
 - New: “Notify when the AI is idle” (off by default, Settings → “Notifications”). An agent that adds `--idle` to `wait --card` says it has nothing else to do, and notifications for those cards that are not sent yet go out within about a minute instead of waiting for the digest. The message says that the AI is waiting. Quiet hours and project notification settings still apply.
 - New: a `decision-cards` skill for agents. Install it once with `npx skills add youaoi/swipe-decision-cards-mcp --skill decision-cards -g`, then run `/decision-cards setup` in each project that should use cards. It writes the project name and a short rule to `AGENTS.md` or `CLAUDE.md` after you agree, so worktrees, extra clones and different agents all use the same card project. The setup also works before the MCP server is connected.
