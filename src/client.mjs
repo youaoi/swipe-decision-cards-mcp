@@ -68,6 +68,8 @@ export async function waitRemote(conn, query, { timeoutMs, signal, retryMs = 500
   const until = Date.now() + timeoutMs;
   let since = query.since;
   let last;
+  // 手が空いた知らせは、サーバーに届くまでの間だけ付ける
+  let idle = query.idle;
   for (;;) {
     signal?.throwIfAborted();
     // プロジェクトを待つときは、まずサーバーの時刻の cursor を受け取る（接続が切れた間の回答を落とさないように）
@@ -80,6 +82,7 @@ export async function waitRemote(conn, query, { timeoutMs, signal, retryMs = 500
     } else {
       for (const id of query.cardIds) params.append('card', id);
       if (query.mode) params.set('mode', query.mode);
+      if (idle) params.set('idle', '1');
     }
     const startedAt = Date.now();
     let failure;
@@ -87,6 +90,7 @@ export async function waitRemote(conn, query, { timeoutMs, signal, retryMs = 500
       const timeout = AbortSignal.timeout((hold + 15) * 1000);
       const res = await request(`${conn.base}/wait?${params}`, { signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
       if (res.ok) {
+        idle = false;
         const result = await res.json();
         since = result.cursor ?? since;
         if (result.done || Date.now() >= until || stopWhen?.(result)) return result;

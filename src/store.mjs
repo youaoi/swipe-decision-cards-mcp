@@ -40,7 +40,7 @@ CREATE TABLE IF NOT EXISTS uploads(
 CREATE TABLE IF NOT EXISTS outbox(
   id INTEGER PRIMARY KEY, card_id TEXT NOT NULL, rev INTEGER NOT NULL,
   due_at INTEGER NOT NULL, sent_at INTEGER, error TEXT, attempts INTEGER NOT NULL DEFAULT 0,
-  channel TEXT NOT NULL DEFAULT 'ntfy');
+  channel TEXT NOT NULL DEFAULT 'ntfy', idle INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS push_subscriptions(
   id TEXT PRIMARY KEY, endpoint TEXT NOT NULL, p256dh TEXT NOT NULL, auth TEXT NOT NULL,
   credential_id TEXT NOT NULL, name TEXT NOT NULL, normal_mode TEXT NOT NULL DEFAULT 'digest', created_at TEXT NOT NULL);
@@ -116,6 +116,35 @@ const hasColumns = (db, table, names) => {
   const columns = db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name);
   return names.every((name) => columns.includes(name));
 };
+// 手が空いた AI が待っているカードの、まとめて送る予定を早める。続けて待ち始めた分を1通にできる間を置く
+const IDLE_DELAY_MS = 30_000;
+
+function hurry(system, cardIds, now) {
+  if (system.prepare("SELECT value FROM settings WHERE key = 'notify_idle'").get()?.value !== '1') return;
+  // 予定がもう近い分は、遅らせずに目印だけを付ける。目印の付いた分は、待ち直しても動かさない
+  const update = system.prepare('UPDATE outbox SET idle = 1, due_at = MIN(due_at, ?) WHERE card_id = ? AND sent_at IS NULL AND attempts = 0 AND idle = 0');
+  system.exec('BEGIN IMMEDIATE');
+  try {
+    for (const id of cardIds) update.run(now + IDLE_DELAY_MS, id);
+    system.exec('COMMIT');
+  } catch (error) {
+    system.exec('ROLLBACK');
+    throw error;
+  }
+}
+
+// wait コマンドはデータを読み取り専用で開くので、この書き込みだけを別に開いて行う。
+// 列がないデータ（古いサーバー）では何もしない
+export function markIdleInData(dataDir, cardIds) {
+  const system = new DatabaseSync(path.join(dataDir, 'system.sqlite'));
+  try {
+    system.exec('PRAGMA busy_timeout=3000');
+    if (hasColumns(system, 'outbox', ['idle'])) hurry(system, cardIds, Date.now());
+  } finally {
+    system.close();
+  }
+}
+
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 const MAX_PENDING_UPLOADS = 20;
@@ -513,6 +542,8 @@ export function createStore({
     if (!system.prepare('PRAGMA table_info(outbox)').all().some((c) => c.name === 'channel')) {
       system.exec("ALTER TABLE outbox ADD COLUMN channel TEXT NOT NULL DEFAULT 'ntfy'");
     }
+    // AI の手が空いたと知らされて、早めて送る分の目印
+    if (!hasColumns(system, 'outbox', ['idle'])) system.exec('ALTER TABLE outbox ADD COLUMN idle INTEGER NOT NULL DEFAULT 0');
     if (!system.prepare('PRAGMA table_info(slack_posts)').all().some((c) => c.name === 'msg_count')) {
       system.exec('ALTER TABLE slack_posts ADD COLUMN msg_count INTEGER NOT NULL DEFAULT 0');
     }
@@ -639,6 +670,7 @@ export function createStore({
       language: saved.language ?? '',
       project_order: saved.project_order ?? DEFAULT_PROJECT_ORDER,
       wait_command: saved.wait_command !== '0',
+      notify_idle: saved.notify_idle === '1',
       digest_minutes: Number(saved.digest_minutes ?? DEFAULT_DIGEST_MINUTES),
       digest_offset: Number(saved.digest_offset ?? 0),
     };
@@ -666,6 +698,7 @@ export function createStore({
       next.project_order = input.project_order;
     }
     next.wait_command = bool(input.wait_command, 'wait_command', next.wait_command);
+    next.notify_idle = bool(input.notify_idle, 'notify_idle', next.notify_idle);
     if (input.digest_minutes !== undefined) next.digest_minutes = integer(input.digest_minutes, 'digest_minutes', 5, 1440);
     if (input.digest_offset !== undefined) next.digest_offset = integer(input.digest_offset, 'digest_offset', 0, 59);
     if (dryRun) return { current: getSettings(), next };
@@ -1462,6 +1495,8 @@ export function createStore({
   }
   const pendingNotifications = () => system.prepare('SELECT * FROM outbox WHERE sent_at IS NULL').all();
   const postpone = (id, dueAt) => system.prepare('UPDATE outbox SET due_at = ? WHERE id = ?').run(dueAt, id);
+  // 早めた分が通知しない時間帯に当たった場合。目印を外し、以後はふつうの分として扱う
+  const hold = (id, dueAt) => system.prepare('UPDATE outbox SET due_at = ?, idle = 0 WHERE id = ?').run(dueAt, id);
   const dueNotifications = (channel = 'ntfy') =>
     system.prepare('SELECT * FROM outbox WHERE sent_at IS NULL AND due_at <= ? AND channel = ? ORDER BY id').all(now(), channel);
   const markNotified = (id, error = null) =>
@@ -1627,12 +1662,12 @@ export function createStore({
 
   return {
     db: system, addNotice, dueNotices, markNotice, retryNotice, authNotices, lastNoticeId,
-    language, listProjects, getProject, updateProject, getSettings, updateSettings, pendingNotifications, postpone,
+    language, listProjects, getProject, updateProject, getSettings, updateSettings, pendingNotifications, postpone, hold,
     createUpload, claimUpload, finishUpload, attachmentFile, addAnswerImage,
     getCard, markRead, reserveNudge, listCards, createCard, createCards, updateCard, replyCard, answeredSince, now, repairCardIndex,
     answer, undo, settle, finish, reopen, subscribe,
     queueAnswerEvent, dueAnswerEvents, markAnswerEvent, postponeAnswerEvent, retryAnswerEvent, expireAnswerEvents,
-    enqueue, dueNotifications, markNotified, retryNotification, sweepUploads, sweepHistory, close,
+    enqueue, markIdle: (cardIds) => hurry(system, cardIds, now()), dueNotifications, markNotified, retryNotification, sweepUploads, sweepHistory, close,
     secret, listPushSubscriptions, getPushSubscription, savePushSubscription, setPushMode,
     deletePushSubscription, deletePushSubscriptions,
     unclosedCardIds, slackPost, slackTouch, slackDue, slackPosted, slackSent, slackRetry, slackGiveUp, slackDrop, slackForgetFailed,

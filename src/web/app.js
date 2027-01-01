@@ -57,7 +57,7 @@ const state = {
   rendered: '',
   loaded: false,
   lang: null,
-  settings: { quiet_start: '', quiet_end: '', language: '', wait_command: true, digest_minutes: 30, digest_offset: 0 },
+  settings: { quiet_start: '', quiet_end: '', language: '', wait_command: true, notify_idle: false, digest_minutes: 30, digest_offset: 0 },
   server: {},
   open: new Set(), // 設定画面で開いているプロジェクト
   drafts: new Map(), // 保存していない入力
@@ -1850,6 +1850,9 @@ function notificationSettings(manage) {
         choose('interval', t('settings.interval'), minutes, intervalOptions(minutes), (v) => save({ digest_minutes: v })),
         digestTiming('', state.settings, save),
         h('small', {}, t('settings.digestNote'))),
+      h('div', { class: 'group' },
+        toggle('notify_idle', t('settings.notifyIdle'), state.settings.notify_idle, (on) => save({ notify_idle: on }),
+          { note: t('settings.notifyIdleNote') })),
       h('div', { class: 'group' },
         toggle('quiet', t('settings.quiet'), Boolean(start), (on) => save(on ? { quiet_start: '23:00', quiet_end: '07:00' } : { quiet_start: '', quiet_end: '' }),
           { note: t('settings.quietNote') }),

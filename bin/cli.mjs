@@ -6,13 +6,13 @@ import { renderANSI } from 'uqr';
 import { defaults, startApp, startLanguage } from '../src/app.mjs';
 import { GATE_EXIT, runAsk, runGate } from '../src/ask.mjs';
 import { createAuth } from '../src/auth.mjs';
-import { runBackup, runRestore } from '../src/backup.mjs';
+import { runBackup, runRestore, ownedByOther } from '../src/backup.mjs';
 import { runDoctor } from '../src/doctor.mjs';
 import { runUpgrade } from '../src/upgrade.mjs';
 import { connect, createCards, waitRemote } from '../src/client.mjs';
 import { UserError } from '../src/errors.mjs';
 import { openQr, registerUrl } from '../src/setup-qr.mjs';
-import { createStore } from '../src/store.mjs';
+import { createStore, markIdleInData } from '../src/store.mjs';
 import { translator } from '../src/web/i18n.js';
 import { createCheck, singleResult, waitFor, waitForCard, waitQuery } from '../src/wait.mjs';
 
@@ -20,10 +20,12 @@ const HELP = `Usage: swipe-decision-cards-mcp --api-key-file <path> [options]
        swipe-decision-cards-mcp auth code [--data-dir <path>] [--open]
            Show a code and a QR code to register the first device. --open also shows the QR code in the browser
        swipe-decision-cards-mcp auth reset [--data-dir <path>]   Remove every registered device and login
-       swipe-decision-cards-mcp wait --card <id> [--card <id> ...] [--mode all|any] [--timeout <minutes>]
+       swipe-decision-cards-mcp wait --card <id> [--card <id> ...] [--mode all|any] [--timeout <minutes>] [--idle]
            Wait until the cards (up to 20) are answered, then print the result as JSON. --mode all (default) waits
            for every card, any for the first one. Exit 0 resolved (answered, on hold, returned or closed;
            this is not an approval, read the verdict), 2 time limit (default 30 minutes), 1 error
+           --idle says that you have nothing else to do: if "notify when the AI is idle" is on in the settings,
+           the pending notifications of these cards are sent within about a minute
        swipe-decision-cards-mcp wait --project <name> [--since <cursor>] [--timeout <minutes>]
            Wait for the next answer in the project (closing an unanswered card does not count). Only answers after
            the start are returned (with --url, after the first successful connection; failing that is an error); pass the cursor of the previous result to --since to get the ones in between.
@@ -172,6 +174,7 @@ try {
       'undo-seconds': { type: 'string' },
       'answer-image-edge': { type: 'string' },
       card: { type: 'string', multiple: true },
+      idle: { type: 'boolean' },
       mode: { type: 'string' },
       project: { type: 'string' },
       since: { type: 'string' },
@@ -267,11 +270,12 @@ async function runWait() {
   if (values.card && values.project) exitWithUsage('--card and --project cannot be used together');
   if (values.since !== undefined && !values.project) exitWithUsage('--since is only for --project');
   if (values.mode !== undefined && !values.card) exitWithUsage('--mode is only for --card');
+  if (values.idle && !values.card) exitWithUsage('--idle is only for --card');
   const timeoutMs = waitMinutes() * 60_000;
   const lang = startLanguage(values.lang ?? env.CARDS_LANG);
   let store;
   try {
-    const query = waitQuery({ cardIds: values.card, mode: values.mode, project: values.project, since: values.since });
+    const query = waitQuery({ cardIds: values.card, mode: values.mode, project: values.project, since: values.since, idle: values.idle });
     // 明示した指定を、環境変数より優先する
     const url = values.url ?? (values['data-dir'] === undefined ? env.CARDS_URL || undefined : undefined);
     if (url) {
@@ -281,6 +285,19 @@ async function runWait() {
     const dataDir = values['data-dir'] ?? env.CARDS_DATA_DIR ?? defaults.dataDir;
     if (!fs.existsSync(path.join(dataDir, 'system.sqlite'))) exitWithUsage(`No data in ${dataDir}. Pass --data-dir or --url`);
     store = createStore({ dataDir, lang, readOnly: true });
+    if (query.idle) {
+      for (const id of query.cardIds) store.getCard(id);
+      // 知らせられなくても、待つことはできる。設定がオフなら、書き込み用には開かない
+      try {
+        if (store.getSettings().notify_idle) {
+          // 別のユーザーが作業用のファイルを作ると、サーバーが開けなくなる
+          if (ownedByOther(dataDir)) console.error('--idle was ignored: the data belongs to another user');
+          else markIdleInData(dataDir, query.cardIds);
+        }
+      } catch (error) {
+        console.error(`--idle was ignored: ${error.message}`);
+      }
+    }
     if (query.cardIds?.length === 1) {
       const result = await waitForCard({ store, cardId: query.cardIds[0], timeoutMs });
       console.log(JSON.stringify(result));
@@ -351,7 +368,7 @@ async function gate() {
 const COMMANDS = {
   'auth code': { options: ['open'], run: () => runAuth('code') },
   'auth reset': { options: [], run: () => runAuth('reset') },
-  wait: { options: ['card', 'mode', 'project', 'since', 'timeout', 'url'], run: runWait },
+  wait: { options: ['card', 'idle', 'mode', 'project', 'since', 'timeout', 'url'], run: runWait },
   create: { options: ['file', 'wait', 'mode', 'timeout', 'url'], run: runCreate },
   ask: {
     options: ['project', 'title', 'question', 'yes', 'no', 'yes-reason', 'supplement', 'option', 'predicted', 'multi',

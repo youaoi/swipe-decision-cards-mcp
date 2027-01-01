@@ -12,6 +12,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { fileURLToPath } from 'node:url';
 import { startApp } from '../src/app.mjs';
 import { callTool, connect, waitRemote } from '../src/client.mjs';
+import { createNotifier } from '../src/notify.mjs';
 import { createStore } from '../src/store.mjs';
 import { checkWait, createCheck, waitCommandFor, waitForCard, waitQuery } from '../src/wait.mjs';
 
@@ -541,4 +542,104 @@ test('回答が確定した時刻には索引があり、待ちの検索で使�
     WHERE undone_at IS NULL AND effective_at > ? AND effective_at <= ? GROUP BY +card_id ORDER BY 2`).all(0, 1);
   db.close();
   assert.ok(plan.some((row) => row.detail.includes('responses_effective')));
+});
+
+test('--idle は、設定がオンなら待っているカードの通知の予定を早める', async (t) => {
+  const { store, create, dir } = fakeStore(t);
+  const [a, b] = [create(), create()];
+  const later = Date.now() + 3_600_000;
+  store.enqueue(a, 1, later);
+  store.enqueue(b, 1, later);
+  const row = (id) => store.pendingNotifications().find((n) => n.card_id === id);
+  const run = async () => {
+    const child = runCli(['wait', '--card', a, '--idle', '--timeout', '0.01', '--data-dir', dir]);
+    assert.equal(await child.exited, 2, child.stderr);
+    assert.equal(child.stderr, '');
+  };
+  await run();
+  assert.equal(row(a).due_at, later, '設定がオフなら変えない');
+
+  store.updateSettings({ notify_idle: true });
+  await run();
+  const first = row(a).due_at;
+  assert.ok(first <= Date.now() + 30_000 && row(a).idle === 1);
+  assert.equal(row(b).due_at, later, '待っていないカードは変えない');
+  await run();
+  assert.equal(row(a).due_at, first, 'もう一度待っても、遅らせない');
+
+  const bad = runCli(['wait', '--project', 'game', '--idle', '--data-dir', dir]);
+  assert.notEqual(await bad.exited, 0);
+});
+
+test('GET /wait の idle も、同じように早める', async (t) => {
+  const { app, call, create } = await setup(t, { ntfyUrl: 'http://127.0.0.1:9/x' });
+  app.store.updateSettings({ notify_idle: true });
+  const { card_id: id } = await create();
+  const row = () => app.store.pendingNotifications().find((n) => n.card_id === id);
+  const get = (extra) => fetch(`http://127.0.0.1:${app.mcpPort}/wait?card=${id}&hold=0${extra}`, { headers: { authorization: 'Bearer test-key' } });
+  await get('');
+  assert.equal(row().idle, 0);
+  await get('&idle=1');
+  assert.equal(row().idle, 1);
+  assert.ok(row().due_at <= Date.now() + 30_000);
+  assert.equal((await call('get_settings')).settings.notify_idle, true);
+});
+
+test('手が空いて早めた通知は、そう伝わる文になる', async (t) => {
+  const { store, clock, create } = fakeStore(t);
+  store.updateSettings({ notify_idle: true });
+  const sent = [];
+  const notifier = createNotifier({
+    store, ntfyUrl: 'http://ntfy.invalid/x', now: () => clock.now,
+    fetchImpl: async (url, init) => { sent.push(init); return { ok: true }; },
+  });
+  const [a, b] = [create(), create()];
+  for (const id of [a, b]) notifier.schedule(store.getCard(id));
+  store.markIdle([a, b]);
+  notifier.reschedule(undefined, { digest: true });
+  clock.now += 31_000;
+  await notifier.flush();
+  assert.equal(sent.length, 1);
+  assert.match(sent[0].headers.Title, /An agent is waiting \(2/);
+});
+
+test('早めた通知が通知しない時間帯に当たると目印を外し、解除すれば他と一緒に早まる', async (t) => {
+  const { store, clock, create } = fakeStore(t);
+  const hhmm = (ms) => { const d = new Date(ms); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
+  store.updateSettings({ notify_idle: true, quiet_start: hhmm(clock.now - 3_600_000), quiet_end: hhmm(clock.now + 3_600_000) });
+  const notifier = createNotifier({ store, ntfyUrl: 'http://ntfy.invalid/x', now: () => clock.now, fetchImpl: async () => ({ ok: true }) });
+  const a = create();
+  notifier.schedule(store.getCard(a));
+  store.markIdle([a]);
+  clock.now += 31_000;
+  await notifier.flush();
+  const [row] = store.pendingNotifications();
+  assert.equal(row.idle, 0);
+  assert.ok(row.due_at > clock.now + 60_000);
+
+  store.updateSettings({ quiet_start: '', quiet_end: '' });
+  notifier.reschedule();
+  assert.ok(store.pendingNotifications()[0].due_at < row.due_at);
+});
+
+test('送る予定がすぐの分は、遅らせずに目印だけを付ける', (t) => {
+  const { store, clock, create } = fakeStore(t);
+  store.updateSettings({ notify_idle: true });
+  const a = create();
+  store.enqueue(a, 1, clock.now + 5000);
+  store.markIdle([a]);
+  const [row] = store.pendingNotifications();
+  assert.deepEqual([row.idle, row.due_at], [1, clock.now + 5000]);
+});
+
+test('--url で待つ場合、idle を付けるのはサーバーに届くまで', async (t) => {
+  const urls = [];
+  const server = http.createServer((req, res) => {
+    urls.push(req.url);
+    res.end(JSON.stringify({ done: urls.length > 1, card_id: 'c_a' }));
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  await waitRemote({ base: `http://127.0.0.1:${server.address().port}`, apiKey: 'k' }, { cardIds: ['c_a'], idle: true }, { timeoutMs: 20_000, retryMs: 10 });
+  assert.deepEqual(urls.map((u) => u.includes('idle=1')), [true, false]);
 });

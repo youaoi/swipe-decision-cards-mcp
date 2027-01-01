@@ -23,11 +23,12 @@ export function waitCommandFor({ cardIds, dataDir, format = 'path', version }) {
 }
 
 // 待つ対象の指定を確かめる。CLI と GET /wait で共通
-export function waitQuery({ cardIds = [], mode, project, since }) {
+export function waitQuery({ cardIds = [], mode, project, since, idle }) {
   const ids = [...new Set(cardIds)];
   if (Boolean(ids.length) === (project !== undefined)) fail('error.waitTarget');
   if (project !== undefined) {
-    if (mode !== undefined) fail('error.waitTarget');
+    // 手が空いた知らせは、待つカードが決まっているときだけ
+    if (mode !== undefined || idle) fail('error.waitTarget');
     if (since === undefined) return { project };
     if (!/^\d{1,15}$/.test(String(since))) fail('error.waitSince');
     return { project, since: Number(since) };
@@ -35,7 +36,7 @@ export function waitQuery({ cardIds = [], mode, project, since }) {
   if (since !== undefined) fail('error.waitTarget');
   if (ids.length > MAX_WAIT_CARDS) fail('error.waitCards', { max: MAX_WAIT_CARDS });
   if (mode !== undefined && !WAIT_MODES.includes(mode)) fail('error.oneOf', { name: 'mode', allowed: WAIT_MODES.join(' / ') });
-  return { cardIds: ids, mode: mode ?? 'all' };
+  return { cardIds: ids, mode: mode ?? 'all', ...(idle ? { idle: true } : {}) };
 }
 
 // 答え直している途中は、確定するまで待つ

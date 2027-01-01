@@ -17,6 +17,8 @@ import { KINDS } from './web/kinds.js';
 const str = (description, extra = {}) => ({ type: 'string', description, ...extra });
 const object = (properties, required = []) => ({ type: 'object', properties, required, additionalProperties: false });
 
+const LIST_LIMIT = { default: 50, max: 500 };
+
 // AI 向けの説明は英語に統一する。カードを書く言語は、ルールと get_project で伝える
 const reasonsSchema = object({
   approve: { type: 'array', items: { type: 'string' } },
@@ -133,7 +135,7 @@ function toolsFor(lang, guarded, waitCommand = false, embeds = false, t3 = false
       name: 'update_project',
       description: `Create or change a project: visibility, notifications, color, guidelines, reason choices and so on. Only the given fields change.${approval}`,
       inputSchema: object({
-        project: str('Identifier (lowercase letters, digits, hyphens)'),
+        project: str('Identifier (lowercase letters, digits, hyphens). Use the name written in the instruction file of the project if there is one'),
         name: str('Display name'),
         emoji: str('Icon: a single character (any emoji or letter)'),
         color: str('Accent color #rrggbb (avoid green, red, blue and orange, which mean answers)'),
@@ -163,6 +165,7 @@ function toolsFor(lang, guarded, waitCommand = false, embeds = false, t3 = false
         digest_minutes: { type: 'integer', description: 'Interval for digest notifications of normal cards, for projects that follow the global one (minutes, 5 to 1440, default 30)' },
         digest_offset: { type: 'integer', description: 'Minute past the hour to align digests to (0 to 59, default 0)' },
         language: str('Display language. Empty string follows the server default', { enum: ['', ...Object.keys(LANGUAGES)] }),
+        notify_idle: { type: 'boolean', description: 'When an agent waits with --idle, send the pending notifications of those cards right away (default false). Change only when the user asks' },
         ...(waitCommand ? { wait_command: { type: 'boolean', description: 'Return wait_command from create_card (default true). false turns it off for every project. Change only when the user asks' } } : {}),
       }),
     },
@@ -173,7 +176,7 @@ function toolsFor(lang, guarded, waitCommand = false, embeds = false, t3 = false
     },
     {
       name: 'create_card',
-      description: `Create a card for the user to decide.${waitCommand ? ' If the result has wait_command, run it in the background: it ends when the card is answered, then read the answer with get_card (exit 0 no longer waiting, 2 time limit passed so run it again, 1 error).' : ''}\n${englishRules(lang)}`,
+      description: `Create a card for the user to decide.${waitCommand ? ' If the result has wait_command, run it in the background: it ends when the card is answered, then read the answer with get_card (exit 0 no longer waiting, 2 time limit passed so run it again, 1 error). When you have nothing else to do until the answer, add --idle to that command (run it again with --idle if it is already running).' : ''}\n${englishRules(lang)}`,
       inputSchema: object({
         project: str('Project'),
         guidelines_rev: { type: 'integer', description: 'The revision read with get_project' },
@@ -205,12 +208,14 @@ function toolsFor(lang, guarded, waitCommand = false, embeds = false, t3 = false
     },
     {
       name: 'list_cards',
-      description: 'List card summaries. While waiting for answers, check status.',
+      description: 'List card summaries, most recently updated or answered first. Closed cards are left out unless you pass status (closed_omitted is their number). To check for answers, pass project and unread: true. more is the number of cards beyond limit.',
       inputSchema: object({
-        project: str('Project'),
+        project: str('Project. Without it, cards of all projects are mixed'),
         asker: str('Asker'),
+        tag: str('Topic'),
         status: str('Status', { enum: ['open', 'hold', 'returned', 'answered', 'closed'] }),
         unread: { type: 'boolean', description: 'true = only cards whose answer you have not read with get_card' },
+        limit: { type: 'integer', description: `Most cards to return (1 to ${LIST_LIMIT.max}, default ${LIST_LIMIT.default})` },
       }),
     },
     {
@@ -453,9 +458,21 @@ export function createToolHandler({ store, notifier, changes, webUrl, serverInfo
       if (card.verdict && !card.verdict.changing) store.markRead(card.id, card.verdict.response_id);
       return card;
     },
-    list_cards: (args) => ({
-      cards: store.listCards(args).filter((c) => args.unread !== true || c.receipt?.unread).map(summary),
-    }),
+    list_cards: (args) => {
+      // 条件の名前を間違えたときに、全件を返さない
+      checkUnknown(SCHEMAS.list_cards, args);
+      const limit = args.limit ?? LIST_LIMIT.default;
+      if (!Number.isInteger(limit) || limit < 1 || limit > LIST_LIMIT.max) fail('error.integer', { name: 'limit', min: 1, max: LIST_LIMIT.max });
+      const found = store.listCards(args).filter((c) => (!args.tag || c.tag === args.tag) && (args.unread !== true || c.receipt?.unread));
+      // 閉じたカードは増え続けるので、求められたときだけ返し、ほかは枚数だけ伝える
+      const cards = args.status || args.unread === true ? found : found.filter((c) => c.status !== 'closed');
+      const omitted = found.length - cards.length;
+      const more = cards.length - limit;
+      // 回答しても updated_at は変わらないので、回答の時刻も見る
+      const latest = (c) => (c.verdict?.answered_at > c.updated_at ? c.verdict.answered_at : c.updated_at);
+      cards.sort((a, b) => latest(b).localeCompare(latest(a)));
+      return { cards: cards.slice(0, limit).map(summary), ...(more > 0 ? { more } : {}), ...(omitted ? { closed_omitted: omitted } : {}) };
+    },
     search_cards: (args) => searchCards(store, args),
     update_card: (args) => {
       checkUnknown(SCHEMAS.update_card, args);
@@ -538,7 +555,7 @@ const WAIT_HOLD_SECONDS = 25;
 const MAX_WAIT_HOLD_SECONDS = 55; // プロキシの時間切れより短くする
 const MAX_CONCURRENT_WAITS = 50; // 保留中の応答は、毎秒データを調べるので、全体で制限する
 
-// GET /wait：回答が付くまで応答を保留する。読むだけで、回答は作れない
+// GET /wait：回答が付くまで応答を保留する。回答は作れない（idle=1 は通知の予定を早める）
 async function serveWait(req, res, store, params) {
   const hold = params.has('hold') ? Number(params.get('hold') || NaN) : WAIT_HOLD_SECONDS;
   if (!Number.isInteger(hold) || hold < 0 || hold > MAX_WAIT_HOLD_SECONDS) {
@@ -549,10 +566,16 @@ async function serveWait(req, res, store, params) {
     mode: params.get('mode') ?? undefined,
     project: params.get('project') ?? undefined,
     since: params.get('since') ?? undefined,
+    idle: params.get('idle') === '1',
   });
   // 指定がなければ、この要求を受けた後の回答を待つ
   if (query.project !== undefined) query.since ??= store.now();
   const check = createCheck(store, query);
+  // 知らないカードは check で断るので、その後で早める
+  if (query.idle) {
+    check();
+    store.markIdle(query.cardIds);
+  }
   const abort = new AbortController();
   res.on('close', () => abort.abort());
   const result = await waitFor({
@@ -589,7 +612,7 @@ export function createMcpHttpServer({ store, notifier, changes, serverInfo, apiK
       { name: 'swipe-decision-cards', version },
       {
         capabilities: { tools: {} },
-        instructions: `When you need a decision from the user, make a decision card instead of waiting in chat. Read the guidelines with get_project first. Keep working on other things while you wait. Before asking, you can look up similar past answers with search_cards (they are not approval of the current action). Choose kind by decision shape: "yesno" (default) to approve/reject one proposal, "choice" for 2-6 short options, or "compare" (one question per card; give related cards the same tag to group them) when the user needs to compare images, videos, audio, text diffs, or multiple detailed proposals side by side.\n${englishRules(store.language())}`,
+        instructions: `Use decision cards when the user asks for them or when the project's or user's instruction file (AGENTS.md, CLAUDE.md and so on) says so; otherwise ask in chat. Where they are in use and you need a decision from the user, make a decision card instead of waiting in chat. Use the card project name written in the instruction file exactly, even if the folder or worktree has another name; do not create a project under a different name. Read the guidelines with get_project first. Keep working on other things while you wait. Before asking, you can look up similar past answers with search_cards (they are not approval of the current action). Choose kind by decision shape: "yesno" (default) to approve/reject one proposal, "choice" for 2-6 short options, or "compare" (one question per card; give related cards the same tag to group them) when the user needs to compare images, videos, audio, text diffs, or multiple detailed proposals side by side.\n${englishRules(store.language())}`,
       },
     );
     server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: toolsFor(store.language(), Boolean(changes), Boolean(waitCommand), embeds, t3) }));

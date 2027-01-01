@@ -131,7 +131,7 @@ export function createNotifier({ store, ntfyUrl, webUrl, push, audience = DEFAUL
     for (const item of store.pendingNotifications()) {
       const card = store.getCard(item.card_id);
       // 急ぎ、再送中、送る時刻を過ぎて次の処理を待つ分は動かさない
-      if (card.urgency === 'urgent' || item.attempts || item.due_at <= now()) continue;
+      if (card.urgency === 'urgent' || item.attempts || item.idle || item.due_at <= now()) continue;
       if (modes.get(item.channel) === 'each') {
         if (!slug) {
           store.postpone(item.id, now());
@@ -265,7 +265,7 @@ export function createNotifier({ store, ntfyUrl, webUrl, push, audience = DEFAUL
       const urgent = card.urgency === 'urgent';
       const until = urgent ? null : quietUntil(store.getSettings(), new Date(now()));
       if (muted(project, card.urgency) || (!urgent && mode === 'off')) store.markNotified(item.id);
-      else if (until) store.postpone(item.id, until);
+      else if (until) store.hold(item.id, until);
       else pending.push({ item, card, project });
     }
     return pending;
@@ -285,13 +285,14 @@ export function createNotifier({ store, ntfyUrl, webUrl, push, audience = DEFAUL
     for (const batch of batchesOf(collect('ntfy', 'digest'), 'digest')) {
       const [first] = batch;
       const single = batch.length === 1;
+      const idle = batch.some((p) => p.item.idle);
       try {
         await send({
           title: single
             ? `${first.project.emoji} ${first.project.name}: ${titleText(first.card)}`
-            : t('notify.digestTitle', { count: batch.length }),
+            : t(idle ? 'notify.idleTitle' : 'notify.digestTitle', { count: batch.length }),
           message: single
-            ? first.card.question
+            ? `${idle ? `${t('notify.idle')}\n` : ''}${first.card.question}`
             : batch.map((p) => `${p.project.emoji} ${titleText(p.card)}`).join('\n'),
           url: webUrl ? `${webUrl}/${single ? `#card=${first.card.id}` : ''}` : '',
         });
@@ -325,15 +326,16 @@ export function createNotifier({ store, ntfyUrl, webUrl, push, audience = DEFAUL
     const mode = sub.normal_mode;
     const [first] = batch;
     const single = batch.length === 1;
+    const idle = batch.some((p) => p.item.idle);
     if (!single) {
       return {
-        title: t('notify.digestTitle', { count: batch.length }),
+        title: t(idle ? 'notify.idleTitle' : 'notify.digestTitle', { count: batch.length }),
         body: pushDigestBody(batch),
         url: '/', tag: 'digest', badge,
       };
     }
     const { card, project } = first;
-    const payload = { title: `${project.emoji} ${project.name}`, body: titleText(card), url: `/#card=${card.id}`, tag: card.id, badge };
+    const payload = { title: `${project.emoji} ${project.name}`, body: `${idle ? `${t('notify.idle')}\n` : ''}${titleText(card)}`, url: `/#card=${card.id}`, tag: card.id, badge };
     // 操作ボタンは、1枚ずつ受ける通常カードだけに付ける
     if (mode === 'each' && audience.actions !== false && canAct(card)) {
       payload.token = push.actionToken(card.id, card.rev, sub.id);

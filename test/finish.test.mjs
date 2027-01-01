@@ -150,7 +150,8 @@ test('the screen can close and reopen, the agent sees it closed, and other origi
   assert.equal(done.status, 200);
   assert.equal(done.body.card.closed_from, 'hold');
   const conn = connect({ url: `http://127.0.0.1:${app.mcpPort}`, apiKeyFile });
-  const [listed] = (await callTool(conn, 'list_cards', { project: 'game' })).cards;
+  assert.deepEqual(await callTool(conn, 'list_cards', { project: 'game' }), { cards: [], closed_omitted: 1 });
+  const [listed] = (await callTool(conn, 'list_cards', { project: 'game', status: 'closed' })).cards;
   assert.equal(listed.status, 'closed');
   assert.equal(listed.verdict.approved, false);
   assert.equal((await post('reopen')).body.card.status, 'hold');

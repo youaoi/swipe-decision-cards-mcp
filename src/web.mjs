@@ -66,7 +66,7 @@ const PROJECT_FIELDS = [
 // Web Push の送り先として受け付ける Push サービス（サーバーが送る先なので、任意の URL は許さない）
 const PUSH_HOSTS = ['fcm.googleapis.com', 'updates.push.services.mozilla.com'];
 const PUSH_HOST_SUFFIXES = ['.push.apple.com', '.notify.windows.com'];
-const SETTING_FIELDS = ['quiet_start', 'quiet_end', 'language', 'project_order', 'wait_command', 'digest_minutes', 'digest_offset'];
+const SETTING_FIELDS = ['quiet_start', 'quiet_end', 'language', 'project_order', 'wait_command', 'notify_idle', 'digest_minutes', 'digest_offset'];
 // --auth slack で、管理者だけができる操作
 const ADMIN_ROUTES = /^\/api\/(projects\/[a-z0-9-]+|settings|notifications\/test|requests\/r_[a-f0-9]+)$/;
 // 通知の購読の持ち主。Slack ログインは slack:<user ID>（パスキーの端末の ID に : は入らない）

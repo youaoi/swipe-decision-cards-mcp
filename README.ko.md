@@ -73,13 +73,29 @@ claude mcp add --transport http swipe-decision-cards http://127.0.0.1:8792/mcp \
   --header "Authorization: Bearer $(cat api.key)"
 ```
 
-Bearer 토큰을 쓰는 Streamable HTTP를 지원하는 MCP 클라이언트라면 사용할 수 있습니다. 연결한 뒤 “`my-app` 프로젝트를 만들고, 판단이 필요한 일은 판단 카드로 물어봐”라고 부탁하면 됩니다.
+Bearer 토큰을 쓰는 Streamable HTTP를 지원하는 MCP 클라이언트라면 사용할 수 있습니다. 연결한 뒤 다음 단계에서 스킬을 설치합니다.
 
 ### 언제 사용할지 에이전트에게 알려 주기
 
-카드를 쓰는 방법은 서버가 에이전트에게 알려 줍니다. **언제 사용할지**는 사용자가 정하는 것이므로, 아래 예시 중 하나를 에이전트의 지시 파일에 적어 주세요. 카드에 답해도 에이전트가 자동으로 다시 시작하지는 않습니다. 다음에 확인할 때 답을 읽습니다.
+카드를 쓰는 방법은 서버가 에이전트에게 알려 줍니다. **언제 사용할지**는 사용자가 프로젝트마다 정합니다. 카드에 답해도 에이전트가 자동으로 다시 시작하지는 않습니다. 다음에 확인할 때 답을 읽습니다.
 
-#### 프로젝트별로 작성 (저장소의 `CLAUDE.md` 또는 `AGENTS.md`)
+#### 전역 스킬 설치 (권장)
+
+스킬은 모든 프로젝트에 공통으로 한 번만 설치합니다.
+
+```bash
+npx skills add youaoi/swipe-decision-cards-mcp --skill decision-cards -g
+```
+
+그다음 카드를 사용할 프로젝트마다 `/decision-cards setup`을 실행합니다(“결정 카드를 설정해 줘”라고 부탁해도 됩니다). 에이전트가 프로젝트 이름 후보와 `AGENTS.md` 또는 `CLAUDE.md`에 쓸 내용을 보여 주고, 동의를 받은 뒤에 씁니다. 이후에는 어떤 폴더, 워크트리, 에이전트에서도 같은 이름을 사용합니다. 설정하지 않은 프로젝트에서는 카드를 사용하지 않습니다.
+
+이름 후보는 `origin`의 저장소 이름에서 정하므로 워크트리나 따로 만든 클론에서도 같습니다. 카드를 그만 쓰려면 `<!-- decision-cards:start -->`부터 `<!-- decision-cards:end -->`까지 두 줄을 포함해 지우세요.
+
+`~/.claude/CLAUDE.md` 같은 전역 파일에 결정 카드 규칙을 적어 두었다면, 카드를 사용할 프로젝트를 먼저 설정한 뒤 그 규칙을 지우세요. 규칙이 남아 있는 동안에는 모든 프로젝트에서 카드를 사용합니다.
+
+#### 스킬 없이 사용 (저장소의 `CLAUDE.md` 또는 `AGENTS.md`에 작성)
+
+`my-app`은 자신의 프로젝트 이름으로 바꾸세요. 프로젝트가 아직 없으면 에이전트에게 `update_project`로 만들어 달라고 부탁하세요.
 
 ```markdown
 ## 결정 카드 (swipe-decision-cards MCP)
@@ -102,43 +118,7 @@ Bearer 토큰을 쓰는 Streamable HTTP를 지원하는 MCP 클라이언트라�
 
 ### 답변 확인
 
-작업 단락과 다음 시작 때 `list_cards`로 확인한다(짧은 간격으로 반복하지 않는다).
-
-- 거절(`approved: false`): 실행하지 않는다. 먼저 진행했다면 되돌린다
-- 조건부(`has_conditions`): `get_card`로 조건을 읽고 따른다
-- 선택/비교(`choice` / `compare`): `verdict.selected`(`compare`는 `selected_labels`·`selected_meta` 포함)를 확인한다
-- 반려(`returned`): `reply_card`로 답한다
-- 보류(`hold`): 진행하지 않는다. 용건이 끝났거나 필요 없어지면 닫는다
-- 답변에 대한 처리가 끝나면 카드를 닫는다(`update_card`의 `close_reason`)
-```
-
-#### 모든 프로젝트에 공통으로 작성 (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md` 등)
-
-```markdown
-## 결정 카드 (swipe-decision-cards MCP)
-
-내 판단이 필요하면 채팅에서 멈춰 기다리지 말고 결정 카드를 만든다.
-
-카드의 프로젝트 이름은 저장소(또는 폴더) 이름으로 한다. 영어 소문자, 숫자, 하이픈만 쓰며 40자까지. 없으면 `update_project`로 만든다. 해당 프로젝트의 카드만 처리한다.
-
-- 카드로 만들 것: 방침 선택, 사양 확인, 공개·삭제·과금 전 승인
-- `kind: "compare"` 사용: 이미지·동영상·오디오 비교, 텍스트 차이, 여러 안의 나란한 비교(1장 1질문, 관련 카드는 같은 `tag` 로 묶기)
-- 카드로 만들지 않을 것: 직접 조사하면 알 수 있는 것, 쉽게 되돌릴 수 있는 작은 판단
-- 대화 중이라 바로 답할 수 있는 확인은 채팅에서 묻는다
-- 이 도구를 쓸 수 없으면 채팅에서 묻는다. 승인은 생략하지 않는다
-- 프로젝트의 지시 파일이 있으면 그쪽을 우선한다
-
-### 자율 작업 중 (긴 작업, /goal, /loop)
-
-내가 화면을 보고 있지 않다고 가정한다. 말없이 정하지 말고, 멈춰서 기다리지도 않는다.
-
-- 되돌릴 수 있지만 다시 하려면 손이 가는 판단(설계, 문구, UI 등): 카드를 만들고 예상한 답으로 먼저 진행한다. 되돌리기 쉽게 나눠 둔다(커밋 분리 등)
-- 되돌릴 수 없는 작업(삭제, 공개, 과금, 외부 전송): `risk: high` 카드를 만들고 승인 전에는 실행하지 않는다. 그동안 다른 작업을 한다
-- 남은 일이 모두 답변 대기라면, 기다리는 카드를 알리고 끝낸다. 목표를 달성하기 위해서라도 승인되지 않은 작업은 하지 않는다
-
-### 답변 확인
-
-작업 단락과 다음 시작 때 이 프로젝트를 `list_cards`로 확인한다(짧은 간격으로 반복하지 않는다).
+작업 단락과 다음 시작 때 `list_cards`에 `project`와 `unread: true`를 붙여 확인한다(짧은 간격으로 반복하지 않는다).
 
 - 거절(`approved: false`): 실행하지 않는다. 먼저 진행했다면 되돌린다
 - 조건부(`has_conditions`): `get_card`로 조건을 읽고 따른다
@@ -248,7 +228,7 @@ npx -y swipe-decision-cards-mcp auth code    # --data-dir을 지정해 시작했
 설정 화면에서 바꾸거나 MCP를 통해 AI에게 요청할 수 있습니다.
 
 - 프로젝트별: 일시 중지, 순서, 이름, 아이콘, 색, 일반/긴급 알림, 모아 보내는 간격과 분(기본은 전체와 같음), 중요 카드의 스와이프 승인, 작성 방침, 이유 선택지, 답변 대기 명령(`wait_command`)을 반환할지
-- 전체: 언어, 프로젝트 순서(최근 카드가 추가된 순, 수동, 이름순), 답변 대기 명령을 반환할지, 알림(모아 보내는 간격과 분, 알림 끄는 시간대, 테스트 알림)
+- 전체: 언어, 프로젝트 순서(최근 카드가 추가된 순, 수동, 이름순), 답변 대기 명령을 반환할지, 알림(모아 보내는 간격과 분, AI가 할 일이 없을 때의 알림, 알림 끄는 시간대, 테스트 알림)
 
 `wait_command` 설정은 시작 옵션 `--wait-command`가 있을 때만 표시됩니다. 기본값은 켜짐입니다. 전체를 끄면 어떤 프로젝트에서도 반환하지 않습니다. `wait` 명령은 꺼도 사용할 수 있습니다.
 
@@ -262,11 +242,11 @@ npx -y swipe-decision-cards-mcp auth code    # --data-dir을 지정해 시작했
 | --- | --- |
 | `get_project` | 프로젝트의 작성 방침과 버전(`guidelines_rev`), 카드 언어, 고정 규칙, 글자 수 제한을 읽습니다. 생략하면 프로젝트 목록 |
 | `update_project` | 프로젝트 생성·변경: 이름, 색, 아이콘, 순서, 일시 중지, 알림, 작성 방침, 이유 선택지 |
-| `get_settings` / `update_settings` | 모든 설정 읽기 / 전체 설정(언어, 알림 끄는 시간대, 모아 보내는 간격) 변경 |
+| `get_settings` / `update_settings` | 모든 설정 읽기 / 전체 설정(언어, 알림 끄는 시간대, 모아 보내는 간격, AI가 할 일이 없을 때의 알림) 변경 |
 | `create_upload` | 일회용 업로드 URL(10분). 이미지 20MB, 동영상 95MB, 오디오(wav, mp3, m4a, ogg)와 기타 50MB. `upload_id`는 `attachments` 또는 `kind: "compare"`의 `options[].upload_id` / `references[].upload_id`에 전달(최대 12개) |
 | `create_card` | 카드 만들기(`kind`: `"yesno"`, `"choice"`, `"compare"`, `"command"`, `"number"`, `"datetime"`, `"rank"`, `"diff"`). `guidelines_rev`가 오래되면 거절하므로 AI는 먼저 방침을 읽습니다 |
 | `create_cards` | 1~20장을 한꺼번에 만듭니다. 전부 만들거나, 한 장도 만들지 않습니다. `asker`와 `tag`는 공통 값이며 카드마다 덮어쓸 수 있습니다 |
-| `get_card` / `list_cards` | 답 읽기(`choice` / `compare`는 `verdict.selected`, `compare`는 `selected_labels` / `selected_meta`, `number` / `datetime`은 `verdict.value`, `diff`는 `verdict.comments`, Slack・MiNATTO 답변 시 답변자 `verdict.by` 포함). 답에 붙인 이미지(`verdict.attachments`)는 `get_card`가 반환합니다. `get_card`는 설정 변경 요청의 상태도 읽습니다 |
+| `get_card` / `list_cards` | 답 읽기(`choice` / `compare`는 `verdict.selected`, `compare`는 `selected_labels` / `selected_meta`, `number` / `datetime`은 `verdict.value`, `diff`는 `verdict.comments`, Slack・MiNATTO 답변 시 답변자 `verdict.by` 포함). 답에 붙인 이미지(`verdict.attachments`)는 `get_card`가 반환합니다. `get_card`는 설정 변경 요청의 상태도 읽습니다. `list_cards`는 `project`, `tag`, `asker`, `status`, `unread`로 좁힐 수 있고, 최근에 갱신된 순서로 50장까지 반환합니다(`limit`로 500장까지). 닫힌 카드는 `status`를 지정할 때만 반환합니다 |
 | `search_cards` | 카드를 만들기 전에, 승인・반려가 확정된 과거 카드를 찾습니다([과거 판단 찾기](#과거-판단-찾기)) |
 | `update_card` | 카드 수정(`rev`가 올라가고 이전 답은 무효) 또는 종료 |
 | `reply_card` | 되돌아온 카드에 답장 |
@@ -288,7 +268,8 @@ swipe-decision-cards-mcp wait --url https://cards.example --api-key-file ./api.k
 - 종료 코드: `0` 더 이상 답을 기다리지 않음(답변・보류・되돌림・종료), `2` 시간 초과(`--timeout` 분, 기본 30분), `1` 오류. **`0`은 승인이 아닙니다.** `verdict` 또는 `get_card`로 승인 여부와 조건을 확인하세요
 - 카드 1장이면 `{done, card_id, rev, status, verdict}`, 2장 이상이면 `{done, mode, cards, pending}`을 출력합니다
 - `--project`는 시작한 뒤에 확정된 답변・보류・되돌림을 반환합니다(답변 없이 닫은 카드는 세지 않습니다. 답변 후에 닫은 카드는 반환합니다). `--url`로 기다릴 때의 기준 시점은 서버에 처음 연결된 시점입니다. 처음 연결에 실패하면 재시도 없이 오류가 됩니다. 결과의 `cursor`를 다음 `--since`에 넘기면 그사이의 답변도 놓치지 않습니다. 내가 만든 카드를 기다릴 때는 `--card`를 쓰세요
-- `--url`(`CARDS_URL`)을 지정하면 다른 컴퓨터나 컨테이너에서 기다릴 수 있습니다. URL은 `https`이거나 이 컴퓨터를 가리키는 `http`만 허용합니다. 키는 `--api-key-file`(`CARDS_API_KEY_FILE`)로 전달합니다. 연결이 끊기거나 429・5xx가 나오면 시간 안에서 재시도합니다(`--project`의 처음 연결은 제외). 지정하지 않으면 데이터 위치를 읽기 전용으로 엽니다. 데이터는 바꾸지 않지만 SQLite가 작업용 파일을 만들기 때문에 데이터 폴더에 쓰기 권한이 필요합니다. 우선순위는 `--url`, `--data-dir`, `CARDS_URL`, `CARDS_DATA_DIR` 순입니다
+- `--idle`(`--card`와 함께만)은 답이 올 때까지 달리 할 일이 없다는 신호입니다. 설정의 “AI가 할 일이 없으면 바로 알림”이 켜져 있으면(기본은 꺼짐), 해당 카드의 아직 보내지 않은 알림을 모아 보내기를 기다리지 않고 1분 정도 안에 보냅니다
+- `--url`(`CARDS_URL`)을 지정하면 다른 컴퓨터나 컨테이너에서 기다릴 수 있습니다. URL은 `https`이거나 이 컴퓨터를 가리키는 `http`만 허용합니다. 키는 `--api-key-file`(`CARDS_API_KEY_FILE`)로 전달합니다. 연결이 끊기거나 429・5xx가 나오면 시간 안에서 재시도합니다(`--project`의 처음 연결은 제외). 지정하지 않으면 데이터 위치를 읽기 전용으로 엽니다. 데이터는 바꾸지 않지만 SQLite가 작업용 파일을 만들기 때문에 데이터 폴더에 쓰기 권한이 필요합니다. 예외는 `--idle`로, 해당 설정이 켜져 있으면 아직 보내지 않은 알림의 예정 시각을 바꿉니다. 우선순위는 `--url`, `--data-dir`, `CARDS_URL`, `CARDS_DATA_DIR` 순입니다
 - 서버를 업데이트한 직후 "데이터 형식이 오래됨"이라고 나오면 서버를 한 번 시작하세요
 
 `create`는 실행 중인 서버에 카드를 한꺼번에 만듭니다. JSON은 `create_cards`의 입력과 같고, `guidelines_rev`는 생략할 수 있습니다(현재 버전으로 만들어집니다. 작성 방침을 읽었는지는 확인하지 않습니다).
@@ -305,7 +286,7 @@ swipe-decision-cards-mcp create --api-key-file ./api.key --file cards.json --wai
 
 `--file`이 없으면 표준 입력을 읽습니다. 연결 대상은 `--url`(기본값 `http://127.0.0.1:8792`)입니다. `--wait`를 붙이면 생성 결과는 표준 오류로, 기다린 결과는 표준 출력으로 내보내며, 종료 코드는 `wait`와 같습니다. 생성은 자동으로 재시도하지 않습니다.
 
-`GET /wait`(MCP 포트, Bearer 인증)는 `wait --url`이 사용하는 경로입니다. `card`(여러 개 가능)와 `mode`, 또는 `project`와 `since`를 지정하면 `hold`(0~55초, 기본 25)까지 응답을 보류합니다. 읽기만 하며 답은 만들지 않습니다. 동시에 보류할 수 있는 요청은 전체 50건까지이며, 초과하면 429를 반환합니다.
+`GET /wait`(MCP 포트, Bearer 인증)는 `wait --url`이 사용하는 경로입니다. `card`(여러 개 가능)와 `mode`, 또는 `project`와 `since`를 지정하면 `hold`(0~55초, 기본 25)까지 응답을 보류합니다. 답은 만들 수 없습니다. `card`와 함께 쓰는 `idle=1`은 `--idle`과 같고, 그 밖에는 읽기만 합니다. 동시에 보류할 수 있는 요청은 전체 50건까지이며, 초과하면 429를 반환합니다.
 
 ## 셸에서 묻기: `ask`와 `gate`
 
@@ -421,6 +402,8 @@ MCP 도구 `search_cards`는 승인・반려가 확정된 카드(대응 후에 �
 
 일시 중지한 프로젝트와 해당 종류의 알림을 끈 프로젝트는 알리지 않습니다. 알림 끄는 시간대의 `normal`은 시간대가 끝날 때까지 기다립니다(`urgent`는 바로 보냅니다).
 
+설정의 「알림」에서 “AI가 할 일이 없으면 바로 알림”(기본은 꺼짐)을 켜면, 에이전트가 `wait --card … --idle`로 “이제 기다리기만 한다”고 알릴 때 일찍 알립니다. 알림 문구로 AI가 기다리고 있음을 알 수 있습니다. 아직 알리지 않은 카드만 1분 정도 안에 모아서 한 건으로 보내며, 다시 기다려도 두 번 알리지 않습니다. 알림 끄는 시간대와 프로젝트별 알림 설정은 여기에도 적용됩니다. 기다리지 않고 끝나는 에이전트는 신호를 보내지 않으므로 평소 간격으로 도착합니다.
+
 알림 본문에는 질문이 들어가며, 지정한 서비스로 전달됩니다. Webhook URL은 비밀로 다루세요. 공개 ntfy 서버를 쓴다면 추측할 수 없는 토픽 이름을 사용하세요.
 
 ### 푸시 알림 (이 기기)
@@ -479,7 +462,7 @@ MCP 도구 `search_cards`는 승인・반려가 확정된 카드(대응 후에 �
 | `--allow-embeds` | `CARDS_ALLOW_EMBEDS=1` | 카드 안에서 Figma와 Canva 디자인을 표시합니다. 응답 화면이 figma.com과 canva.com의 페이지를 불러오며(“표시”를 누른 뒤에만), 열었다는 사실이 해당 서비스에 전달됩니다 |
 | `--t3-cli <path>` | `CARDS_T3_CLI` | 응답 화면에서 읽지 않은 카드 ID를 T3 Code 스레드로 보낼 수 있게 됩니다. 카드를 볼 수 있는 사람이 버튼을 누르면 서버가 이 명령(`thread show` 와 `thread send`)을 실행합니다. 문구는 고정이며 카드 ID만 담고, 보낼 스레드는 AI가 카드에 지정한 것입니다. 카드를 저장할 때도 `thread show` 를 실행하며, T3 Code에 없는 스레드 ID는 거부합니다 |
 | `--undo-seconds`(5보다 짧게) | `CARDS_UNDO_SECONDS` | 잘못 누른 답변을 되돌리는 시간이 짧아집니다. `0`이면 답변이 바로 AI에게 보입니다 |
-| `--wait-command` | `CARDS_WAIT_COMMAND=1` | `create_card`와 `create_cards`가 `wait_command`도 반환합니다. 에이전트가 백그라운드에서 실행하면 카드에 답이 달릴 때 다시 시작됩니다(에이전트가 같은 컴퓨터에서 실행되어야 합니다. 기본 `path` 형식은 데이터 폴더를 읽기 전용으로 여는 것뿐이며 키는 필요 없습니다) |
+| `--wait-command` | `CARDS_WAIT_COMMAND=1` | `create_card`와 `create_cards`가 `wait_command`도 반환합니다. 에이전트가 백그라운드에서 실행하면 카드에 답이 달릴 때 다시 시작됩니다(에이전트가 같은 컴퓨터에서 실행되어야 합니다. 기본 `path` 형식은 데이터 폴더를 읽기 전용으로 여는 것뿐이며 키는 필요 없습니다. 예외는 위의 `--idle`입니다) |
 | `--auth off` | `CARDS_AUTH=off` | 이 컴퓨터의 AI 에이전트를 포함해 웹 포트에 접속할 수 있는 누구나 카드를 읽고 답하며 설정을 바꿀 수 있습니다 |
 
 ---

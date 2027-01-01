@@ -296,3 +296,28 @@ test('bad requests are refused', async (t) => {
   assert.equal((await nudge(Array(101).fill('c_00'))).status, 400);
   assert.equal((await nudge(['c_00ff'])).status, 404);
 });
+
+test('list_cards narrows by project, tag and limit, and leaves closed cards out', async (t) => {
+  const { app, call, make, answer } = await setup(t);
+  const ids = [];
+  for (const tag of ['a', 'a', 'b']) ids.push(await make({ tag }));
+  const project = app.store.getCard(ids[0]).project;
+  await call('update_card', { card_id: ids[0], close_reason: 'done' });
+  const list = async (args) => {
+    const { cards, ...rest } = await call('list_cards', args);
+    return { ids: cards.map((c) => c.card_id).sort(), ...rest };
+  };
+  assert.deepEqual(await list({ project }), { ids: [ids[1], ids[2]].sort(), closed_omitted: 1 });
+  assert.deepEqual(await list({ project, tag: 'b' }), { ids: [ids[2]] });
+  assert.deepEqual(await list({ project, status: 'closed' }), { ids: [ids[0]] });
+  const first = await list({ project, limit: 1 });
+  assert.equal(first.ids.length, 1);
+  assert.equal(first.more, 1);
+  assert.deepEqual(await list({ project, tag: '' }), { ids: [ids[1], ids[2]].sort(), closed_omitted: 1 });
+  await new Promise((done) => setTimeout(done, 5));
+  answer(ids[1]);
+  assert.deepEqual((await list({ project, limit: 1 })).ids, [ids[1]], 'an old card that was just answered comes first');
+  for (const bad of [{ limit: 0 }, { limit: 501 }, { limit: 'x' }, { projects: project }]) {
+    assert.ok((await call('list_cards', bad)).error, JSON.stringify(bad));
+  }
+});

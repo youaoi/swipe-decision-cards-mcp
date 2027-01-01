@@ -40,3 +40,13 @@ mac-local-webservices-and-mcps/
 7. README とノートが食い違うときは、コードを確かめて両方を直す。
 
 > Obsidian MCP が使えないときは、その旨を伝えて指示を仰ぐ。Vault の中身を推測で書かない。
+
+<!-- decision-cards:start -->
+## 判断カード（swipe-decision-cards MCP）
+
+- カードのプロジェクト名: `swipe-decision-cards-mcp`。フォルダ名やワークツリー名が違っても、必ずこの名前を使う
+- 私の判断が必要になったら、チャットで止まって待たずに、スキル `decision-cards` に従って判断カードを作る。スキルがなければ、MCP サーバーの説明に従う
+- 元に戻せない操作（削除、公開、課金、外部への送信）の前に `risk: high` のカードを作り、承認されるまで実行しない
+- 作業の区切りと次の開始時に、このプロジェクトの回答を確認する（`list_cards` の `unread: true`）
+- 会話中ですぐ答えが返るときと、MCP が使えないときは、チャットで聞く。承認は省略しない
+<!-- decision-cards:end -->

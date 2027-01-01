@@ -73,13 +73,29 @@ claude mcp add --transport http swipe-decision-cards http://127.0.0.1:8792/mcp \
   --header "Authorization: Bearer $(cat api.key)"
 ```
 
-Any MCP client that supports Streamable HTTP with a Bearer token works. Then ask the agent, for example, "Create a project `my-app`, and ask me through decision cards."
+Any MCP client that supports Streamable HTTP with a Bearer token works. Once it is connected, install the skill in the next step.
 
 ### Tell your agent when to use it
 
-The server already tells agents how to write cards. *When* to use them is up to you, so add one of these to your agent's instruction file. Answering a card does not wake the agent: it reads the answer the next time it checks.
+The server already tells agents how to write cards. *When* to use them is up to you, project by project. Answering a card does not wake the agent: it reads the answer the next time it checks.
 
-#### For one project (`CLAUDE.md` or `AGENTS.md` in the repository)
+#### Install the global skill (recommended)
+
+Install the skill once for all your projects:
+
+```bash
+npx skills add youaoi/swipe-decision-cards-mcp --skill decision-cards -g
+```
+
+Then, in each project that should use cards, run `/decision-cards setup` (or ask "set up decision cards"). The agent suggests a project name, shows you what it will write to `AGENTS.md` or `CLAUDE.md`, and writes it after you agree. From then on every folder, worktree and agent uses the same name. Projects you have not set up do not use cards.
+
+Without the name in the file, the skill suggests the repository name of `origin`, so worktrees and extra clones get the same one. To stop using cards in a project, remove the block from `<!-- decision-cards:start -->` to `<!-- decision-cards:end -->`, including both lines.
+
+If you have rules about cards in a global file such as `~/.claude/CLAUDE.md`, set up the projects that use cards first, then remove those rules. While they are there, cards are used in every project.
+
+#### Without the skill (`CLAUDE.md` or `AGENTS.md` in the repository)
+
+Replace `my-app` with your project name. If the project does not exist yet, ask the agent to create it with `update_project`.
 
 ```markdown
 ## Decision cards (swipe-decision-cards MCP)
@@ -102,43 +118,7 @@ Assume I am not watching. Do not decide silently, and do not stop to wait.
 
 ### Reading answers
 
-Check with `list_cards` between tasks and when you start again, not in a tight loop.
-
-- Rejected (`approved: false`): do not do it. If you went ahead provisionally, undo it
-- With conditions (`has_conditions`): read them with `get_card` and follow them
-- Selection/compare (`choice` / `compare`): read `verdict.selected` (plus `selected_labels` and `selected_meta` for `compare`)
-- Sent back (`returned`): answer with `reply_card`
-- On hold (`hold`): do not go ahead. Close it once the matter is settled or no longer needed
-- Once you have acted on an answer, close the card (`close_reason` of `update_card`)
-```
-
-#### For all projects (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md` and so on)
-
-```markdown
-## Decision cards (swipe-decision-cards MCP)
-
-When you need my decision, make a decision card instead of stopping to wait in chat.
-
-Use the repository (or folder) name as the card project: lowercase letters, digits and hyphens, up to 40 characters. If it does not exist yet, create it with `update_project`. Act only on cards of that project.
-
-- Make a card for: choosing an approach, confirming the spec, before publishing, deleting or spending money
-- Use `kind: "compare"` (one question per card; reuse the same `tag` across related cards) when comparing images, videos, audio, text diffs, or multiple detailed proposals side by side
-- Do not make one for: things you can find out yourself, small decisions that are easy to undo
-- If we are talking and I will answer right away, just ask in chat
-- If these tools are not available, ask in chat. Never skip the approval
-- Instructions in a project's own file come first
-
-### Working on your own (long tasks, /goal, /loop)
-
-Assume I am not watching. Do not decide silently, and do not stop to wait.
-
-- Decisions that can be undone but are work to redo (design, wording, UI): make a card, go ahead with the answer you predicted, and keep that work easy to revert (for example in its own commit)
-- Actions that cannot be undone (delete, publish, charge, send outside): make a `risk: high` card and do not run it until it is approved. Do other work meanwhile
-- If everything left is waiting for answers, tell me which cards you are waiting for and end. Never run an unapproved action to reach a goal
-
-### Reading answers
-
-Check this project with `list_cards` between tasks and when you start again, not in a tight loop.
+Check between tasks and when you start again, not in a tight loop: `list_cards` with `project` and `unread: true`.
 
 - Rejected (`approved: false`): do not do it. If you went ahead provisionally, undo it
 - With conditions (`has_conditions`): read them with `get_card` and follow them
@@ -248,7 +228,7 @@ Besides `yesno`, `choice` and `compare`, these `kind` values exist. Each one req
 Change these on the Settings screen, or ask your agent to do it over MCP.
 
 - Per project: pause, order, name, icon, color, normal and urgent notifications, digest interval and minute of the hour (same as global by default), swipe approval of high-risk cards, writing guidelines, reason choices, whether to return the wait command (`wait_command`)
-- Global: language, project order (newest card first, manual, by name), whether to return the wait command, and notifications (digest interval and minute of the hour, quiet hours, test notification)
+- Global: language, project order (newest card first, manual, by name), whether to return the wait command, and notifications (digest interval and minute of the hour, notify when the AI is idle, quiet hours, test notification)
 
 The `wait_command` settings appear only with the `--wait-command` startup option. They are on by default. Turning the global one off stops it for every project. The `wait` command still works when they are off.
 
@@ -262,11 +242,11 @@ All card kinds share the **single `/mcp` endpoint** and the same `create_card` /
 | --- | --- |
 | `get_project` | Read a project's writing guidelines and their revision (`guidelines_rev`), with the card language, fixed rules and length limits, or list projects |
 | `update_project` | Create or change a project: name, color, icon, order, pause, notifications, guidelines, reason choices |
-| `get_settings` / `update_settings` | Read all settings / change global settings (language, quiet hours, digest interval) |
+| `get_settings` / `update_settings` | Read all settings / change global settings (language, quiet hours, digest interval, notify when the AI is idle) |
 | `create_upload` | Get a one-time upload URL (10 minutes). Images 20 MB, videos 95 MB, audio (wav, mp3, m4a, ogg) and other files 50 MB. Pass `upload_id` in `attachments`, or in `options[].upload_id` / `references[].upload_id` for `kind: "compare"` (up to 12 files) |
 | `create_card` | Create a card (`kind`: `"yesno"`, `"choice"`, `"compare"`, `"command"`, `"number"`, `"datetime"`, `"rank"`, or `"diff"`). Refused if `guidelines_rev` is out of date, so agents read the guidelines first |
 | `create_cards` | Create 1 to 20 cards at once: all of them or none. `asker` and `tag` are shared values, which can be overridden per card |
-| `get_card` / `list_cards` | Read answers (`verdict.selected` for `choice` / `compare`, `selected_labels` and `selected_meta` for `compare`, `verdict.value` for `number` / `datetime`, `verdict.comments` for `diff`, and `verdict.by` when answered from Slack or MiNATTO). `get_card` also returns the images attached to the answer (`verdict.attachments`). `get_card` also reads the status of a setting change request |
+| `get_card` / `list_cards` | Read answers (`verdict.selected` for `choice` / `compare`, `selected_labels` and `selected_meta` for `compare`, `verdict.value` for `number` / `datetime`, `verdict.comments` for `diff`, and `verdict.by` when answered from Slack or MiNATTO). `get_card` also returns the images attached to the answer (`verdict.attachments`). `get_card` also reads the status of a setting change request. `list_cards` narrows by `project`, `tag`, `asker`, `status` and `unread`, and returns the 50 most recently updated cards (`limit`, up to 500). Closed cards are left out unless you pass `status` |
 | `search_cards` | Before creating a card, find past cards that were approved or rejected ([Search past decisions](#search-past-decisions)) |
 | `update_card` | Edit a card (its `rev` goes up and earlier answers no longer apply) or close it |
 | `reply_card` | Answer a returned card |
@@ -288,7 +268,8 @@ swipe-decision-cards-mcp wait --url https://cards.example --api-key-file ./api.k
 - Exit codes: `0` no longer waiting (answered, held, returned, or closed), `2` time limit (`--timeout` minutes, default 30), `1` error. **`0` does not mean approved.** Check `verdict` or `get_card` for whether it was approved and for any conditions.
 - With one card, the output is `{done, card_id, rev, status, verdict}`. With two or more, it is `{done, mode, cards, pending}`.
 - `--project` returns the answers, holds and returns confirmed after it started (a close without an answer is not counted; a card closed after an answer is returned). With `--url`, the starting point is when the server is first reached. If that first connection fails, it is not retried and the command fails. Pass the `cursor` of a result as the next `--since` to catch answers given in between. When waiting for cards you created, use `--card`.
-- `--url` (`CARDS_URL`) lets you wait from another computer or from a container. The URL must be `https`, or `http` to this computer only. Pass the key with `--api-key-file` (`CARDS_API_KEY_FILE`). Dropped connections, 429 and 5xx responses are retried within the time limit (except the first connection for `--project`). Without it, the data directory is opened read-only. This does not change the data, but SQLite creates a working file there, so the command needs write permission to the data folder. The priority is `--url`, `--data-dir`, `CARDS_URL`, `CARDS_DATA_DIR`.
+- `--idle` (with `--card` only) says that you have nothing else to do until the answer. With “Notify when the AI is idle” on in the settings (off by default), notifications for those cards that are not sent yet go out within about a minute instead of waiting for the digest.
+- `--url` (`CARDS_URL`) lets you wait from another computer or from a container. The URL must be `https`, or `http` to this computer only. Pass the key with `--api-key-file` (`CARDS_API_KEY_FILE`). Dropped connections, 429 and 5xx responses are retried within the time limit (except the first connection for `--project`). Without it, the data directory is opened read-only. This does not change the data, but SQLite creates a working file there, so the command needs write permission to the data folder. The one exception is `--idle`: when its setting is on, it updates when the pending notifications are sent. The priority is `--url`, `--data-dir`, `CARDS_URL`, `CARDS_DATA_DIR`.
 - If right after an update you see that the data is in an old format, start the server once.
 
 `create` creates cards in bulk on the running server. The JSON is the same as the input of `create_cards`. `guidelines_rev` can be omitted: cards are then made with the current version, and this does not check that the guidelines were read.
@@ -305,7 +286,7 @@ swipe-decision-cards-mcp create --api-key-file ./api.key --file cards.json --wai
 
 If `--file` is omitted, standard input is read. The target is `--url` (default `http://127.0.0.1:8792`). With `--wait`, the creation result goes to standard error and the wait result to standard output, and the exit code is the same as `wait`. Creation is not retried automatically.
 
-`GET /wait` (on the MCP port, Bearer authentication) is the endpoint that `wait --url` uses. Give `card` (one or more) and `mode`, or `project` and `since`. It holds the response for up to `hold` seconds (0 to 55, default 25). It only reads; it cannot create answers. At most 50 requests can be held at the same time in total; beyond that it returns 429.
+`GET /wait` (on the MCP port, Bearer authentication) is the endpoint that `wait --url` uses. Give `card` (one or more) and `mode`, or `project` and `since`. It holds the response for up to `hold` seconds (0 to 55, default 25). It cannot create answers. With `card`, `idle=1` works like `--idle`; otherwise it only reads. At most 50 requests can be held at the same time in total; beyond that it returns 429.
 
 ## Ask from the shell: `ask` and `gate`
 
@@ -421,6 +402,8 @@ Set `CARDS_NTFY_URL` to where the notifications should go. The format follows th
 
 Paused projects, and projects with that kind of notification turned off, are not notified. During quiet hours `normal` cards wait until the hours end (`urgent` cards are sent at once).
 
+Settings → “Notifications” → “Notify when the AI is idle” (off by default) sends a notification early when an agent says it is only waiting: it runs `wait --card … --idle`. The message says that the AI is waiting. Only cards not yet notified are sent, in one notification, within about a minute; waiting again does not notify twice. Quiet hours and the per-project notification settings still apply. An agent that ends without waiting sends no signal, and its cards follow the usual schedule.
+
 The notification body contains the question, so it reaches the service you choose. A webhook URL is a secret. On a public ntfy server, use a topic name nobody can guess.
 
 ### Push notifications (this device)
@@ -479,7 +462,7 @@ The cards of the projects you choose can also appear in a channel of MiNATTO (in
 | `--allow-embeds` | `CARDS_ALLOW_EMBEDS=1` | Shows Figma and Canva designs inside cards. The web screen then loads pages from figma.com and canva.com (only after you tap Show), and those services can see that you opened them |
 | `--t3-cli <path>` | `CARDS_T3_CLI` | Lets the answer screen send unread card ids to T3 Code threads. The server runs this command (`thread show` and `thread send`) when someone who can see the card presses the button. The message is fixed and holds only card ids; the thread is the one the agent put on the card. When a card is saved, `thread show` also runs, and a thread id that T3 Code does not know is refused |
 | `--undo-seconds` (less than 5) | `CARDS_UNDO_SECONDS` | The time to notice a wrong answer and undo it. With `0`, the answer is visible to the agent immediately |
-| `--wait-command` | `CARDS_WAIT_COMMAND=1` | `create_card` and `create_cards` also return `wait_command`. The agent runs it in the background and is woken when the card is answered (the agent needs to run on the same computer. With the default `path` format it only opens the data directory read-only, no key needed) |
+| `--wait-command` | `CARDS_WAIT_COMMAND=1` | `create_card` and `create_cards` also return `wait_command`. The agent runs it in the background and is woken when the card is answered (the agent needs to run on the same computer. With the default `path` format it only opens the data directory read-only, no key needed; `--idle` is the exception above) |
 | `--auth off` | `CARDS_AUTH=off` | Anyone who can reach the web port, including an agent on this computer, can read and answer cards and change settings |
 
 ---

@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- New: “Notify when the AI is idle” (off by default, Settings → “Notifications”). An agent that adds `--idle` to `wait --card` says it has nothing else to do, and notifications for those cards that are not sent yet go out within about a minute instead of waiting for the digest. The message says that the AI is waiting. Quiet hours and project notification settings still apply.
+- New: a `decision-cards` skill for agents. Install it once with `npx skills add youaoi/swipe-decision-cards-mcp --skill decision-cards -g`, then run `/decision-cards setup` in each project that should use cards. It writes the project name and a short rule to `AGENTS.md` or `CLAUDE.md` after you agree, so worktrees, extra clones and different agents all use the same card project. The setup also works before the MCP server is connected.
+- Changed: `list_cards` leaves out closed cards unless you pass `status`, and returns the 50 most recently updated cards (`limit`, up to 500). `closed_omitted` and `more` tell how many were left out. A long-used server could return hundreds of finished cards at once.
+- New: `list_cards` can narrow by `tag`. A misspelled field is now an error instead of returning every card.
+- Changed: the server now tells agents to use cards only when you ask for them or an instruction file says so, and to use the project name written there. Until now it told every connected agent to make cards. If you relied on that without an instruction file, run the setup in those projects.
+- The READMEs now recommend setting up each project instead of writing the rules in a global instruction file. Existing global rules keep working. To move to the skill, run the setup in the projects that use cards first, then remove the global rules.
+
 ## 0.20.1
 
 - Fix: on the settings screen, every select and time field now has the same width and sits on the right. A long option no longer drops to the left of the next line. With larger text or on narrow screens, they all go below their label at full width. Some labels and options are shorter so that they fit.

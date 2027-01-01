@@ -73,13 +73,29 @@ claude mcp add --transport http swipe-decision-cards http://127.0.0.1:8792/mcp \
   --header "Authorization: Bearer $(cat api.key)"
 ```
 
-任何支持带 Bearer 令牌的 Streamable HTTP 的 MCP 客户端都可以使用。连接后可以说：“创建项目 `my-app`，需要我判断的事情请用决策卡片问我。”
+任何支持带 Bearer 令牌的 Streamable HTTP 的 MCP 客户端都可以使用。连接后，请按下一步安装技能。
 
 ### 告诉智能体何时使用
 
-卡片的写法由服务器告诉智能体。**何时使用**由你决定，请把下面任一示例写进智能体的指令文件。回答卡片并不会唤醒智能体，它会在下次查看时读取回答。
+卡片的写法由服务器告诉智能体。**何时使用**由你按项目决定。回答卡片并不会唤醒智能体，它会在下次查看时读取回答。
 
-#### 按项目设置（仓库中的 `CLAUDE.md` 或 `AGENTS.md`）
+#### 安装全局技能（推荐）
+
+技能只需安装一次，所有项目共用：
+
+```bash
+npx skills add youaoi/swipe-decision-cards-mcp --skill decision-cards -g
+```
+
+然后在每个要使用卡片的项目中运行 `/decision-cards setup`（也可以说“设置决策卡片”）。智能体会给出项目名的建议，并展示要写入 `AGENTS.md` 或 `CLAUDE.md` 的内容，得到你的同意后才写入。之后无论在哪个文件夹、工作树或智能体中，都会使用同一个名称。没有设置的项目不会使用卡片。
+
+建议的名称取自 `origin` 的仓库名，因此工作树和另外的克隆也会得到相同的名称。要在某个项目中停用卡片，请删除从 `<!-- decision-cards:start -->` 到 `<!-- decision-cards:end -->` 的内容，包括这两行。
+
+如果在 `~/.claude/CLAUDE.md` 等全局文件中写了决策卡片的规则，请先设置要使用卡片的项目，再删除这些规则。只要规则还在，所有项目都会使用卡片。
+
+#### 不使用技能（写在仓库的 `CLAUDE.md` 或 `AGENTS.md` 中）
+
+请把 `my-app` 换成自己的项目名。如果项目还不存在，请让智能体用 `update_project` 创建。
 
 ```markdown
 ## 决策卡片（swipe-decision-cards MCP）
@@ -102,43 +118,7 @@ claude mcp add --transport http swipe-decision-cards http://127.0.0.1:8792/mcp \
 
 ### 读取回答
 
-在任务间隙和重新开始时用 `list_cards` 查看（不要短间隔反复查询）。
-
-- 被拒绝（`approved: false`）：不要执行。如果已先行推进，撤销改动
-- 带条件（`has_conditions`）：用 `get_card` 读取条件并遵守
-- 选择/对比（`choice` / `compare`）：读取 `verdict.selected`（`compare` 同时查看 `selected_labels` 和 `selected_meta`）
-- 退回（`returned`）：用 `reply_card` 回复
-- 搁置（`hold`）：不要推进。事情已处理完或不再需要时关闭
-- 按回答处理完后，关闭卡片（`update_card` 的 `close_reason`）
-```
-
-#### 所有项目通用（`~/.claude/CLAUDE.md`、`~/.codex/AGENTS.md` 等）
-
-```markdown
-## 决策卡片（swipe-decision-cards MCP）
-
-需要我做决定时，不要在对话里停下来等待，而是创建决策卡片。
-
-卡片的项目名使用仓库（或文件夹）名称：小写字母、数字和连字符，最多 40 个字符。如果还没有，用 `update_project` 创建。只处理该项目的卡片。
-
-- 需要建卡：选择方案、确认需求、发布、删除或付费之前的批准
-- 使用 `kind: "compare"`：对比图片、视频、音频、文本差异或多个方案（每卡一问，相关卡片使用相同 `tag` 分组）
-- 不需要建卡：自己查一下就能知道的事、很容易撤销的小决定
-- 正在对话、我能马上回答的确认，直接在对话里问
-- 这些工具不可用时，在对话里询问。不得省略批准
-- 项目自己的指令文件优先
-
-### 自主工作时（长时间任务、/goal、/loop）
-
-假设我没有在看屏幕。不要默默决定，也不要停下来等待。
-
-- 可以撤销但返工费事的决定（设计、文案、界面等）：创建卡片，按你预测的回答先行推进，并让改动便于撤销（例如单独提交）
-- 无法撤销的操作（删除、发布、付费、向外部发送）：创建 `risk: high` 卡片，批准之前不执行。期间做其他工作
-- 如果剩下的工作都在等回答，告诉我在等哪些卡片，然后结束。不要为了达成目标而执行未批准的操作
-
-### 读取回答
-
-在任务间隙和重新开始时用 `list_cards` 查看本项目（不要短间隔反复查询）。
+在任务间隙和重新开始时，用带 `project` 和 `unread: true` 的 `list_cards` 查看（不要短间隔反复查询）。
 
 - 被拒绝（`approved: false`）：不要执行。如果已先行推进，撤销改动
 - 带条件（`has_conditions`）：用 `get_card` 读取条件并遵守
@@ -248,7 +228,7 @@ npx -y swipe-decision-cards-mcp auth code    # 如果启动时指定了 --data-d
 可在“设置”页面修改，也可以让 AI 通过 MCP 修改。
 
 - 每个项目：暂停、排序、名称、图标、颜色、汇总与紧急通知、汇总间隔和发送分钟（默认与全局相同）、重要卡片的滑动批准、创建方针、理由选项、是否返回等待命令（`wait_command`）
-- 全局：语言、项目排序（最近添加卡片的优先、手动、按名称）、是否返回等待命令、通知（汇总间隔和发送分钟、免打扰时段、测试通知）
+- 全局：语言、项目排序（最近添加卡片的优先、手动、按名称）、是否返回等待命令、通知（汇总间隔和发送分钟、AI 空闲时通知、免打扰时段、测试通知）
 
 只有使用启动选项 `--wait-command` 时才会显示 `wait_command` 设置。默认开启。关闭全局设置后，任何项目都不再返回。关闭后仍可使用 `wait` 命令。
 
@@ -262,11 +242,11 @@ npx -y swipe-decision-cards-mcp auth code    # 如果启动时指定了 --data-d
 | --- | --- |
 | `get_project` | 读取项目的创建方针和版本号（`guidelines_rev`）、卡片语言、固定规则和字数上限；不带参数时返回项目列表 |
 | `update_project` | 创建或修改项目：名称、颜色、图标、排序、暂停、通知、创建方针、理由选项 |
-| `get_settings` / `update_settings` | 读取全部设置／修改全局设置（语言、免打扰时段、汇总间隔） |
+| `get_settings` / `update_settings` | 读取全部设置／修改全局设置（语言、免打扰时段、汇总间隔、AI 空闲时通知） |
 | `create_upload` | 获取一次性上传 URL（10 分钟）。图片 20 MB，视频 95 MB，音频（wav、mp3、m4a、ogg）和其他文件 50 MB。`upload_id` 可传入 `attachments`，或 `kind: "compare"` 的 `options[].upload_id` / `references[].upload_id`（最多 12 个） |
 | `create_card` | 创建卡片（`kind`：`"yesno"`、`"choice"`、`"compare"`、`"command"`、`"number"`、`"datetime"`、`"rank"` 或 `"diff"`）。`guidelines_rev` 过期时会拒绝，因此 AI 会先读方针 |
 | `create_cards` | 一次创建 1–20 张卡片。要么全部创建，要么一张都不创建。`asker` 和 `tag` 为共用值（可按卡片覆盖） |
-| `get_card` / `list_cards` | 读取回答（`choice` / `compare` 返回 `verdict.selected`，`compare` 同时返回 `selected_labels` 和 `selected_meta`，`number` / `datetime` 返回 `verdict.value`，`diff` 返回 `verdict.comments`，从 Slack 或 MiNATTO 回答时还会返回回答人 `verdict.by`）。回答所附的图片（`verdict.attachments`）由 `get_card` 返回。`get_card` 也可读取设置变更请求的状态 |
+| `get_card` / `list_cards` | 读取回答（`choice` / `compare` 返回 `verdict.selected`，`compare` 同时返回 `selected_labels` 和 `selected_meta`，`number` / `datetime` 返回 `verdict.value`，`diff` 返回 `verdict.comments`，从 Slack 或 MiNATTO 回答时还会返回回答人 `verdict.by`）。回答所附的图片（`verdict.attachments`）由 `get_card` 返回。`get_card` 也可读取设置变更请求的状态。`list_cards` 可按 `project`、`tag`、`asker`、`status`、`unread` 筛选，按更新时间从新到旧最多返回 50 张（`limit` 最多 500）。只有指定 `status` 时才返回已关闭的卡片 |
 | `search_cards` | 创建卡片前，查找已确定批准或否决的过去卡片（[查找过去的判断](#查找过去的判断)） |
 | `update_card` | 修改卡片（`rev` 递增，之前的回答失效）或关闭 |
 | `reply_card` | 回复被退回的卡片 |
@@ -288,7 +268,8 @@ swipe-decision-cards-mcp wait --url https://cards.example --api-key-file ./api.k
 - 退出码：`0` 不再等待（已回答、保留、退回或关闭）；`2` 超时（`--timeout` 分钟，默认 30 分钟）；`1` 出错。**`0` 不代表批准。** 请通过 `verdict` 或 `get_card` 确认是否批准及其条件。
 - 单张卡片时输出 `{done, card_id, rev, status, verdict}`，两张以上时输出 `{done, mode, cards, pending}`。
 - `--project` 会返回开始等待后确定的回答、保留和退回（不计入没有回答的关闭；回答后关闭的卡片会返回）。使用 `--url` 等待时，起点为首次成功连接服务器的时刻。如果首次连接失败，不会重试，直接报错。将结果中的 `cursor` 传给下一次的 `--since`，即可捡回期间的回答。等待自己创建的卡片时请使用 `--card`。
-- 指定 `--url`（`CARDS_URL`）后，可以从其他电脑或容器中等待。URL 只能是 `https`，或本机的 `http`。密钥通过 `--api-key-file`（`CARDS_API_KEY_FILE`）传入。连接断开、429 或 5xx 会在时限内重试（`--project` 的首次连接除外）。未指定时，以只读方式打开数据位置。数据不会被修改，但 SQLite 会创建临时工作文件，因此需要数据文件夹的写入权限。优先级依次为 `--url`、`--data-dir`、`CARDS_URL`、`CARDS_DATA_DIR`。
+- `--idle`（仅与 `--card` 一起使用）表示在收到回答之前没有别的事可做。如果设置中的“AI 空闲时立即通知”已开启（默认关闭），这些卡片尚未发送的通知会在约 1 分钟内发出，不再等待汇总。
+- 指定 `--url`（`CARDS_URL`）后，可以从其他电脑或容器中等待。URL 只能是 `https`，或本机的 `http`。密钥通过 `--api-key-file`（`CARDS_API_KEY_FILE`）传入。连接断开、429 或 5xx 会在时限内重试（`--project` 的首次连接除外）。未指定时，以只读方式打开数据位置。数据不会被修改，但 SQLite 会创建临时工作文件，因此需要数据文件夹的写入权限。唯一的例外是 `--idle`：当对应设置开启时，它会修改尚未发送的通知的发送时间。优先级依次为 `--url`、`--data-dir`、`CARDS_URL`、`CARDS_DATA_DIR`。
 - 刚更新服务器后若提示“数据格式过旧”，请先启动一次服务器。
 
 `create` 会在运行中的服务器上批量创建卡片。JSON 与 `create_cards` 的输入相同，可以省略 `guidelines_rev`（以当前版本创建，不会检查是否已阅读方针）。
@@ -305,7 +286,7 @@ swipe-decision-cards-mcp create --api-key-file ./api.key --file cards.json --wai
 
 未指定 `--file` 时从标准输入读取。连接目标为 `--url`（默认 `http://127.0.0.1:8792`）。加上 `--wait` 时，创建结果输出到标准错误，等待结果输出到标准输出，退出码与 `wait` 相同。创建失败不会自动重试。
 
-`GET /wait`（MCP 端口，Bearer 认证）是 `wait --url` 使用的接口。指定 `card`（可多个）和 `mode`，或 `project` 和 `since`，并保持响应直到 `hold`（0–55 秒，默认 25）。它只读取，不产生回答。全局同时挂起的请求最多 50 个，超过时返回 429。
+`GET /wait`（MCP 端口，Bearer 认证）是 `wait --url` 使用的接口。指定 `card`（可多个）和 `mode`，或 `project` 和 `since`，并保持响应直到 `hold`（0–55 秒，默认 25）。它不能产生回答。与 `card` 一起使用的 `idle=1` 等同于 `--idle`，其他情况只读取。全局同时挂起的请求最多 50 个，超过时返回 429。
 
 ## 从 shell 提问：`ask` 与 `gate`
 
@@ -421,6 +402,8 @@ MCP 工具 `search_cards` 会从已确定批准或否决的卡片（包括之后
 
 已暂停的项目，以及关闭了该类通知的项目不会收到通知。免打扰时段内的 `normal` 会等到时段结束（`urgent` 立即发送）。
 
+在“设置”的“通知”中开启“AI 空闲时立即通知”（默认关闭）后，当智能体用 `wait --card … --idle` 表示“接下来只剩等待”时，会提前通知。通知内容会说明 AI 正在等待。只发送尚未通知过的卡片，在约 1 分钟内合并为一条；再次等待不会重复通知。免打扰时段和各项目的通知设置在这里同样生效。没有等待就结束的智能体不会发出信号，其卡片按通常的间隔发送。
+
 通知正文包含问题内容，会发送到你指定的服务。Webhook URL 属于机密。使用公共 ntfy 服务器时，请使用无法被猜到的主题名。
 
 ### 推送通知（此设备）
@@ -479,7 +462,7 @@ MCP 工具 `search_cards` 会从已确定批准或否决的卡片（包括之后
 | `--allow-embeds` | `CARDS_ALLOW_EMBEDS=1` | 在卡片中显示 Figma 和 Canva 设计。回答页面会加载 figma.com 和 canva.com 的页面（仅在点按“显示”之后），相应服务会知道你打开过 |
 | `--t3-cli <path>` | `CARDS_T3_CLI` | 回答页面可以把未读卡片的 ID 发送到 T3 Code 线程。能看到卡片的人按下按钮时，服务器会执行该命令（`thread show` 和 `thread send`）。消息内容固定，只包含卡片 ID；目标线程由 AI 写在卡片上。保存卡片时也会执行 `thread show`，T3 Code 中不存在的线程 ID 会被拒绝 |
 | `--undo-seconds`（短于 5 秒） | `CARDS_UNDO_SECONDS` | 发现误操作并撤销的时间。`0` 时回答会立即对 AI 可见 |
-| `--wait-command` | `CARDS_WAIT_COMMAND=1` | `create_card` 和 `create_cards` 还会返回 `wait_command`。代理在后台运行它，卡片被回答时即可被唤醒（代理需在同一台电脑上运行。默认的 `path` 形式只以只读方式打开数据目录，不需要密钥） |
+| `--wait-command` | `CARDS_WAIT_COMMAND=1` | `create_card` 和 `create_cards` 还会返回 `wait_command`。代理在后台运行它，卡片被回答时即可被唤醒（代理需在同一台电脑上运行。默认的 `path` 形式只以只读方式打开数据目录，不需要密钥；例外是上文的 `--idle`） |
 | `--auth off` | `CARDS_AUTH=off` | 任何能访问 Web 端口的人（包括本机上的 AI agent）都能阅读、回答卡片并修改设置 |
 
 ---
